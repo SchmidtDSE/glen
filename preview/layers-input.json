@@ -612,9 +612,7 @@
             "min": 1900,
             "max": 2021,
             "step": 1,
-            "mode": "<=",
-            "animate": true,
-            "duration_seconds": 20
+            "mode": "range", "default": "2000,2021"
           }
         }
       ]

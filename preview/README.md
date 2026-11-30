@@ -127,7 +127,7 @@ so the fixture is sized to crowd it. Between them they cover:
 | Irrecoverable carbon, MOBI richness, GHS population (raster COG) | continuous colorbar legends |
 | Federal trails (vector) | `layer_type: line` |
 | SVI, flood hazard, wetlands (vector) | further categorical legends |
-| USGS fire perimeters (vector, visible) | reactive `control` slider, animated |
+| USGS fire perimeters (vector, visible) | reactive `control` slider, a two-handle year range |
 | PAD-US easement, critical habitat, watersheds, ecoregions, IPLC lands | group nesting and list density |
 
 Plus `sidebar.enabled`, charts, geocoder, draw, upload, geolocate and the

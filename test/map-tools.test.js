@@ -405,12 +405,23 @@ describe('create_slider', () => {
         return { tool, mapManager };
     };
 
-    it('forwards args verbatim to mapManager.createSlider', async () => {
+    it('asks for a two-handle range unless the agent names another mode', async () => {
         const { tool, mapManager } = getTool();
-        const args = { layer_id: 'fires', field: 'YEAR_', min: 1835, max: 2024, step: 1, mode: 'cumulative', animate: true };
-        const result = JSON.parse(await tool.execute(args));
+        await tool.execute({ layer_id: 'fires', field: 'YEAR_', min: 1878, max: 2025 });
+        expect(mapManager.createSlider).toHaveBeenLastCalledWith({ layer_id: 'fires', field: 'YEAR_', min: 1878, max: 2025, mode: 'range' });
+        await tool.execute({ layer_id: 'fires', field: 'YEAR_', min: 1878, max: 2025, mode: '>=' });
+        expect(mapManager.createSlider.mock.calls.at(-1)[0].mode).toBe('>=');
+    });
+
+    it('starts the handles at value, and never animates', async () => {
+        const { tool, mapManager } = getTool();
+        const result = JSON.parse(await tool.execute({ layer_id: 'fires', field: 'YEAR_', min: 1878, max: 2025, value: '2015,2025', animate: true }));
         expect(result.success).toBe(true);
-        expect(mapManager.createSlider).toHaveBeenCalledWith(args);
+        const sent = mapManager.createSlider.mock.calls.at(-1)[0];
+        expect(sent.default).toBe('2015,2025');
+        expect(sent).not.toHaveProperty('animate');
+        expect(sent).not.toHaveProperty('value');
+        expect(tool.inputSchema.properties).not.toHaveProperty('animate');
     });
 
     it('requires layer_id, field, min, and max in its schema', () => {
@@ -418,9 +429,9 @@ describe('create_slider', () => {
         expect(tool.inputSchema.required).toEqual(['layer_id', 'field', 'min', 'max']);
     });
 
-    it('constrains mode to the three comparisons', () => {
+    it('offers a range and the three comparisons', () => {
         const { tool } = getTool();
-        expect(tool.inputSchema.properties.mode.enum).toEqual(['<=', '>=', '==']);
+        expect(tool.inputSchema.properties.mode.enum).toEqual(['range', '>=', '<=', '==']);
     });
 });
 

@@ -119,6 +119,19 @@ describe('create_control', () => {
         await call('create_control', { bind: 'filter', layer_id: 'fires', field: 'YEAR_', min: 1, max: 2, mode: '>=' });
         expect(map.createSlider).toHaveBeenCalledWith(expect.objectContaining({ layer_id: 'fires', mode: '>=' }));
     });
+
+    it('makes the agent\'s filter a two-handle range by default, with no play button', async () => {
+        const { map, call } = await setup();
+        await call('create_control', { bind: 'filter', layer_id: 'fires', field: 'YEAR_', min: 1878, max: 2025, value: '2015,2025', animate: true });
+        const sent = map.createSlider.mock.calls.at(-1)[0];
+        expect(sent).toMatchObject({ layer_id: 'fires', mode: 'range', default: '2015,2025' });
+        expect(sent).not.toHaveProperty('animate');
+    });
+
+    it('leaves a configured filter slider\'s mode to its config', async () => {
+        const { map } = await setup([{ bind: 'filter', layer_id: 'fires', field: 'YEAR_', min: 1950, max: 2024 }]);
+        expect(map.createSlider.mock.calls[0][0].mode).toBeUndefined();
+    });
 });
 
 describe('remove_widget', () => {

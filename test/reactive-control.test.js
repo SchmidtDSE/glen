@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { buildControlAction, comparison, ReactiveControl } from '../app/reactive-control.js';
+import { buildControlAction, comparison, rangePair, ReactiveControl } from '../app/reactive-control.js';
 
 describe('buildControlAction', () => {
     it('cumulative filter binds field <= value', () => {
@@ -175,5 +175,49 @@ describe('step-slider autoplay stays on the step grid (#360)', () => {
         const { ctrl, actions } = make({ field: 'SEASON', min: 1851, max: 2026, mode: 'cumulative', default: 1851, duration_seconds: 1 });
         const values = run(ctrl, actions, 20, 1);
         expect(values.some(v => !Number.isInteger(v))).toBe(true);
+    });
+});
+
+describe('range filter (two handles)', () => {
+    const make = (config) => {
+        const actions = [];
+        const ctrl = new ReactiveControl({ layerId: 'fires', config: { field: 'YEAR_', min: 1878, max: 2025, mode: 'range', ...config }, apply: (a) => actions.push(a), doc: null });
+        return { ctrl, actions };
+    };
+    const between = (lo, hi) => ['all', ['>=', ['get', 'YEAR_'], lo], ['<=', ['get', 'YEAR_'], hi]];
+
+    it('binds the field between the two ends', () => {
+        expect(buildControlAction({ mode: 'range', field: 'YEAR_' }, [2000, 2025]).expr).toEqual(between(2000, 2025));
+        expect(comparison('range')).toBe('range');
+        expect(comparison('between')).toBe('range');
+    });
+
+    it('starts showing everything, or at its default', () => {
+        expect(make().actions[0].expr).toEqual(between(1878, 2025));
+        expect(make({ default: '2015,2025' }).actions[0].expr).toEqual(between(2015, 2025));
+        expect(make({ default: [2025, 2015] }).actions[0].expr).toEqual(between(2015, 2025));
+    });
+
+    it('holds a set value to the slider, in order', () => {
+        const { ctrl, actions } = make();
+        ctrl.setValue([1700, 2010]);
+        expect(actions.at(-1).expr).toEqual(between(1878, 2010));
+        ctrl.setValue('2020,2000');
+        expect(actions.at(-1).expr).toEqual(between(2000, 2020));
+        ctrl.setValue('nonsense');
+        expect(actions.at(-1).expr).toEqual(between(1878, 2025));
+    });
+
+    it('never plays', () => {
+        const { ctrl } = make({ animate: true });
+        ctrl.play();
+        expect(ctrl.playing).toBe(false);
+    });
+
+    it('reads a pair from an array or "low,high"', () => {
+        expect(rangePair('2000, 2010')).toEqual([2000, 2010]);
+        expect(rangePair([5, 1])).toEqual([1, 5]);
+        expect(rangePair('2000')).toBeNull();
+        expect(rangePair(['a', 1])).toBeNull();
     });
 });
