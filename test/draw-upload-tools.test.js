@@ -36,6 +36,9 @@ describe('upload tools (shared by the full app and glen core)', () => {
         expect(out.datasets[0].columns).toBeUndefined();
         expect(out.datasets[1]).toMatchObject({ sql_source: '(SELECT 1)', cell_columns: ['h10', 'h0'] });
         expect(out.hint).toMatch(/Boundaries:.*Points:/);
+        // h3_polygon_wkt_to_cells gives no cells for a MULTIPOLYGON, so the recipe splits the boundary into polygons.
+        expect(out.hint).toMatch(/ST_Dump\(ST_SimplifyPreserveTopology\(ST_Union_Agg\(geom\), 0\.0002\)\)/);
+        expect(out.hint).toMatch(/h3_polygon_wkt_to_cells\(ST_AsText\(g\), <res>\)/);
         expect(JSON.parse(createUploadedDatasetTool({ getUploads: () => [] }, []).execute()).success).toBe(false);
     });
 
