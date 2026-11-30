@@ -1178,7 +1178,7 @@ Its options:
 | `geo_query_wasm` | `v0.8.0` | The geo-query-wasm release whose file helpers to load, for `browser`. Match the app's worker file. |
 | `bucket_url` | `https://s3-west.nrp-nautilus.io/public-output` | Bucket the file is written to, for `s3`. |
 | `prefix` | `uploads` | Key prefix inside the bucket, for `s3`. Files are named by content hash. |
-| `max_bytes` | `5242880` (5 MB) | Largest file accepted. The worker refuses files over its own `maxUploadBytes` (50 MB by default). |
+| `max_bytes` | `20971520` (20 MB) | Largest file accepted. The worker refuses files over its own `maxUploadBytes` (50 MB by default). |
 | `max_features` | `1000` | Most polygon features accepted. |
 | `max_point_features` | `50000` | Most points accepted, after each MultiPoint is split into its points. `max_bytes` still applies. |
 | `ingest_url` | none | Where to send people whose data is too big or isn't polygons or points, e.g. a data-ingest request form. |
