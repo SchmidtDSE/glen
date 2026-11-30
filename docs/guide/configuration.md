@@ -1194,14 +1194,16 @@ A file holds either polygons (Polygon, MultiPolygon) or points (Point, MultiPoin
 For an uploaded boundary, `get_uploaded_dataset` tells the agent to convert it once to H3 cells with `h3_polygon_wkt_to_cells` and join those cells to a hex dataset, on `h0` as well so DuckDB reads only the partitions the boundary covers. An exact geometry test (`ST_Within`) is offered only for data without H3 columns, because the hex join is much faster:
 
 ```sql
-WITH aoi AS (SELECT ST_AsText(ST_Union_Agg(geom)) AS wkt FROM ST_Read('<url>')),
-cells AS (SELECT UNNEST(h3_polygon_wkt_to_cells(aoi.wkt, 8)) AS cell FROM aoi)
+WITH parts AS (SELECT UNNEST(ST_Dump(ST_SimplifyPreserveTopology(ST_Union_Agg(geom), 0.0002))).geom AS g FROM ST_Read('<url>')),
+cells AS (SELECT DISTINCT UNNEST(h3_polygon_wkt_to_cells(ST_AsText(g), 8)) AS cell FROM parts)
 SELECT d.*
 FROM cells JOIN read_parquet('s3://…/hex/h0=*/data_0.parquet', hive_partitioning = true) d
   ON d.h8 = cells.cell AND d.h0 = h3_cell_to_parent(cells.cell, 0)
 ```
 
 The agent picks a coarser resolution for a large area to keep the number of cells reasonable.
+
+The boundary is split into single polygons with `ST_Dump`, because `h3_polygon_wkt_to_cells` returns no cells for a MULTIPOLYGON, which any boundary with more than one part becomes. It is also simplified by 0.0002 degrees (about 20 m) with a simplifier that keeps the polygons valid. That changes no cell at resolution 10 or coarser, and H3's fill time grows with cells × vertices: the 303,481-vertex Central California task-force boundary fills at resolution 7 in 2.7 s rather than 16.9 s.
 
 #### Points
 

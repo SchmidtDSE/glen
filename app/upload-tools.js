@@ -38,9 +38,11 @@ export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS) {
                 hints.push(
                     "Boundaries: read the file with ST_Read in SQL, never inline the geometry. For an H3-indexed dataset, convert the " +
                     "boundary once to cells and JOIN, also on h0, which catalog hex data is partitioned by: " +
-                    "WITH aoi AS (SELECT ST_AsText(ST_Union_Agg(geom)) AS wkt FROM ST_Read('<url>')), " +
-                    "cells AS (SELECT UNNEST(h3_polygon_wkt_to_cells(aoi.wkt, <res>)) AS cell FROM aoi) " +
+                    "WITH parts AS (SELECT UNNEST(ST_Dump(ST_SimplifyPreserveTopology(ST_Union_Agg(geom), 0.0002))).geom AS g FROM ST_Read('<url>')), " +
+                    "cells AS (SELECT DISTINCT UNNEST(h3_polygon_wkt_to_cells(ST_AsText(g), <res>)) AS cell FROM parts) " +
                     "SELECT d.* FROM cells JOIN data d ON d.h<res> = cells.cell AND d.h0 = h3_cell_to_parent(cells.cell, 0). " +
+                    "Keep the ST_Dump: h3_polygon_wkt_to_cells takes one POLYGON and returns no cells for a MULTIPOLYGON. " +
+                    "The 0.0002-degree simplification (about 20 m) changes no cell at res 10 or coarser and makes a detailed boundary fill many times faster. " +
                     "Pick <res> to keep cell counts reasonable (coarser for large areas). " +
                     "Use this hex join, not an exact geometry test, whenever the dataset has H3 columns: it is much faster. " +
                     "Only for a dataset without H3 columns, mask with geometry: " +
