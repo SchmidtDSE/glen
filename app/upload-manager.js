@@ -83,6 +83,12 @@ export function validateUploadGeoJSON(obj, {
         if (features.length > maxFeatures) {
             return { ok: false, error: `Too many features (${features.length} > ${maxFeatures}). Please file a data-ingest request for large datasets.` };
         }
+        for (const f of features) {
+            const bad = outOfRange(f.geometry.coordinates);
+            if (bad) {
+                return { ok: false, error: `A polygon lies outside longitude/latitude range (${bad[0]}, ${bad[1]}). GeoJSON coordinates are [longitude, latitude] in WGS84 (EPSG:4326); the file may be in a projected coordinate system. Export it in WGS84 and upload it again.` };
+            }
+        }
         return { ok: true, kind: 'polygon', features, geometryTypes };
     }
 
@@ -101,6 +107,61 @@ export function validateUploadGeoJSON(obj, {
         }
     }
     return { ok: true, kind: 'point', features: points, geometryTypes };
+}
+
+/** The first position outside longitude/latitude range in some coordinates, or null. */
+function outOfRange(coords) {
+    if (!Array.isArray(coords)) return null;
+    if (typeof coords[0] === 'number') {
+        const [lon, lat] = coords;
+        return Math.abs(lat) > 90 || Math.abs(lon) > 180 ? coords : null;
+    }
+    for (const c of coords) {
+        const bad = outOfRange(c);
+        if (bad) return bad;
+    }
+    return null;
+}
+
+// A GeoJSON `crs` naming longitude/latitude, or Web Mercator (EPSG:3857 and
+// the older codes for it), in any of its spellings: "EPSG:3857",
+// "urn:ogc:def:crs:EPSG::3857", "urn:ogc:def:crs:OGC:1.3:CRS84".
+const LONLAT_CRS = /(^|:)(CRS84|4326)$/i;
+const WEB_MERCATOR_CRS = /(^|:)(3857|900913|102100|102113)$/;
+const EARTH_RADIUS = 6378137;
+
+function mercatorToLonLat([x, y, ...rest]) {
+    const lon = (x / EARTH_RADIUS) * 180 / Math.PI;
+    const lat = (2 * Math.atan(Math.exp(y / EARTH_RADIUS)) - Math.PI / 2) * 180 / Math.PI;
+    return [lon, lat, ...rest];
+}
+
+function mapPositions(coords, fn) {
+    return typeof coords[0] === 'number' ? fn(coords) : coords.map(c => mapPositions(c, fn));
+}
+
+/**
+ * Bring a GeoJSON to longitude/latitude, the only coordinates GeoJSON allows
+ * (RFC 7946) and the only ones the map and the H3 SQL read. A file in Web
+ * Mercator, as ArcGIS often exports it, is converted in place and its `crs`
+ * removed. A file naming any other projection is refused with a message
+ * saying how to export it; one naming none is left as it is.
+ *
+ * @returns {{ok: true, geojson: Object, from: string|null} | {ok: false, error: string}}
+ */
+export function toLonLat(obj) {
+    const name = obj?.crs?.properties?.name;
+    if (typeof name !== 'string' || LONLAT_CRS.test(name.trim())) return { ok: true, geojson: obj, from: null };
+    if (!WEB_MERCATOR_CRS.test(name.trim())) {
+        return { ok: false, error: `The file's coordinates are in ${name}. Export it in longitude/latitude (WGS84, EPSG:4326) and upload it again.` };
+    }
+    const features = obj.type === 'FeatureCollection' ? (obj.features || []) : [obj];
+    for (const f of features) {
+        const g = f?.geometry;
+        if (Array.isArray(g?.coordinates)) g.coordinates = mapPositions(g.coordinates, mercatorToLonLat);
+    }
+    delete obj.crs;
+    return { ok: true, geojson: obj, from: name };
 }
 
 /**
@@ -385,6 +446,16 @@ export class UploadManager {
      * @param {File} file
      */
     async handleFile(file) {
+        try {
+            return await this._handleFile(file);
+        } catch (err) {
+            // Anything unforeseen (the map refusing the data, say) still
+            // reaches the visitor rather than only the console.
+            return this._fail(`Could not add the file: ${err?.message || err}`);
+        }
+    }
+
+    async _handleFile(file) {
         if (file.size > this.cfg.maxBytes) {
             const mb = (this.cfg.maxBytes / 1024 / 1024).toFixed(0);
             return this._fail(
@@ -398,6 +469,13 @@ export class UploadManager {
 
         let parsed;
         try { parsed = JSON.parse(text); } catch { return this._fail('File is not valid JSON/GeoJSON.'); }
+
+        const projected = toLonLat(parsed);
+        if (!projected.ok) return this._fail(projected.error);
+        if (projected.from) {
+            parsed = projected.geojson;
+            text = JSON.stringify(parsed);
+        }
 
         const v = validateUploadGeoJSON(parsed, {
             maxFeatures: this.cfg.maxFeatures, maxPointFeatures: this.cfg.maxPointFeatures,
@@ -445,7 +523,8 @@ export class UploadManager {
         this.uploads.push(record);
 
         const noun = v.kind === 'point' ? 'point' : 'feature';
-        this._setStatus(`Added "${displayName}" (${record.featureCount} ${noun}${record.featureCount === 1 ? '' : 's'}).`);
+        const from = projected.from ? `, converted from ${projected.from}` : '';
+        this._setStatus(`Added "${displayName}" (${record.featureCount} ${noun}${record.featureCount === 1 ? '' : 's'}${from}).`);
         window.dispatchEvent(new CustomEvent('geojson-uploaded', { detail: record }));
         return { success: true, ...record };
     }

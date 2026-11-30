@@ -1188,7 +1188,7 @@ Its options:
   "options": { "max_features": 200, "ingest_url": "https://example.org/data-request" } }
 ```
 
-A file holds either polygons (Polygon, MultiPolygon) or points (Point, MultiPoint), not both. Lines and larger data are out of scope by design; the error message points to `ingest_url`.
+A file holds either polygons (Polygon, MultiPolygon) or points (Point, MultiPoint), not both. Coordinates must be longitude and latitude (WGS84, EPSG:4326), as GeoJSON requires. A file in Web Mercator (EPSG:3857, which ArcGIS often exports) is converted in the browser; a file naming any other projection, or whose coordinates are out of longitude/latitude range, is refused with a message asking for a WGS84 export. Lines and larger data are out of scope by design; the error message points to `ingest_url`.
 
 #### Boundaries
 
