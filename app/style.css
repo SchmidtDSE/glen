@@ -1517,6 +1517,13 @@ details.layer-group:not([open]) .layer-group-title::before {
 .param-span.lo-top .pr-track input[type="range"]:first-of-type { z-index: 1; }
 .param-span .param-stops button.in-range { color: var(--text-2); }
 
+/* A layer filter's range (reactive-control.js): the same two handles on a
+   continuous track, the filled part between --from and --to. */
+.rc-span { padding: 0 4px; }
+.rc-span .pr-track { width: 100%; margin: 4px 0 0; }
+.rc-span .pr-fill { left: var(--from, 0%); width: calc(var(--to, 100%) - var(--from, 0%)); }
+.rc-span.lo-top .pr-track input[type="range"]:first-of-type { z-index: 1; }
+
 /* Chart cards, newest first */
 .chart-cards-list {
     display: flex;

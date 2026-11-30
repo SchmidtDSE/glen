@@ -65,6 +65,15 @@ For a named place, call geocode first; never recall coordinates from memory.`;
  * hanging) when geolocation isn't available in the environment.
  * @returns {Promise<GeolocationPosition>}
  */
+/**
+ * A slider the agent asks for: a two-handle range unless it names another
+ * mode, starting at `value`, and never animated (an app's configured slider
+ * may still have a play button).
+ */
+export function sliderArgs({ animate, value, ...args } = {}) {
+    return { mode: 'range', ...args, ...(value != null && value !== '' && { default: value }) };
+}
+
 export function getCurrentPositionAsync(options = { enableHighAccuracy: true, timeout: 10000 }) {
     return new Promise((resolve, reject) => {
         const geo = typeof navigator !== 'undefined' && navigator.geolocation;
@@ -205,31 +214,30 @@ Note: some layers have a config default filter applied at startup. This tool rem
 
         {
             name: 'create_slider',
-            description: `Create an interactive slider that filters a vector layer by a numeric or temporal field — entirely client-side, with no round-trip per step. Use when the user wants to scrub, step, or animate through values of one field (e.g. "let me step through fire years", "add a year slider", "play the burn history over time").
+            description: `Add a slider to the settings panel that filters a vector layer by a numeric feature property, such as a year. The reader drags it and the map shows only the matching features, with no query.
 
-The slider binds as a MapLibre filter on \`field\`:
-- mode "<=" (default): shows every feature with field <= the slider value (e.g. fires accumulate as the year advances).
-- mode ">=": shows every feature with field >= the slider value (a threshold, e.g. cells at or above a temperature).
-- mode "==": shows only features whose field == the slider value (one year at a time).
+mode "range" (default): two handles, showing features whose field lies between them, e.g. fires from 2000 to 2025.
+mode ">=" or "<=": one handle, showing features at or above, or at or below, its value.
+mode "==": one handle, showing only features equal to its value.
 
-Set animate: true to add a play/pause button that sweeps min→max automatically. Only one slider can be attached to a layer at a time (creating a new one replaces it). The slider panel is shown while the layer is visible — call show_layer first if it isn't already on.
+A layer has one slider; a new one replaces it.
 
 ${pickLayerNudge}`,
             inputSchema: {
                 type: 'object',
                 properties: {
-                    layer_id: { type: 'string', description: 'Vector layer ID to attach the slider to' },
-                    field: { type: 'string', description: 'Feature property to filter on (e.g. "YEAR_"). Must be numeric or a value that compares numerically.' },
-                    min: { type: 'number', description: 'Slider minimum (low end of the field range)' },
-                    max: { type: 'number', description: 'Slider maximum (high end of the field range)' },
-                    step: { type: 'number', description: 'Slider step size (default 1)' },
-                    mode: { type: 'string', enum: ['<=', '>=', '=='], description: 'How the field compares with the slider value. Default <=.' },
-                    label: { type: 'string', description: 'Label shown on the slider panel (defaults to the field name)' },
-                    animate: { type: 'boolean', description: 'Add a play button that sweeps the range (default false)' },
+                    layer_id: { type: 'string', description: 'Vector layer ID to filter' },
+                    field: { type: 'string', description: 'Numeric feature property to filter on (e.g. "YEAR_")' },
+                    min: { type: 'number', description: 'Low end of the slider' },
+                    max: { type: 'number', description: 'High end of the slider' },
+                    step: { type: 'number', description: 'Step size (default 1)' },
+                    mode: { type: 'string', enum: ['range', '>=', '<=', '=='], description: 'How the field compares with the slider. Default range.' },
+                    value: { type: 'string', description: 'Where the handles start: "low,high" for a range, one number otherwise. Default: the whole range shown.' },
+                    label: { type: 'string', description: 'Label shown on the slider (defaults to the field name)' },
                 },
                 required: ['layer_id', 'field', 'min', 'max'],
             },
-            execute: async (args) => JSON.stringify(await mapManager.createSlider(args)),
+            execute: async (args) => JSON.stringify(await mapManager.createSlider(sliderArgs(args))),
         },
 
         {

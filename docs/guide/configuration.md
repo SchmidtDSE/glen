@@ -361,9 +361,9 @@ For *temporal filtering of static features* — stepping a year/date field on an
 
 ## Reactive-parameter controls (sliders)
 
-A `control` block turns an asset into a layer with a slider that rebinds a map property as you drag it — entirely client-side, with no LLM round-trip per step. The headline use is a **temporal filter**: scrub a year/date field across its range, either cumulatively ("show everything up to year N"), from a threshold up ("show cells at or above N") or one step at a time ([#147](https://github.com/SchmidtDSE/glen/issues/147)). The slider is a row in the **Settings** section at the top of the side panel, beside any [controls](#controls), and shows whenever the layer is visible.
+A `control` block turns an asset into a layer with a slider that filters it as you drag, in the browser, with no query and no call to the model. The common use is a filter on a year or other number, like a Streamlit or Shiny slider: a two-handle range ("fires from 2000 to 2021"), a one-sided threshold ("at or above N", "up to year N") or a single value ([#147](https://github.com/SchmidtDSE/glen/issues/147)). The slider is a row in the **Settings** section at the top of the side panel, beside any [controls](#controls), and shows whenever the layer is visible.
 
-The same control is also available to the agent at runtime via the **`create_slider`** tool — e.g. "let me step through the fire years" attaches a year slider to the active layer without any config.
+The agent can add one with the **`create_slider`** tool (or `create_control` with the controls plugin), e.g. for "let me filter the fires by year". The agent's sliders are a two-handle range unless it asks for another mode, and never have a play button.
 
 The slider composes with the layer's configured `default_filter` (applied as `["all", default_filter, sliderPredicate]`), so a base predicate survives. While a slider is active it governs the layer's filter slot, so a separate `set_filter` on the same layer is superseded the next time the slider moves.
 
@@ -375,10 +375,10 @@ The slider composes with the layer's configured `default_filter` (applied as `["
 | `max` | number | — | **Required.** High end of the slider range. |
 | `step` | number | `1` | Slider increment. |
 | `bind` | string | `"filter"` | What the slider drives. Currently `"filter"` (a MapLibre filter expression); `"style"` and `"query"` binds are reserved for future work. |
-| `mode` | string | `"<="` | For `filter` bind, how the field compares with the slider value: `"<="`, `">="` or `"=="`. The older names `"cumulative"` (`<=`) and `"step"` (`==`) still work. |
+| `mode` | string | `"<="` | For `filter` bind, how the field compares with the slider: `"range"` (two handles, the field between them), `"<="`, `">="` or `"=="`. The older names `"between"` (`range`), `"cumulative"` (`<=`) and `"step"` (`==`) still work. |
 | `label` | string | field name | Text shown on the slider panel. |
-| `default` | number | `max` for `<=`, `min` for `>=` and `==` | Initial slider value. |
-| `animate` | boolean | `false` | Add a play/pause button that sweeps `min → max` automatically. |
+| `default` | number, or `"low,high"` for a range | `max` for `<=`, `min` for `>=` and `==`, the whole span for a range | Initial slider value. |
+| `animate` | boolean | `false` | Add a play/pause button that sweeps `min → max` automatically. Not for a range. |
 | `duration_seconds` | number | `20` | Real-time seconds for one autoplay sweep (when `animate` is set). |
 | `loop` | boolean | `true` | Restart at `min` after an autoplay sweep reaches `max`. |
 
@@ -396,9 +396,8 @@ The slider composes with the layer's configured `default_filter` (applied as `["
         "min": 1835,
         "max": 2024,
         "step": 1,
-        "mode": "<=",
-        "animate": true,
-        "duration_seconds": 20
+        "mode": "range",
+        "default": "2000,2024"
       }
     }
   ]

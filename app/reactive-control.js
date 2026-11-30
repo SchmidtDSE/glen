@@ -7,9 +7,10 @@
  * layers-input.json) sets up the binding once; the control drives it
  * client-side thereafter.
  *
- * The headline use is a *temporal filter* (issue #147): step a year/date field
- * across its range, either cumulatively ("show everything up to year N") or one
- * step at a time. The same machinery is intended to generalise to other
+ * The headline use is a filter on a year or other numeric field (issue #147):
+ * a two-handle range ("fires from 2000 to 2025"), a one-sided threshold
+ * ("everything up to year N", "at or above 40"), or one value at a time. The
+ * same machinery is intended to generalise to other
  * reactive parameters (a weight slider that re-styles, etc.) by adding `bind`
  * kinds to `buildControlAction` — `filter` is implemented here.
  *
@@ -25,7 +26,7 @@ import { mountSetting, refreshSettings, SETTING } from './settings-section.js';
 const DEFAULTS = {
     type: 'slider',
     bind: 'filter',
-    mode: '<=',   // '<=' | '>=' | '==' (or the older names 'cumulative' and 'step')
+    mode: '<=',   // 'range' | '<=' | '>=' | '==' (or the older names 'between', 'cumulative' and 'step')
     step: 1,
     animate: false,
     duration_seconds: 20,
@@ -33,16 +34,25 @@ const DEFAULTS = {
 };
 
 /** The older mode names, kept so existing configs and sessions still work. */
-const MODE_ALIASES = { cumulative: '<=', step: '==' };
+const MODE_ALIASES = { cumulative: '<=', step: '==', between: 'range' };
 
 /**
- * The comparison a filter slider makes: `<=` shows features up to the value,
- * `>=` those at or above it (a threshold, #362), `==` only the value itself.
- * Unknown modes fall back to `<=`.
+ * The comparison a filter slider makes: `range` shows features between its two
+ * handles, `<=` those up to the value, `>=` those at or above it (a threshold,
+ * #362), `==` only the value itself. Unknown modes fall back to `<=`.
  */
 export function comparison(mode) {
     const op = MODE_ALIASES[mode] || mode;
-    return ['<=', '>=', '=='].includes(op) ? op : '<=';
+    return ['range', '<=', '>=', '=='].includes(op) ? op : '<=';
+}
+
+/** A range's two ends, from `[lo, hi]` or "lo,hi", in order; null if not two numbers. */
+export function rangePair(v) {
+    const parts = Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : null;
+    if (!parts || parts.length !== 2) return null;
+    const [a, b] = parts.map(Number);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    return a <= b ? [a, b] : [b, a];
 }
 
 /**
@@ -60,7 +70,12 @@ export function buildControlAction(config, value) {
     if (bind === 'filter') {
         const field = config.field;
         if (!field) return null;
-        return { kind: 'filter', expr: [comparison(config.mode), ['get', field], value] };
+        const op = comparison(config.mode);
+        if (op === 'range') {
+            const [lo, hi] = value;
+            return { kind: 'filter', expr: ['all', ['>=', ['get', field], lo], ['<=', ['get', field], hi]] };
+        }
+        return { kind: 'filter', expr: [op, ['get', field], value] };
     }
     // 'style' and 'query' binds are reserved for follow-up work (the
     // landscape-frontiers weight slider). Unknown bind → no-op.
@@ -69,6 +84,7 @@ export function buildControlAction(config, value) {
 
 /** Initial slider value when the config doesn't pin one. */
 function initialValue(config) {
+    if (comparison(config.mode) === 'range') return rangePair(config.default) || [config.min, config.max];
     if (config.default != null) return config.default;
     // Start where the layer shows the most: `<=` at the high end, `>=` at the
     // low end, so the static (pre-play) state shows every feature. `==` starts
@@ -96,7 +112,8 @@ export class ReactiveControl {
             throw new Error('ReactiveControl requires numeric min and max');
         }
 
-        this.value = this._quantize(clamp(initialValue(this.config), this.config.min, this.config.max));
+        this.isRange = comparison(this.config.mode) === 'range';
+        this.value = this._bound(initialValue(this.config));
         this.visible = true;
         this.playing = false;
         this.rafId = null;
@@ -104,6 +121,7 @@ export class ReactiveControl {
         this.destroyed = false;
 
         this._panel = null;
+        this._pending = null;
         if (this.doc) this._build();
         this.emit();   // apply the initial binding
     }
@@ -112,12 +130,54 @@ export class ReactiveControl {
     emit() {
         const action = buildControlAction(this.config, this.value);
         if (action) this.apply(action);
-        if (this._valueEl) this._valueEl.textContent = this._format(this.value);
+        this._showValue();
     }
 
+    /**
+     * Apply the filter at most once a frame while a handle is dragged: the
+     * readout follows the handle at once, and the map catches up on the next
+     * frame instead of redrawing for every input event.
+     */
+    _emitSoon() {
+        this._showValue();
+        if (typeof requestAnimationFrame !== 'function') { this.emit(); return; }
+        if (this._pending) return;
+        this._pending = requestAnimationFrame(() => { this._pending = null; if (!this.destroyed) this.emit(); });
+    }
+
+    _showValue() {
+        if (!this._valueEl) return;
+        this._valueEl.textContent = this.isRange
+            ? `${this._format(this.value[0])} – ${this._format(this.value[1])}`
+            : this._format(this.value);
+        if (this._span) {
+            const { min, max } = this.config;
+            const at = (v) => `${((v - min) / Math.max(max - min, 1e-12)) * 100}%`;
+            this._span.style.setProperty('--from', at(this.value[0]));
+            this._span.style.setProperty('--to', at(this.value[1]));
+            // Both handles at the top end: the "from" handle on top, so it can move left.
+            this._span.classList.toggle('lo-top', this.value[0] === this.value[1] && this.value[1] === max);
+        }
+    }
+
+    /** A value held to the slider: a single number, or for a range two in order. */
+    _bound(v) {
+        const { min, max } = this.config;
+        if (this.isRange) {
+            const pair = rangePair(v) || [min, max];
+            return pair.map(x => clamp(x, min, max));
+        }
+        return this._quantize(clamp(Number(v), min, max));
+    }
+
+    /** Set the value: a number, or for a range `[lo, hi]` or "lo,hi". */
     setValue(v) {
-        this.value = this._quantize(clamp(Number(v), this.config.min, this.config.max));
-        if (this._slider) this._slider.value = String(this.value);
+        this.value = this._bound(v);
+        if (this.isRange) {
+            if (this._lo) { this._lo.value = String(this.value[0]); this._hi.value = String(this.value[1]); }
+        } else if (this._slider) {
+            this._slider.value = String(this.value);
+        }
         this.emit();
     }
 
@@ -150,6 +210,7 @@ export class ReactiveControl {
         panel.dataset.layerId = this.layerId;
 
         const label = this.config.label || this.displayName;
+        if (this.isRange) { this._buildRange(panel, label); return; }
         const playBtn = this.config.animate
             ? '<button type="button" class="rc-play" title="Play / Pause" aria-label="Play">▶</button>'
             : '';
@@ -175,7 +236,7 @@ export class ReactiveControl {
         this._slider.addEventListener('input', () => {
             if (this.playing) this.pause();
             this.value = Number(this._slider.value);
-            this.emit();
+            this._emitSoon();
         });
         if (this._playBtn) {
             this._playBtn.addEventListener('click', () => {
@@ -184,10 +245,44 @@ export class ReactiveControl {
         }
     }
 
+    /** Two handles on one track, as in the settings' range control (control-panel.js). */
+    _buildRange(panel, label) {
+        const { min, max, step } = this.config;
+        const input = (name, v) => `<input type="range" aria-label="${escapeAttr(`${label}: ${name}`)}"
+                       min="${min}" max="${max}" step="${step}" value="${v}" />`;
+        panel.innerHTML = `
+            <div class="param-head">
+                <span class="step-label rc-label" title="${escapeAttr(label)}">${escapeHtml(label)}</span>
+                <span class="param-value rc-value"></span>
+            </div>
+            <div class="rc-span">
+                <div class="pr-track"><div class="pr-fill"></div>${input('from', this.value[0])}${input('to', this.value[1])}</div>
+            </div>
+        `;
+        mountSetting(panel, SETTING.FILTER, { doc: this.doc, railSlot: SLOT.REACTIVE });
+
+        this._panel = panel;
+        this._span = panel.querySelector('.rc-span');
+        this._valueEl = panel.querySelector('.rc-value');
+        [this._lo, this._hi] = panel.querySelectorAll('.pr-track input');
+        // The low handle never passes the high one, nor the high the low.
+        this._lo.addEventListener('input', () => {
+            if (+this._lo.value > +this._hi.value) this._lo.value = this._hi.value;
+            this.value = [Number(this._lo.value), Number(this._hi.value)];
+            this._emitSoon();
+        });
+        this._hi.addEventListener('input', () => {
+            if (+this._hi.value < +this._lo.value) this._hi.value = this._lo.value;
+            this.value = [Number(this._lo.value), Number(this._hi.value)];
+            this._emitSoon();
+        });
+        this._showValue();
+    }
+
     // ---- Autoplay (temporal sweep) ----
 
     play() {
-        if (!this.config.animate || this.destroyed) return;
+        if (!this.config.animate || this.isRange || this.destroyed) return;
         // Restart from the low end so the sweep accumulates from the beginning.
         if (this.value >= this.config.max) this.setValue(this.config.min);
         // The sweep position advances continuously; the bound value is that
@@ -249,6 +344,7 @@ export class ReactiveControl {
     destroy() {
         this.destroyed = true;
         this.pause();
+        if (this._pending && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._pending);
         if (this._panel) this._panel.remove();
         refreshSettings(this.doc);
     }

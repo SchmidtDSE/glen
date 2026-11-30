@@ -25,6 +25,8 @@
  * plugin, `create_control` takes over from `create_slider`.
  */
 
+import { sliderArgs } from '../../app/map-control-tools.js';
+
 const CONTROL_FIELDS = ['id', 'label', 'token', 'tokens', 'options', 'control', 'default', 'when', 'format', 'all_label'];
 
 /** The prompt section naming the configured controls and their tokens (static per deployment). */
@@ -42,7 +44,7 @@ export function createControlTools({ bus, panel, map, charts }) {
 
 bind "param" (default): a setting whose value enters SQL as a {{TOKEN}}. A chart drawn with render_chart whose sql uses the token re-runs whenever the reader changes the control. Give id, label, token and options; an option is a value or {"value", "label", "tokens"}, and an option's "tokens" are bound while it is chosen, so one choice can set a dataset path and its column together. control "range" takes ordered options and binds {{TOKEN_MIN}} and {{TOKEN_MAX}}; "slider" picks one of ordered options; "segmented" and "select" pick one. "when": {"<control id>": value} shows a control only at that setting of another.
 
-bind "filter": a slider that filters one vector layer by a numeric feature property, with no query. Give layer_id, field, min and max; mode "<=" (default), ">=" or "==".
+bind "filter": a slider that filters one vector layer by a numeric feature property, such as a year, with no query. Give layer_id, field, min and max. mode "range" (default) has two handles and shows features between them; ">=" and "<=" have one handle and show features at or above, or at or below, it; "==" shows only features equal to it. "value" sets where the handles start, as "low,high" for a range.
 
 Call again with the same id to change a control: fields you pass replace the old ones, and "value" alone sets what it shows. get_map_state lists the controls and their values.`,
         inputSchema: {
@@ -55,7 +57,7 @@ Call again with the same id to change a control: fields you pass replace the old
                 options: { type: 'array', items: {}, description: 'param: the choices, as values or {"value", "label", "tokens"} objects. A value is always one of these, so it is safe in SQL.' },
                 control: { type: 'string', enum: ['segmented', 'select', 'slider', 'range'], description: 'param: how it is drawn. Default: buttons for up to five options, else a menu.' },
                 default: { type: 'string', description: 'param: the starting value; for a range, two options as "low,high"' },
-                value: { type: 'string', description: 'param: set the control to this value; for a range, two options as "low,high"' },
+                value: { type: 'string', description: 'param: set the control to this value; for a range, two options as "low,high". filter: where the handles start, "low,high" for a range.' },
                 when: { type: 'object', description: 'param: show this control only when other controls have these values, e.g. {"unit": "radius"}' },
                 format: { type: 'string', description: 'param: label for a bare option value, with {} for the value, e.g. "{} km"' },
                 layer_id: { type: 'string', description: 'filter: the vector layer to filter' },
@@ -63,8 +65,7 @@ Call again with the same id to change a control: fields you pass replace the old
                 min: { type: 'number', description: 'filter: slider minimum' },
                 max: { type: 'number', description: 'filter: slider maximum' },
                 step: { type: 'number', description: 'filter: slider step (default 1)' },
-                mode: { type: 'string', enum: ['<=', '>=', '=='], description: 'filter: how the field compares with the slider value. Default <=.' },
-                animate: { type: 'boolean', description: 'filter: add a play button that sweeps the range' },
+                mode: { type: 'string', enum: ['range', '>=', '<=', '=='], description: 'filter: how the field compares with the slider. Default range.' },
             },
             required: [],
         },
@@ -74,7 +75,8 @@ Call again with the same id to change a control: fields you pass replace the old
     async function applyControl(args) {
         if (args.bind === 'filter') {
             if (!map?.createSlider) return { success: false, error: 'This app has no map to filter.' };
-            return map.createSlider(args);
+            const { bind, ...rest } = args;
+            return map.createSlider(sliderArgs(rest));
         }
         if (args.bind && args.bind !== 'param') return { success: false, error: `Unknown bind "${args.bind}"; use param or filter.` };
         const prev = args.id != null ? bus.get(String(args.id)) : null;
