@@ -90,6 +90,15 @@ describe('local catalog tools', () => {
         expect(await byName.get_schema.execute({ dataset_id: 'megamove-corridors' })).toContain("read_parquet('s3://mirror/megamove/corridors.parquet')");
     });
 
+    // A layer listed as a raster can also have SQL tables, and a model that
+    // trusted the prompt's layer list said "no data" without looking
+    // (SchmidtDSE/glen#553). The rule lives in the tool, not the prompt.
+    it('get_schema asks to be called before saying a dataset lacks the data', async () => {
+        const { byName } = await tools();
+        expect(byName.get_schema.description).toMatch(/SQL tables/);
+        expect(byName.get_schema.description).toMatch(/before saying a dataset lacks the data/);
+    });
+
     it('lists the MCP catalog tools the app leaves out', () => {
         expect(MCP_CATALOG_TOOLS).toEqual(expect.arrayContaining(['browse_stac_catalog', 'get_stac_details', 'get_collection']));
     });
