@@ -25,7 +25,7 @@ import { ensurePanelActions } from './panel-actions.js';
 const DEFAULTS = {
     bucketUrl: 'https://s3-west.nrp-nautilus.io/public-output',
     prefix: 'uploads',
-    maxBytes: 5 * 1024 * 1024, // 5 MB — inline geojson stays snappy below this
+    maxBytes: 20 * 1024 * 1024, // 20 MB; parsed and drawn on the main thread, so keep it modest
     maxFeatures: 1000,
     // Points are small and come in quantity (occurrence records), so they get
     // their own cap; the byte cap above still applies (#435).
