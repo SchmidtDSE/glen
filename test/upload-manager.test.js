@@ -11,6 +11,8 @@ import {
     contentHash,
     s3UploadStore,
     workerUploadStore,
+    toLonLat,
+    UploadManager,
 } from '../app/upload-manager.js';
 
 const poly = (coords, props = {}) => ({
@@ -253,5 +255,88 @@ describe('upload stores', () => {
         await w.replace({ id: 3 });
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('a.geojson'), 'the worker did not answer');
         warn.mockRestore();
+    });
+});
+
+describe('projections', () => {
+    const mercator = (crs) => ({
+        type: 'FeatureCollection',
+        crs: { type: 'name', properties: { name: crs } },
+        features: [poly([[[-13615966, 4552076], [-13604834, 4552076], [-13604834, 4565000], [-13615966, 4552076]]], { a: 1 })],
+    });
+
+    it('converts Web Mercator to longitude/latitude and drops the crs', () => {
+        for (const name of ['EPSG:3857', 'urn:ogc:def:crs:EPSG::3857', 'EPSG:102100']) {
+            const r = toLonLat(mercator(name));
+            expect(r.ok).toBe(true);
+            expect(r.from).toBe(name);
+            expect(r.geojson.crs).toBeUndefined();
+            const [lon, lat] = r.geojson.features[0].geometry.coordinates[0][0];
+            expect(lon).toBeCloseTo(-122.315, 2);
+            expect(lat).toBeCloseTo(37.806, 3);
+            expect(validateUploadGeoJSON(r.geojson).ok).toBe(true);
+        }
+    });
+
+    it('leaves longitude/latitude alone, with or without a crs', () => {
+        const plain = { type: 'FeatureCollection', features: [poly(SQUARE)] };
+        expect(toLonLat(plain)).toEqual({ ok: true, geojson: plain, from: null });
+        const named = { ...plain, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:OGC:1.3:CRS84' } } };
+        expect(toLonLat(named).from).toBeNull();
+    });
+
+    it('refuses any other projection, saying how to export the file', () => {
+        const r = toLonLat(mercator('EPSG:3310'));
+        expect(r.ok).toBe(false);
+        expect(r.error).toMatch(/EPSG:3310.*EPSG:4326/);
+    });
+
+    it('refuses projected polygons with no crs', () => {
+        const r = validateUploadGeoJSON(poly([[[500000, 4200000], [500100, 4200000], [500100, 4200100], [500000, 4200000]]]));
+        expect(r.ok).toBe(false);
+        expect(r.error).toMatch(/outside longitude\/latitude range.*projected/);
+    });
+});
+
+describe('UploadManager.handleFile', () => {
+    const file = (obj, name = 'area.geojson') => {
+        const text = JSON.stringify(obj);
+        return { name, size: text.length, text: async () => text };
+    };
+    const manager = (addUploadedLayer) => {
+        const puts = [];
+        const store = { verb: 'Uploading', put: async ({ text, hash }) => { puts.push(text); return { url: `/upload/${hash}.geojson` }; } };
+        const m = new UploadManager({ map: {}, addUploadedLayer }, {}, { store });
+        return { m, puts };
+    };
+
+    it('stores and draws a Web Mercator file in longitude/latitude', async () => {
+        vi.stubGlobal('window', new EventTarget());
+        const add = vi.fn(() => ({ success: true, layer_id: 'up-1' }));
+        const { m, puts } = manager(add);
+        const fc = {
+            type: 'FeatureCollection', crs: { type: 'name', properties: { name: 'EPSG:3857' } },
+            features: [poly([[[-13615966, 4552076], [-13604834, 4552076], [-13604834, 4565000], [-13615966, 4552076]]])],
+        };
+        const r = await m.handleFile(file(fc));
+        expect(r.success).toBe(true);
+        expect(JSON.parse(puts[0]).crs).toBeUndefined();
+        expect(add.mock.calls[0][0].bounds[1]).toBeCloseTo(37.806, 3);
+        vi.unstubAllGlobals();
+    });
+
+    it('reports an error the map throws instead of leaving the upload hanging', async () => {
+        const { m } = manager(() => { throw new Error('Invalid LngLat latitude value'); });
+        const errors = [];
+        const listener = (e) => errors.push(e.detail.message);
+        const target = new EventTarget();
+        vi.stubGlobal('window', target);
+        target.addEventListener('geojson-upload-error', listener);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const r = await m.handleFile(file({ type: 'FeatureCollection', features: [poly(SQUARE)] }));
+        warn.mockRestore();
+        vi.unstubAllGlobals();
+        expect(r.success).toBe(false);
+        expect(errors).toEqual(['Could not add the file: Invalid LngLat latitude value']);
     });
 });
