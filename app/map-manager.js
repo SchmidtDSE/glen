@@ -18,7 +18,8 @@ import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpress
 import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue } from './legend-helpers.js';
 import { mountOverlay, SLOT } from './overlay-rail.js';
 import { ensurePanelActions } from './panel-actions.js';
-import { panelSection, SECTION } from './panel-sections.js';
+import { panelSection, panelViews, SECTION } from './panel-sections.js';
+import { settingsList, refreshSettings, setLayerSlotResolver } from './settings-section.js';
 
 const BASEMAPS = {
     natgeo: {
@@ -83,6 +84,7 @@ export class MapManager {
         this._legendContent = null;
         this._legendItems = new Map();   // layerId → DOM element
         this._legendGroups = new Map();  // groupName → group wrapper element (grouped legend sections)
+        this._legendInline = false;      // legends under their layer rows (phone sheet, #562)
         this._colormapCache = new Map(); // colormap name → CSS gradient string
         this._hexLegendRefs = new Map(); // layerId → { minSpan, maxSpan, resNote } for zoom-reactive relabeling
         this._hexLegendReactive = false; // moveend handler registered lazily on first hex legend
@@ -2360,6 +2362,9 @@ export class MapManager {
         // (upload, export) that mount into the same row later.
         ensurePanelActions(layerControls).append(globeBtn, cycleBtn);
 
+        // Map and Analysis views, and the switch between them (#562)
+        panelViews(container);
+
         this._refreshCycleBtnState();
     }
 
@@ -2375,7 +2380,12 @@ export class MapManager {
         // Remember the resolved element so runtime-added layers (hex tiles)
         // can append their own control without a full re-render.
         this._controlsContainerEl = container;
+        // Layers' own controls live under the rows about to be rebuilt; put
+        // them back in Settings first, and move them under the new rows below
+        const list = settingsList(document);
+        if (list) for (const el of container.querySelectorAll('.layer-controls > .setting')) list.appendChild(el);
         container.innerHTML = '';
+        setLayerSlotResolver(id => this._rowSlot(id, 'layer-controls'));
 
         // Group layers by their group name (null → ungrouped).
         // `sidebar: false` layers are skipped here and nowhere else (#352):
@@ -2440,6 +2450,11 @@ export class MapManager {
         for (const tg of this._toggleGroups.values()) {
             if (tg.label != null) this.switchToggleGroupVersion(tg.name, tg.label);
         }
+
+        // The rows were rebuilt: the layers' controls move under them, and
+        // legends that sat under them go back in
+        this._rehomeLayerControls();
+        if (this._legendInline) this._rehomeLegends();
     }
 
     /**
@@ -2729,6 +2744,8 @@ export class MapManager {
         if (!state) return;
         if (state.sidebar === false) return;   // configured out of the panel (#352)
         container.appendChild(this._createLayerItem(layerId, state));
+        this._rehomeLayerControls();
+        if (this._legendInline && this._legendItems.has(layerId)) this._rehomeLegends();
         this._refreshCycleBtnState();
     }
 
@@ -2885,19 +2902,7 @@ export class MapManager {
         this._legendItems.delete(layerId);
         this._hexLegendRefs?.delete(layerId);
 
-        const state = this.layers.get(layerId);
-        if (state?.group) {
-            const wrapper = this._legendGroups?.get(state.group);
-            if (wrapper) {
-                const anyMemberVisible = [...wrapper.querySelectorAll('.legend-section')]
-                    .some(el => el.style.display !== 'none');
-                wrapper.style.display = anyMemberVisible ? '' : 'none';
-            }
-        }
-        if (this._legendEl) {
-            const anyVisible = [...this._legendItems.values()].some(el => el.style.display !== 'none');
-            this._legendEl.style.display = anyVisible ? '' : 'none';
-        }
+        this._syncLegendPanel();
     }
 
     /**
@@ -3192,9 +3197,14 @@ export class MapManager {
      * backward compatible). Also un-hides the wrapper so a re-shown member brings
      * its group heading back.
      * @param {Object} state - entry from this.layers
+     * @param {string} layerId
      * @returns {HTMLElement}
      */
-    _legendParentFor(state) {
+    _legendParentFor(state, layerId) {
+        if (this._legendInline) {
+            const slot = this._legendRowSlot(state, layerId);
+            if (slot) return slot;
+        }
         if (!state.group) return this._legendContent;
         let wrapper = this._legendGroups.get(state.group);
         if (!wrapper) {
@@ -3212,6 +3222,103 @@ export class MapManager {
         return wrapper;
     }
 
+    /**
+     * Under the phone sheet a layer's legend sits under its row in the layer
+     * panel, as in a GIS table of contents, and the map keeps the legends of
+     * layers with no row (SchmidtDSE/glen#562). Moves every section there, or
+     * back to the map's legend panel.
+     * @param {boolean} on
+     */
+    setLegendInline(on) {
+        this._legendInline = Boolean(on);
+        this._rehomeLegends();
+    }
+
+    /** Put every legend section where it now belongs. */
+    _rehomeLegends() {
+        if (!this._legendItems?.size) return;
+        for (const [layerId, item] of this._legendItems) {
+            const state = this.layers.get(layerId);
+            if (!state) continue;
+            const parent = this._legendParentFor(state, layerId);
+            if (item.parentElement !== parent) parent.appendChild(item);
+        }
+        this._syncLegendPanel();
+    }
+
+    /**
+     * The slot under a layer's row that holds its legend, made on first use,
+     * or null when the layer has no row (\`sidebar: false\`). A toggle group's
+     * members share the group's row.
+     */
+    _legendRowSlot(state, layerId) {
+        return this._rowSlot(layerId, 'layer-legend');
+    }
+
+    /**
+     * The row a layer's legend and controls go under: its own, or its toggle
+     * group's. Null when it has no row.
+     */
+    _panelRowFor(layerId) {
+        const root = this._controlsContainerEl;
+        if (!root) return null;
+        const state = this.layers.get(layerId);
+        const tg = state?.toggleGroup && this._toggleGroups?.get(state.toggleGroup);
+        return tg
+            ? [...root.querySelectorAll('.layer-toggle-group')].find(el => el.dataset.toggleGroup === tg.name) || null
+            : this._layerRow(layerId);
+    }
+
+    /** A slot under a layer's row (`layer-controls`, `layer-legend`), made on first use. */
+    _rowSlot(layerId, className) {
+        const row = this._panelRowFor(layerId);
+        if (!row) return null;
+        let slot = row.querySelector(`:scope > .${className}`);
+        if (!slot) {
+            slot = document.createElement('div');
+            slot.className = className;
+            // controls first, then the legend, whichever is made first
+            if (className === 'layer-controls') row.querySelector(':scope > .layer-legend')?.before(slot);
+            if (!slot.isConnected) row.appendChild(slot);
+        }
+        return slot;
+    }
+
+    /**
+     * Move a layer's own controls (filter slider, time-series player,
+     * trajectory playback) from Settings to under its row, where they act
+     * (SchmidtDSE/glen#562). They are made with the layer, before the panel's
+     * rows exist, so they start in Settings and move once the rows do. A
+     * layer with no row keeps its control in Settings.
+     */
+    _rehomeLayerControls() {
+        const list = settingsList(document);
+        if (!list) return;
+        let moved = false;
+        for (const el of [...list.querySelectorAll(':scope > .setting[data-layer-id]')]) {
+            const slot = this._rowSlot(el.dataset.layerId, 'layer-controls');
+            if (!slot) continue;
+            slot.appendChild(el);
+            moved = true;
+        }
+        if (moved) refreshSettings(document);
+    }
+
+    /**
+     * Show the map's legend panel, and each group heading in it, only while a
+     * section inside is showing.
+     */
+    _syncLegendPanel() {
+        if (!this._legendEl) return;
+        const showing = el => el.style.display !== 'none';
+        for (const wrapper of this._legendGroups?.values() || []) {
+            const any = [...wrapper.querySelectorAll('.legend-section')].some(showing);
+            wrapper.style.display = any ? '' : 'none';
+        }
+        const any = [...this._legendContent.querySelectorAll('.legend-section')].some(showing);
+        this._legendEl.style.display = any ? '' : 'none';
+    }
+
     async _showLegend(layerId) {
         const state = this.layers.get(layerId);
         if (!state) return;
@@ -3226,7 +3333,8 @@ export class MapManager {
             const heading = cached.querySelector('h4');
             if (heading) heading.textContent = share.title;
             cached.style.display = '';
-            if (state.group) this._legendParentFor(state); // re-show group wrapper
+            if (state.group) this._legendParentFor(state, layerId); // re-show group wrapper
+            this._syncLegendPanel();
             return;
         }
 
@@ -3355,9 +3463,10 @@ export class MapManager {
         const heading = item.querySelector('h4');
         if (heading) heading.textContent = share.title;
 
-        this._legendParentFor(state).appendChild(item);
+        this._legendParentFor(state, layerId).appendChild(item);
         this._legendItems.set(layerId, item);
         if (share.owner !== layerId) this._hideLegend(layerId);
+        this._syncLegendPanel();
     }
 
     /**
@@ -3421,21 +3530,8 @@ export class MapManager {
     _hideLegend(layerId) {
         const item = this._legendItems.get(layerId);
         if (item) item.style.display = 'none';
-        // Hide a group wrapper once all its member sections are hidden
-        const state = this.layers.get(layerId);
-        if (state?.group) {
-            const wrapper = this._legendGroups.get(state.group);
-            if (wrapper) {
-                const anyMemberVisible = [...wrapper.querySelectorAll('.legend-section')]
-                    .some(el => el.style.display !== 'none');
-                wrapper.style.display = anyMemberVisible ? '' : 'none';
-            }
-        }
-        // Hide the whole panel when nothing is visible
-        if (this._legendEl) {
-            const anyVisible = [...this._legendItems.values()].some(el => el.style.display !== 'none');
-            this._legendEl.style.display = anyVisible ? '' : 'none';
-        }
+        // Hide a group wrapper, and the panel, once nothing in them shows
+        this._syncLegendPanel();
     }
 
     /**

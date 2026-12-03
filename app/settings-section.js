@@ -63,6 +63,16 @@ export function settingsList(doc = globalThis.document, pane = settingsPane(doc)
  * @param {number} [opts.railSlot] - the overlay-rail slot for the fallback
  */
 export function mountSetting(el, order, { doc = el.ownerDocument || globalThis.document, railSlot = order } = {}) {
+    // A layer's own control goes under that layer's row when it has one
+    // (SchmidtDSE/glen#562); the map manager says where that is.
+    const slot = el.dataset?.layerId && layerSlot?.(el.dataset.layerId);
+    if (slot) {
+        el.style.order = String(order);
+        el.classList.add('setting');
+        slot.appendChild(el);
+        refreshSettings(doc);
+        return slot;
+    }
     const list = settingsList(doc);
     if (!list) return mountOverlay(el, railSlot, doc);
     el.style.order = String(order);
@@ -70,6 +80,17 @@ export function mountSetting(el, order, { doc = el.ownerDocument || globalThis.d
     list.appendChild(el);
     refreshSettings(doc);
     return list;
+}
+
+let layerSlot = null;
+
+/**
+ * Register where a layer's own controls go: a function from a layer id to
+ * the slot under its row, or null when it has none. Set by the map manager.
+ * @param {((layerId: string) => Element|null)|null} fn
+ */
+export function setLayerSlotResolver(fn) {
+    layerSlot = fn;
 }
 
 /** Hide the section when nothing in it is showing; call after a control is shown, hidden or removed. */

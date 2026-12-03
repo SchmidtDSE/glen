@@ -136,7 +136,7 @@ body.sidebar-mode #sidebar-layers-pane:not(.collapsed) .menu-header .section-tit
 }
 
 body.sidebar-mode #sidebar-layers-pane:not(.collapsed) .menu-header {
-    justify-content: flex-end;
+    justify-content: space-between;
     margin-bottom: 4px;
 }
 
@@ -428,8 +428,7 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
     }
 
     /* ----- Panes: one at a time ----- */
-    body.sheet-mode:not([data-sheet-tab="layers"]) #sidebar-layers-pane,
-    body.sheet-mode:not([data-sheet-tab="legend"]) #map-overlay-rail,
+    body.sheet-mode[data-sheet-tab="chat"] #sidebar-layers-pane,
     body.sheet-mode:not([data-sheet-tab="chat"]) #chat-messages,
     body.sheet-mode:not([data-sheet-tab="chat"]) #chat-input-container,
     body.sheet-mode:not([data-sheet-tab="chat"]) #sidebar-footer,
@@ -441,8 +440,7 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
        this the layers list keeps its natural height, overflows a short
        sheet, and its bottom — and the chat below it — cannot be reached. */
     body.sidebar-mode.sheet-mode #sidebar-layers-pane,
-    body.sidebar-mode.sheet-mode #chat-messages,
-    body.sidebar-mode.sheet-mode #map-overlay-rail {
+    body.sidebar-mode.sheet-mode #chat-messages {
         flex: 1 1 auto;
         min-height: 0;
         max-height: none;
@@ -463,34 +461,17 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
         flex: 0 0 auto;
     }
 
-    /* ----- Map overlays move into the sheet -----------------------------
-       Stacked over a phone-sized map the legend, slider and hex controls
-       cover most of it. On mobile they dock here instead, as their own
-       pane, so the map stays a map. */
-    body.sidebar-mode.sheet-mode[data-sheet-tab="legend"] #map-overlay-rail {
-        position: static;
-        display: flex;
-        flex-direction: column;
-        align-items: stretch;
-        gap: 10px;
-        width: auto;
-        padding: 4px 12px 12px;
-        pointer-events: auto;
-    }
-
-    body.sidebar-mode.sheet-mode[data-sheet-tab="legend"] #map-overlay-rail > * {
-        position: static;
-        max-width: none;
-    }
-
-    /* The legend is scrolled by the pane, not by itself. */
-    body.sidebar-mode.sheet-mode #legend {
-        max-height: none;
+    /* ----- What stays on the map ---------------------------------------
+       A layer's legend moves under its row in the Map tab (map-manager.js,
+       SchmidtDSE/glen#562). The rail keeps the rest (the H3 badge, the
+       legend of a layer with no row) and floats above the sheet's top edge. */
+    body.sidebar-mode.sheet-mode #map-overlay-rail {
+        bottom: calc(var(--sheet-h, 96px) + 10px);
+        max-height: calc(100vh - var(--sheet-h, 96px) - var(--app-header-h, 0px) - 20px);
     }
 
     /* At peek there is nothing to show but the handle and the tabs. */
     body.sheet-mode[data-sheet-detent="peek"] #sidebar-layers-pane,
-    body.sheet-mode[data-sheet-detent="peek"] #map-overlay-rail,
     body.sheet-mode[data-sheet-detent="peek"] #chat-messages,
     body.sheet-mode[data-sheet-detent="peek"] #chat-input-container,
     body.sheet-mode[data-sheet-detent="peek"] #sidebar-footer {
