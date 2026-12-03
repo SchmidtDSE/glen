@@ -18,6 +18,7 @@
  */
 
 import { datasetCitation, datasetItemHtml, escapeHtml } from './dataset-citations.js';
+import { catalogBrowserUrl } from './layer-info.js';
 
 /** The fragment that opens the page. */
 export const DATA_PAGE_HASH = '#data';
@@ -78,7 +79,7 @@ export function catalogDatasets(entries = []) {
  * @param {boolean} [opts.degraded] - the catalog could not be reached at boot
  * @returns {string}
  */
-export function dataPageHtml(datasets, { catalogUrl = null, degraded = false } = {}) {
+export function dataPageHtml(datasets, { catalogUrl = null, degraded = false, browser } = {}) {
     const link = (href, text) => `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
     const from = catalogUrl ? ` Each entry comes from its record in the ${link(catalogUrl, 'STAC catalog')}.` : '';
     const intro = `<p class="data-page-intro">The datasets this app loads, with the citation each one's catalog record gives. Please cite the ones your work uses.${from}</p>`;
@@ -90,14 +91,19 @@ export function dataPageHtml(datasets, { catalogUrl = null, degraded = false } =
         return `${intro}<p class="data-page-empty">${why}</p>`;
     }
 
+    // each record in the catalog browser too, when the app has one (#563)
+    const item = d => {
+        const url = catalogBrowserUrl(d.stacUrl, browser);
+        return datasetItemHtml(d, { newTab: true, meta: url ? [link(url, 'Open in catalog')] : [] });
+    };
     const items = datasets.map(d => {
         let sub = '';
         if (d.children.length) {
             const n = d.children.length;
-            const kids = d.children.map(c => `<li>${datasetItemHtml(c, { newTab: true })}</li>`).join('');
+            const kids = d.children.map(c => `<li>${item(c)}</li>`).join('');
             sub = `<details class="ds-children"><summary>${n} sub-collection${n === 1 ? '' : 's'}</summary><ol class="ds-list">${kids}</ol></details>`;
         }
-        return `<li>${datasetItemHtml(d, { newTab: true })}${sub}</li>`;
+        return `<li>${item(d)}${sub}</li>`;
     }).join('\n');
     return `${intro}<ol class="ds-list">\n${items}\n</ol>`;
 }
@@ -116,7 +122,7 @@ export function dataPageHtml(datasets, { catalogUrl = null, degraded = false } =
  * @param {Window} [opts.win]
  * @returns {{element: HTMLDialogElement, open: Function, close: Function}}
  */
-export function mountDataPage(catalog, { doc = document, win = window } = {}) {
+export function mountDataPage(catalog, { doc = document, win = window, browser } = {}) {
     const dialog = doc.createElement('dialog');
     dialog.id = 'data-page';
     dialog.setAttribute('aria-labelledby', 'data-page-title');
@@ -144,6 +150,7 @@ export function mountDataPage(catalog, { doc = document, win = window } = {}) {
         body.innerHTML = dataPageHtml(catalogDatasets(catalog?.getAll?.() || []), {
             catalogUrl: catalog?.catalogUrl || null,
             degraded: Boolean(catalog?.degraded),
+            browser,
         });
     };
 
