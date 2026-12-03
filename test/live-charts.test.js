@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ChartRenderer } from '../app/chart-renderer.js';
 import { createRenderChartTool } from '../app/chart-tool.js';
 import { ParamBus } from '../app/params.js';
+import { panelSection, SECTION } from '../app/panel-sections.js';
 
 const fakePlot = {
     barY: () => ({}), lineY: () => ({}), dot: () => ({}), rectY: () => ({}), binX: () => ({}), ruleY: () => ({}),
@@ -37,12 +38,15 @@ describe('ChartRenderer in place (#426)', () => {
     });
 
     it('puts the Charts section after Settings in the side panel, newest first', async () => {
-        document.body.innerHTML = '<div id="menu"><section class="param-controls"></section><div class="layers"></div></div>';
-        const r = new ChartRenderer({ mount: document.getElementById('menu') });
+        document.body.innerHTML = '<div id="menu"></div>';
+        const menu = document.getElementById('menu');
+        panelSection(menu, SECTION.LAYERS, { title: 'Layers' });
+        panelSection(menu, SECTION.SETTINGS, { title: 'Settings' });
+        const r = new ChartRenderer({ mount: menu });
         await r.render({ chart_type: 'bar', x: 'a', y: 'b', title: 'One' }, [{ a: 'x', b: 2 }], { id: 'c1' });
         await r.render({ chart_type: 'bar', x: 'a', y: 'b', title: 'Two' }, [{ a: 'x', b: 2 }], { id: 'c2' });
-        const kids = [...document.getElementById('menu').children].map(e => e.className);
-        expect(kids).toEqual(['param-controls', 'chart-cards menu-section', 'layers']);
+        const kids = [...menu.children].map(e => e.dataset.section);
+        expect(kids).toEqual(['settings', 'charts', 'layers']);
         expect([...document.querySelectorAll('.chart-card-title')].map(t => t.textContent)).toEqual(['Two', 'One']);
         r.remove('c1');
         r.remove('c2');

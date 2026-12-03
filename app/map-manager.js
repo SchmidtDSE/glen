@@ -18,6 +18,7 @@ import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpress
 import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue } from './legend-helpers.js';
 import { mountOverlay, SLOT } from './overlay-rail.js';
 import { ensurePanelActions } from './panel-actions.js';
+import { panelSection, SECTION } from './panel-sections.js';
 
 const BASEMAPS = {
     natgeo: {
@@ -2269,8 +2270,9 @@ export class MapManager {
     }
 
     /**
-     * Generate the full menu: collapse header, basemap buttons, globe toggle,
-     * overlays section, and layer-controls-container. Call once after map is ready.
+     * Generate the panel's header row (its fold button) and its Map and
+     * Layers sections: the basemap buttons, the map-wide toggles and actions,
+     * and #layer-controls-container. Call once after map is ready.
      * @param {HTMLElement|string} container - DOM element or element ID for #menu
      */
     generateMenu(container) {
@@ -2285,29 +2287,34 @@ export class MapManager {
         layersTitle.textContent = 'Layers';
         const menuToggle = document.createElement('button');
         menuToggle.id = 'menu-toggle';
-        menuToggle.title = 'Toggle layers';
-        menuToggle.textContent = '−';
+        menuToggle.type = 'button';
+        const labelToggle = () => {
+            const folded = container.classList.contains('collapsed');
+            menuToggle.textContent = folded ? '+' : '−';
+            menuToggle.title = folded ? 'Unfold the panel' : 'Fold the panel';
+            menuToggle.setAttribute('aria-label', menuToggle.title);
+            menuToggle.setAttribute('aria-expanded', String(!folded));
+        };
+        labelToggle();
         menuToggle.addEventListener('click', () => {
             container.classList.toggle('collapsed');
-            menuToggle.textContent = container.classList.contains('collapsed') ? '+' : '−';
+            labelToggle();
         });
         menuHeader.appendChild(layersTitle);
         menuHeader.appendChild(menuToggle);
         // first, ahead of a Settings section a layer's slider may have made already
         container.prepend(menuHeader);
 
-        // ── Collapsible body ─────────────────────────────────────────────
-        const menuBody = document.createElement('div');
-        menuBody.id = 'menu-body';
-
-        // Basemap section
-        const basemapSection = document.createElement('div');
-        basemapSection.className = 'menu-section';
+        // ── Sections (panel-sections.js) ─────────────────────────────────
+        // Map: the basemap, the map-wide toggles and the panel's actions.
+        // Layers: the layer list. Settings and Charts, when an app has them,
+        // go above both.
+        const { body: mapBody } = panelSection(container, SECTION.MAP, { title: 'Map' });
+        const { body: layersBody } = panelSection(container, SECTION.LAYERS, { title: 'Layers' });
 
         // Map-wide controls: globe projection and send-to-back. Built here
         // but mounted in the panel actions row (see ensurePanelActions at
-        // the end of this method), which sits under the basemap row and
-        // above the layer list.
+        // the end of this method), under the basemap row in the Map section.
         const globeBtn = document.createElement('button');
         globeBtn.id = 'globe-btn';
         globeBtn.className = 'panel-btn globe-btn' + (this._globeEnabled ? ' active' : '');
@@ -2341,26 +2348,16 @@ export class MapManager {
             btn.addEventListener('click', () => this.setBasemap(key));
             btnGroup.appendChild(btn);
         }
-        basemapSection.appendChild(btnGroup);
-        menuBody.appendChild(basemapSection);
-
-        // Overlays section
-        const overlaysSection = document.createElement('div');
-        overlaysSection.className = 'menu-section';
-
-        // No heading: the layer list below is self-evidently the overlays.
+        mapBody.appendChild(btnGroup);
 
         const layerControls = document.createElement('div');
         layerControls.id = 'layer-controls-container';
         layerControls.className = 'checkbox-group';
-        overlaysSection.appendChild(layerControls);
-        menuBody.appendChild(overlaysSection);
+        layersBody.appendChild(layerControls);
 
-        container.appendChild(menuBody);
-
-        // The actions row sits above the layer list. Globe and send-back go
-        // in first so they precede the data actions (upload, export) that
-        // mount into the same row later.
+        // The actions row is in the Map section, above the layer list. Globe
+        // and send-back go in first so they precede the data actions
+        // (upload, export) that mount into the same row later.
         ensurePanelActions(layerControls).append(globeBtn, cycleBtn);
 
         this._refreshCycleBtnState();

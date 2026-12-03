@@ -37,7 +37,7 @@ const SERIES_1 = '#2a78d6';   // default single-series color (bold blue)
 const INK = '#1a1a1a';        // axis / label text
 const CHART_FONT = "'Open Sans', system-ui, -apple-system, sans-serif";
 
-import { placeFirst } from './settings-section.js';
+import { panelSection, unfoldSection, SECTION } from './panel-sections.js';
 import { renderBarChart, barSpecFromChart } from './svg-bar-chart.js';
 
 /** Load a JS script by URL with SRI; resolves when loaded. */
@@ -215,23 +215,17 @@ export class ChartRenderer {
         return this._plot;
     }
 
-    /** The Charts section, made on the first chart. */
+    /** The Charts section, made on the first chart: second in the panel, after Settings. */
     _ensureSection() {
         if (this._section) return this._list;
-        const d = this.doc;
-        const section = d.createElement('section');
-        section.className = 'chart-cards menu-section';
-        section.setAttribute('aria-label', 'Charts');
-        const title = d.createElement('div');
-        title.className = 'section-title';
-        title.textContent = 'Charts';
-        const list = d.createElement('div');
-        list.className = 'chart-cards-list';
-        section.append(title, list);
-        placeFirst(this.mount || d.body, section);
+        const { section, body } = panelSection(this.mount || this.doc.body, SECTION.CHARTS, {
+            title: 'Charts',
+            className: 'chart-cards',
+            bodyClass: 'chart-cards-list',
+        });
         this._section = section;
-        this._list = list;
-        return list;
+        this._list = body;
+        return body;
     }
 
     /**
@@ -317,8 +311,12 @@ export class ChartRenderer {
 
         this._panels.set(id, entry);
         this._syncSection();
-        // bring a chart the agent just drew into view; an app's own charts open in place
-        if (removable) card.scrollIntoView?.({ block: 'nearest' });
+        // bring a chart the agent just drew into view, unfolding the section
+        // if the visitor had folded it; an app's own charts open in place
+        if (removable) {
+            unfoldSection(this.mount || d.body, SECTION.CHARTS);
+            card.scrollIntoView?.({ block: 'nearest' });
+        }
         return { id };
     }
 

@@ -127,7 +127,7 @@ body.sidebar-mode #sidebar-layers-pane.collapsed {
 
 /* Collapse behavior — mirror the floating-mode #menu rules in style.css
  * (#menu only matches in floating mode, so sidebar needs its own copies). */
-body.sidebar-mode #sidebar-layers-pane.collapsed #menu-body {
+body.sidebar-mode #sidebar-layers-pane.collapsed > .panel-section {
     display: none;
 }
 
@@ -360,6 +360,21 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
     body.sidebar-mode.sheet-mode #sidebar-header,
     body.sidebar-mode.sheet-mode #sidebar-show-btn,
     body.sidebar-mode.sheet-mode #chat-section-header {
+        display: none;
+    }
+
+    /* The panel's fold button too: the sheet's tabs and detents do its job,
+       and on its own row it read as part of Settings (SchmidtDSE/glen#559).
+       A panel folded at desktop width opens again here. */
+    body.sidebar-mode.sheet-mode #sidebar-layers-pane > .menu-header {
+        display: none;
+    }
+
+    body.sidebar-mode.sheet-mode #sidebar-layers-pane.collapsed > .panel-section {
+        display: block;
+    }
+
+    body.sidebar-mode.sheet-mode #sidebar-layers-pane.collapsed > .panel-section[hidden] {
         display: none;
     }
 
