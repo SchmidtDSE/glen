@@ -138,3 +138,158 @@ function place(pane, section, name) {
         pane.prepend(section);
     }
 }
+
+// ── Views (SchmidtDSE/glen#562) ─────────────────────────────────────────
+// The panel shows one of two views. Map holds the Map and Layers sections,
+// which act on the map; Analysis holds Settings and Charts, the inputs and
+// outputs of the app's queries. On a phone the sheet's tabs pick the view;
+// elsewhere a switch at the top of the panel does. Analysis is offered only
+// while it has something in it.
+
+/** Which sections each view shows. */
+export const VIEWS = {
+    map: [SECTION.MAP, SECTION.LAYERS],
+    analysis: [SECTION.SETTINGS, SECTION.CHARTS],
+};
+
+const VIEW_KEY = 'glen.panel.view';
+const VIEW_LABELS = { map: 'Map', analysis: 'Analysis' };
+
+function readView(win) {
+    try {
+        const v = JSON.parse(win.localStorage.getItem(VIEW_KEY) || '{}')[win.location?.pathname || ''];
+        return v in VIEWS ? v : null;
+    } catch {
+        return null;
+    }
+}
+
+function writeView(win, view) {
+    try {
+        const all = JSON.parse(win.localStorage.getItem(VIEW_KEY) || '{}');
+        all[win.location?.pathname || ''] = view;
+        win.localStorage.setItem(VIEW_KEY, JSON.stringify(all));
+    } catch {
+        // storage blocked: the choice lasts for this page only
+    }
+}
+
+/** True when a section of the Analysis view is showing anything. */
+export function hasAnalysis(pane) {
+    return VIEWS.analysis.some(name => {
+        const s = findSection(pane, name);
+        return Boolean(s && !s.hidden);
+    });
+}
+
+/**
+ * The pane's views, made on first call and the same object after.
+ *
+ * - `view` — the view on show, `'map'` or `'analysis'`
+ * - `available` — whether Analysis has anything in it
+ * - `news` — the views with something new the visitor has not looked at
+ * - `setView(name, {chosen})` — show a view; `chosen` remembers it as the
+ *   visitor's choice
+ * - `noteNews(name)` — mark a view as having something new, unless on show
+ * - `subscribe(fn)` — called with the controller after every change
+ *
+ * @param {Element} pane - the layer panel
+ */
+export function panelViews(pane) {
+    if (pane._glenViews) return pane._glenViews;
+    const doc = pane.ownerDocument;
+    const win = doc.defaultView;
+    const listeners = new Set();
+    const stored = readView(win);
+    let chosen = Boolean(stored);
+
+    const views = {
+        view: stored || 'map',
+        available: false,
+        news: new Set(),
+        setView(name, { chosen: byVisitor = false } = {}) {
+            if (!(name in VIEWS)) return;
+            if (name === 'analysis' && !views.available) name = 'map';
+            views.view = name;
+            views.news.delete(name);
+            if (byVisitor) { chosen = true; writeView(win, name); }
+            render();
+        },
+        noteNews(name) {
+            if (views.view !== name) views.news.add(name);
+            render();
+        },
+        subscribe(fn) {
+            listeners.add(fn);
+            return () => listeners.delete(fn);
+        },
+    };
+
+    // The switch, in the panel's header row when it has one.
+    const bar = doc.createElement('div');
+    bar.className = 'panel-views';
+    bar.setAttribute('role', 'tablist');
+    bar.setAttribute('aria-label', 'Panel view');
+    const buttons = {};
+    for (const name of Object.keys(VIEWS)) {
+        const b = doc.createElement('button');
+        b.type = 'button';
+        b.className = 'panel-view';
+        b.dataset.view = name;
+        b.setAttribute('role', 'tab');
+        b.textContent = VIEW_LABELS[name];
+        b.addEventListener('click', () => views.setView(name, { chosen: true }));
+        buttons[name] = b;
+        bar.appendChild(b);
+    }
+    // In the header row when the panel has one. The views can be made before
+    // the header (the phone sheet asks for them at layout time), so each
+    // render moves the switch into a header that has since appeared.
+    function placeBar() {
+        const header = pane.querySelector(':scope > .menu-header');
+        if (header && bar.parentElement !== header) header.prepend(bar);
+        else if (!header && !bar.isConnected) pane.prepend(bar);
+    }
+    placeBar();
+
+    function render() {
+        placeBar();
+        pane.dataset.view = views.view;
+        // only on a change: the observer below watches `hidden`, and even an
+        // unchanged write queues a mutation, which would call this again
+        if (bar.hidden !== !views.available) bar.hidden = !views.available;
+        for (const [name, b] of Object.entries(buttons)) {
+            b.setAttribute('aria-selected', String(name === views.view));
+            b.classList.toggle('has-news', views.news.has(name));
+        }
+        for (const fn of listeners) fn(views);
+    }
+
+    // Follow the Analysis sections as they gain and lose content. The first
+    // time the app itself puts something there (its params or configured
+    // charts, not a chart the agent drew), and the visitor has not picked a
+    // view, show it: that content is what the app is for.
+    function sync() {
+        const was = views.available;
+        views.available = hasAnalysis(pane);
+        if (views.available && !was && !chosen && !views.news.has('analysis')) {
+            chosen = true;
+            views.view = 'analysis';
+        }
+        if (!views.available && views.view === 'analysis') views.view = 'map';
+        render();
+    }
+    if (win?.MutationObserver) {
+        new win.MutationObserver(sync).observe(pane, {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'],
+        });
+    }
+    pane._glenViews = views;
+    sync();
+    return views;
+}
+
+/** Mark a view as having something new, when the pane has views. */
+export function noteViewNews(pane, name) {
+    pane?._glenViews?.noteNews(name);
+}

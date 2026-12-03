@@ -702,6 +702,7 @@ body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
 }
 
 #menu-toggle {
+    margin-left: auto;   /* right-hand end, whether or not the view switch shows */
     background: none;
     border: none;
     font-size: 18px;
@@ -768,6 +769,70 @@ h3.section-title {
     padding-top: 12px;
 }
 
+/* ── Views (SchmidtDSE/glen#562) ───────────────────────────────────────
+   Map shows the Map and Layers sections, Analysis shows Settings and
+   Charts. The switch sits in the panel's header row; on a phone the
+   sheet's tabs take its place. */
+[data-view="map"] > .panel-section:is([data-section="settings"], [data-section="charts"]),
+[data-view="analysis"] > .panel-section:is([data-section="map"], [data-section="layers"]) {
+    display: none;
+}
+
+/* the first section of a view has no rule above it */
+[data-view="map"] > .panel-section[data-section="map"],
+[data-view="analysis"] > .panel-section[data-section="settings"] {
+    border-top: 0;
+    padding-top: 0;
+}
+
+.panel-views {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--chrome-hover);
+}
+
+.panel-views[hidden] {
+    display: none;
+}
+
+.panel-view {
+    position: relative;
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--panel-fg-muted);
+    cursor: pointer;
+}
+
+.panel-view:hover {
+    color: var(--panel-fg);
+}
+
+.panel-view[aria-selected="true"] {
+    background: var(--control-bg);
+    color: var(--control-fg);
+}
+
+/* Something new in a view the visitor is not looking at (a chart the agent
+   drew while the Map view was on show). */
+.panel-view.has-news::after,
+.sheet-tab.has-news::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--control-accent, var(--control-bg));
+}
+
 .menu-header-btn {
     background: none;
     border: none;
@@ -797,7 +862,7 @@ h3.section-title {
 }
 
 #menu:not(.collapsed) .menu-header {
-    justify-content: flex-end;
+    justify-content: space-between;
     margin-bottom: 4px;
 }
 
@@ -1457,7 +1522,8 @@ details.layer-group:not([open]) .layer-group-title::before {
    at the top of the layer panel, never over the map. */
 .param-controls,
 .chart-cards,
-.chart-dialog {
+.chart-dialog,
+.layer-controls {
     --primary: var(--control-bg);
     --on-primary: var(--control-fg);
     --primary-wash: var(--chrome-accent-wash);
@@ -2063,4 +2129,49 @@ body.theme-dark .app-header-logo--dark {
 }
 .glen-boot--leaving {
     opacity: 0;
+}
+
+/* A layer's legend under its row, in the phone sheet's Map tab
+   (map-manager.js setLegendInline, SchmidtDSE/glen#562). The section is the
+   map legend's own markup, so only its spacing changes here. */
+.layer-legend {
+    margin: 4px 0 8px 26px;
+}
+
+.layer-legend .legend-section {
+    margin: 0;
+}
+
+.layer-legend .legend-section > h4 {
+    display: none;   /* the row above already names the layer */
+}
+
+/* A row with a remove button is a flex row; its controls and legend go on
+   their own lines below it. */
+.layer-item.has-remove {
+    flex-wrap: wrap;
+}
+
+.layer-item.has-remove > :is(.layer-controls, .layer-legend) {
+    flex-basis: 100%;
+}
+
+/* A layer's own controls (filter slider, time-series player, playback) under
+   its row (SchmidtDSE/glen#562). The row names the layer, so the control's
+   "Filters …" line, there for a control left in Settings, is not needed. */
+.layer-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 6px 0 8px 26px;
+}
+
+/* empty, or holding only controls and legends hidden with their layer */
+.layer-controls:not(:has(> :not([style*="display: none"]))),
+.layer-legend:not(:has(> :not([style*="display: none"]))) {
+    display: none;
+}
+
+.layer-controls .rc-layer {
+    display: none;
 }

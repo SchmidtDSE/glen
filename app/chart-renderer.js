@@ -37,7 +37,7 @@ const SERIES_1 = '#2a78d6';   // default single-series color (bold blue)
 const INK = '#1a1a1a';        // axis / label text
 const CHART_FONT = "'Open Sans', system-ui, -apple-system, sans-serif";
 
-import { panelSection, unfoldSection, SECTION } from './panel-sections.js';
+import { panelSection, unfoldSection, noteViewNews, SECTION } from './panel-sections.js';
 import { renderBarChart, barSpecFromChart } from './svg-bar-chart.js';
 
 /** Load a JS script by URL with SRI; resolves when loaded. */
@@ -315,6 +315,7 @@ export class ChartRenderer {
         // if the visitor had folded it; an app's own charts open in place
         if (removable) {
             unfoldSection(this.mount || d.body, SECTION.CHARTS);
+            noteViewNews(this.mount || d.body, 'analysis');
             card.scrollIntoView?.({ block: 'nearest' });
         }
         return { id };

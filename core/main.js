@@ -23,6 +23,7 @@
 
 import { MapManager } from '../app/map-manager.js';
 import { buildLayout, sidebarHooks } from '../app/layout-manager.js';
+import { SHEET_EVENT } from '../app/mobile-sheet.js';
 import { createGeocoder } from '../app/geocoder.js';
 import { mountDataPage, dataFooterLinks } from '../app/data-page.js';
 import { mountH3GridToggle } from '../app/h3-grid.js';
@@ -162,6 +163,9 @@ async function boot(extraPlugins, progress, given = {}) {
     mapManager.generateMenu(layoutRefs.menuMountId);
     mapManager.addLayersFromCatalog(catalog.getMapLayerConfigs());
     mapManager.generateControls('layer-controls-container');
+    // Under the phone sheet each layer's legend sits under its row (#562)
+    mapManager.setLegendInline(document.body.classList.contains('sheet-mode'));
+    document.addEventListener(SHEET_EVENT, e => mapManager.setLegendInline(e.detail.on));
     // The H3 grid, a reference for what size of cell a pixel or feature is.
     try { mountH3GridToggle(mapManager.map); } catch (err) { console.error('[core] Hex grid button failed:', err); }
     // With no view configured, open on the data.

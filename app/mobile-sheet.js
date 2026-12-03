@@ -20,20 +20,30 @@
  * Nothing is bound to the map surface. Horizontal drag there is pan, pinch is
  * zoom, and MapLibre keeps all of it — a swipe-to-switch gesture over the map
  * would misfire constantly. The sheet moves only from its own handle, and the
- * Layers/Chat switch is a tap. The handle is a real <button>, so the same
+ * Map/Analysis/Chat switch is a tap. The handle is a real <button>, so the same
  * moves work from a keyboard.
  */
 
+
+import { panelViews, VIEWS } from './panel-sections.js';
 /** Matches the narrow-viewport rules in sidebar.css. */
 export const SHEET_QUERY = '(max-width: 700px)';
+
+/** Fired on the document when the sheet comes up or goes, `detail.on`. */
+export const SHEET_EVENT = 'glen:sheet-mode';
 
 /** Detent order, lowest first. `peek` is tall enough for handle + tabs. */
 export const PEEK_PX = 96;
 
-/** Tabs, in order. `legend` only appears when there is something in it. */
+/**
+ * Tabs, in order. Map and Analysis are the layer panel's two views
+ * (panel-sections.js, SchmidtDSE/glen#562); Analysis appears only while it
+ * has something in it. A layer's legend sits under its row in the Map view,
+ * so there is no Legend tab.
+ */
 export const TABS = [
-    ['layers', 'Layers'],
-    ['legend', 'Legend'],
+    ['map', 'Map'],
+    ['analysis', 'Analysis'],
     ['chat', 'Chat'],
 ];
 
@@ -101,7 +111,10 @@ export function initMobileSheet(sidebar, { win = window } = {}) {
 
     const { grabber, tabs, tabButtons } = buildControls(doc);
     let detent = 'peek';
-    let active = 'layers';
+    let active = 'map';
+    const pane = doc.getElementById('sidebar-layers-pane');
+    const views = pane ? panelViews(pane) : null;
+    const analysisTab = tabButtons.find(b => b.dataset.tab === 'analysis');
 
     function currentDetents() {
         const headerH = parseFloat(
@@ -123,7 +136,9 @@ export function initMobileSheet(sidebar, { win = window } = {}) {
     }
 
     function setTab(name) {
+        if (name === 'analysis' && views && !views.available) name = 'map';
         active = name;
+        if (views && name in VIEWS && views.view !== name) views.setView(name);
         body.dataset.sheetTab = name;
         for (const btn of tabButtons) {
             btn.setAttribute('aria-selected', String(btn.dataset.tab === name));
@@ -171,70 +186,55 @@ export function initMobileSheet(sidebar, { win = window } = {}) {
     });
 
     for (const btn of tabButtons) {
-        btn.addEventListener('click', () => setTab(btn.dataset.tab));
+        btn.addEventListener('click', () => {
+            const name = btn.dataset.tab;
+            if (views && name in VIEWS) views.setView(name, { chosen: true });
+            setTab(name);
+        });
     }
 
-    /* ----- The map-overlay rail docks into the sheet while narrow -----
-       Stacked over a phone-sized map, the legend, slider and hex controls
-       cover most of it. The rail is just a container, so it can move. */
-    const legendTab = tabButtons.find(b => b.dataset.tab === 'legend');
-
-    function rail() {
-        return doc.getElementById('map-overlay-rail');
+    /* ----- Follow the panel's views -----
+       The Analysis tab shows while Analysis has something in it, with a dot
+       for something new there. A view change made elsewhere (the panel
+       switching to Analysis for an app's own params, or back to Map when
+       Analysis empties) moves the tab too, unless Chat is on show. */
+    function syncViews(v) {
+        analysisTab.hidden = !v.available;
+        analysisTab.classList.toggle('has-news', v.news.has('analysis'));
+        if (!mq.matches || active === 'chat' || active === v.view) return;
+        active = v.view;
+        body.dataset.sheetTab = active;
+        for (const btn of tabButtons) {
+            btn.setAttribute('aria-selected', String(btn.dataset.tab === active));
+        }
+    }
+    if (views) {
+        views.subscribe(syncViews);
+        active = views.view;
+        syncViews(views);
+    } else {
+        analysisTab.hidden = true;
     }
 
-    /** Hide the Legend tab when the rail holds nothing worth showing. */
-    function syncLegendTab() {
-        const r = rail();
-        const has = Boolean(r && r.childElementCount);
-        legendTab.hidden = !has;
-        if (!has && active === 'legend') setTab('layers');
-    }
-
-    // The rail is created lazily — the legend only exists once a layer with
-    // one becomes visible — so watch for it rather than checking once.
-    //
-    // Two narrow observers rather than one broad one. Watching body with
-    // subtree:true would fire on every token appended to a streaming chat
-    // reply, thousands of times a turn, to answer a question about one
-    // element. The rail is appended to body directly, so childList alone
-    // catches it; after that only the rail's own children matter.
-    const railContents = new win.MutationObserver(syncLegendTab);
-    const railArrival = new win.MutationObserver(() => {
-        const r = rail();
-        if (!r || !mq.matches) return;
-        railArrival.disconnect();
-        adoptRail(r);
-    });
-
-    function adoptRail(r) {
-        if (r.parentNode !== sidebar) sidebar.appendChild(r);
-        railContents.observe(r, { childList: true });
-        syncLegendTab();
-    }
+    // Map-manager moves each layer's legend into its row while the sheet is
+    // up, and back to the map's legend panel when it goes (core/main.js).
+    const announce = on => doc.dispatchEvent(new win.CustomEvent(SHEET_EVENT, { detail: { on } }));
 
     function enable() {
         body.classList.add('sheet-mode');
         if (!grabber.isConnected) sidebar.prepend(grabber, tabs);
-        const r = rail();
-        if (r) adoptRail(r);
-        else railArrival.observe(body, { childList: true });
-        syncLegendTab();
         setTab(active);
         setDetent(detent);
+        announce(true);
     }
     function disable() {
-        railArrival.disconnect();
-        railContents.disconnect();
         body.classList.remove('sheet-mode');
         delete body.dataset.sheetDetent;
         delete body.dataset.sheetTab;
         doc.documentElement.style.removeProperty('--sheet-h');
-        // Hand the rail back to the map, where it floats again.
-        const r = rail();
-        if (r && r.parentNode === sidebar) body.appendChild(r);
         grabber.remove();
         tabs.remove();
+        announce(false);
     }
     const onChange = () => (mq.matches ? enable() : disable());
 
@@ -270,7 +270,7 @@ function buildControls(doc) {
         btn.className = 'sheet-tab';
         btn.dataset.tab = name;
         btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', String(name === 'layers'));
+        btn.setAttribute('aria-selected', String(name === 'map'));
         btn.textContent = label;
         tabs.appendChild(btn);
         tabButtons.push(btn);
