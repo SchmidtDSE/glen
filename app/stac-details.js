@@ -95,14 +95,53 @@ export function formatColumns(cols) {
     for (const c of cols || []) {
         if (!c?.name || HIDDEN_COLUMNS.has(c.name.toLowerCase())) continue;
         const desc = c.description ? ` — ${c.description}` : '';
-        lines.push(`    - \`${c.name}\` (${c.type || '?'})${desc}`);
+        lines.push(`    - \`${c.name}\`${c.type ? ` (${c.type})` : ''}${desc}`);
         if (Array.isArray(c.values) && c.values.length) lines.push(`      values: ${pyList(c.values)}`);
     }
     return lines;
 }
 
-function assetColumnSummary(cols) {
-    return (cols || []).filter(c => c?.name).map(c => (c.type ? `\`${c.name}\` (${c.type})` : `\`${c.name}\``)).join(', ');
+/**
+ * An asset's columns by name. Types and descriptions are in the shared block
+ * after the assets, so they are not repeated per asset, except a geometry
+ * column's type, which that block leaves out (SchmidtDSE/glen#565).
+ */
+function columnNames(names, byName) {
+    return names.map((n) => {
+        const t = HIDDEN_COLUMNS.has(n.toLowerCase()) && byName.get(n)?.type;
+        return t ? `\`${n}\` (${t})` : `\`${n}\``;
+    }).join(', ');
+}
+
+/**
+ * The `columns:` line for an asset. The first asset with columns lists them;
+ * a later one says how it differs, when that is shorter ("as Parquet,
+ * plus h0, h8, h9, h10"), so a GeoParquet + hex pair does not print a wide
+ * table twice and push the descriptions past the tool-result cap
+ * (SchmidtDSE/glen#565).
+ */
+function columnsLine(names, first, byName) {
+    const list = `columns (${names.length}): ${columnNames(names, byName)}`;
+    if (!first || first.names === names) return list;
+    const had = new Set(first.names);
+    const have = new Set(names);
+    const plus = names.filter(n => !had.has(n));
+    const without = first.names.filter(n => !have.has(n));
+    let diff = `columns: as ${first.title}`;
+    if (plus.length) diff += `, plus ${columnNames(plus, byName)}`;
+    if (without.length) diff += `, without ${columnNames(without, first.byName)}`;
+    return diff.length < list.length ? diff : list;
+}
+
+/**
+ * The H3 columns a hex asset carries, from its `h3:` fields: the native
+ * resolution's cell and each parent's. An asset that borrows the
+ * collection's column list would otherwise not show the columns every join
+ * on it uses (SchmidtDSE/glen#565).
+ */
+function h3Columns(asset) {
+    const res = [asset?.['h3:native_resolution'], ...(asset?.['h3:parent_resolutions'] || [])];
+    return res.filter(r => Number.isInteger(r)).map(r => `h${r}`);
 }
 
 /**
@@ -114,6 +153,7 @@ function assetColumnSummary(cols) {
 export function formatParquetAssets(col, { compact = false, sources = DEFAULT_S3_SOURCES, url = null } = {}) {
     const lines = [];
     const shared = new Map();
+    let first = null;
     for (const [assetId, asset] of Object.entries(col?.assets || {})) {
         if (!isQueryableAsset(asset)) continue;
         // Portolan writes asset hrefs relative to the collection (./data.parquet).
@@ -134,10 +174,22 @@ export function formatParquetAssets(col, { compact = false, sources = DEFAULT_S3
         if (compact) continue;
         // An asset without its own list is described by the collection's
         // (Portolan: per-asset lists only where a schema differs, #441).
-        const cols = Array.isArray(asset['table:columns']) ? asset['table:columns']
+        const own = Array.isArray(asset['table:columns']);
+        let cols = own ? asset['table:columns']
             : Array.isArray(col?.['table:columns']) ? col['table:columns'] : [];
-        const summary = assetColumnSummary(cols);
-        if (summary) lines.push(`    - columns: ${summary}`);
+        const h3 = h3Columns(asset);
+        if (!own && h3.length && cols.length) {
+            // A hex table has its cells' H3 ids and no geometry.
+            const names = new Set(cols.map(c => c?.name));
+            cols = [...cols.filter(c => c?.name && !HIDDEN_COLUMNS.has(c.name.toLowerCase())),
+                ...h3.filter(n => !names.has(n)).map(name => ({ name, description: `H3 cell id at resolution ${name.slice(1)}` }))];
+        }
+        const names = cols.filter(c => c?.name).map(c => c.name);
+        const byName = new Map(cols.filter(c => c?.name).map(c => [c.name, c]));
+        if (names.length) {
+            lines.push(`    - ${columnsLine(names, first, byName)}`);
+            if (!first) first = { title: asset.title || assetId, names, byName };
+        }
         for (const c of cols) {
             if (!c?.name) continue;
             const held = shared.get(c.name);
