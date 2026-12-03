@@ -63,7 +63,8 @@ describe('formatCollection', () => {
         expect(md).toContain("  - Holdings (2.00 GiB): `read_parquet('s3://public-cpad/cpad.parquet')`");
         expect(md).toContain("  - hex: `read_parquet('s3://public-cpad/hex/**')`");
         expect(md).toContain('    - h3:native_resolution: 10');
-        expect(md).toContain('    - columns: `ACCESS_TYP` (string), `geometry` (binary)');
+        expect(md).toContain('    - columns (2): `ACCESS_TYP`, `geometry` (binary)');
+        expect(md).toContain('    - columns (2): `ACCESS_TYP`, `h10`');   // shorter than how it differs
         expect(md.match(/`ACCESS_TYP` \(string\) — Access/g)).toHaveLength(1);
         expect(md).toContain("      values: ['Open', 'No']");
         expect(md).not.toContain('pmtiles');
@@ -75,7 +76,7 @@ describe('formatCollection', () => {
             id: 'c', assets: { p: { href: 'https://s3-west.nrp-nautilus.io/b/x.parquet' } },
             'table:columns': [{ name: 'GEOID', type: 'string', description: 'Census GEOID' }],
         });
-        expect(md).toContain("  - p: `read_parquet('s3://b/x.parquet')`\n    - columns: `GEOID` (string)");
+        expect(md).toContain("  - p: `read_parquet('s3://b/x.parquet')`\n    - columns (1): `GEOID`");
         expect(md.match(/Census GEOID/g)).toHaveLength(1);
         expect(md).not.toContain('Key columns');
     });
@@ -122,8 +123,48 @@ describe('formatCollection', () => {
                 hex: { href: 'https://s3-west.nrp-nautilus.io/b/hex/', 'table:columns': [{ name: 'ProjectID', type: 'string' }, { name: 'h8', type: 'string' }] },
             },
         });
-        expect(md).toContain("  - parquet: `read_parquet('s3://b/wcb.parquet')`\n    - columns: `ProjectID` (string), `Acres` (double)");
+        expect(md).toContain("  - parquet: `read_parquet('s3://b/wcb.parquet')`\n    - columns (2): `ProjectID`, `Acres`");
+        expect(md).toContain('    - columns (2): `ProjectID`, `h8`');
         expect(md).toContain('    - `Acres` (double) — Project acres');
+    });
+
+    /** SchmidtDSE/glen#565: a wide table's list printed per asset pushed its descriptions past the tool-result cap. */
+    describe('wide tables', () => {
+        const wide = Array.from({ length: 170 }, (_, i) => ({ name: `column_${i}`, type: 'string', description: `What column ${i} holds, in a sentence of some length.` }));
+        const geo = { name: 'geom', type: 'binary' };
+        const hexRes = { 'h3:native_resolution': 10, 'h3:parent_resolutions': [9, 8, 0] };
+
+        it('lists the columns once, and a hex table by how it differs', () => {
+            const h3 = ['h10', 'h9', 'h8', 'h0'].map(name => ({ name, type: 'uint64' }));
+            const md = formatCollection({
+                id: 'parcels', 'table:columns': wide,
+                assets: {
+                    parquet: { title: 'Parcels', href: 'https://s3-west.nrp-nautilus.io/b/p.parquet', 'table:columns': [...wide, geo] },
+                    hex: { href: 'https://s3-west.nrp-nautilus.io/b/hex/h0=*/data_0.parquet', ...hexRes, 'table:columns': [...wide, ...h3] },
+                    weights: { href: 'https://s3-west.nrp-nautilus.io/b/w/h0=*/data_0.parquet', ...hexRes, 'table:columns': [wide[0], ...h3] },
+                },
+            });
+            expect(md.match(/`column_17`/g)).toHaveLength(2);   // the first list, and its description
+            expect(md).toContain('    - columns: as Parcels, plus `h10`, `h9`, `h8`, `h0`, without `geom` (binary)');
+            expect(md).toContain('    - columns (5): `column_0`, `h10`, `h9`, `h8`, `h0`');
+            expect(md).toContain('`column_169` (string) — What column 169 holds');
+            // the descriptions start early, not after two copies of the list
+            expect(md.indexOf('Column descriptions')).toBeLessThan(3000);   // 7,935 before
+        });
+
+        it('names the H3 columns of a hex table that borrows the collection\'s list', () => {
+            const md = formatCollection({
+                id: 'parcels', 'table:columns': [...wide.slice(0, 30), geo],
+                assets: {
+                    parquet: { title: 'Parcels', href: 'https://s3-west.nrp-nautilus.io/b/p.parquet' },
+                    hex: { href: 'https://s3-west.nrp-nautilus.io/b/hex/h0=*/data_0.parquet', ...hexRes },
+                },
+            });
+            expect(md).toContain('    - columns (31): `column_0`, `column_1`,');
+            expect(md).toContain('    - columns: as Parcels, plus `h10`, `h9`, `h8`, `h0`, without `geom` (binary)');
+            expect(md).toContain('    - `h10` — H3 cell id at resolution 10');
+            expect(md).toContain('    - `h0` — H3 cell id at resolution 0');
+        });
     });
 
     it('formatColumns hides geometry columns', () => {
