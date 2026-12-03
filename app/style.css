@@ -1415,6 +1415,15 @@ details.layer-group:not([open]) .layer-group-title::before {
     margin-top: 6px;
 }
 
+/* The params are one level down from the list, in their own wrapper, so the
+   list's gap separates the wrapper from the filter rows but not one param
+   from the next. Give the wrapper the same gap. */
+.param-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
 .param-head {
     display: flex;
     justify-content: space-between;
