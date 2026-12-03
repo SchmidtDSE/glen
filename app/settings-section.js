@@ -12,6 +12,7 @@
  */
 
 import { mountOverlay } from './overlay-rail.js';
+import { panelSection, findSection, SECTION } from './panel-sections.js';
 
 const PANE_IDS = ['sidebar-layers-pane', 'menu'];
 
@@ -34,50 +35,22 @@ export function settingsPane(doc = globalThis.document) {
 }
 
 /**
- * The Settings section's list, made on first use.
+ * The Settings section's list, made on first use. The section itself is one
+ * of the panel's sections (panel-sections.js), first in the panel.
  * @param {Document} [doc]
  * @param {Element} [pane] - defaults to the layer panel
  * @returns {Element|null} the list, or null without a layer panel
  */
 export function settingsList(doc = globalThis.document, pane = settingsPane(doc)) {
     if (!pane) return null;
-    let section = pane.querySelector(':scope > .param-controls');
-    if (!section) {
-        section = doc.createElement('section');
-        section.className = 'param-controls menu-section';
-        section.setAttribute('aria-label', 'Settings');
-        section.hidden = true;
-        const title = doc.createElement('div');
-        title.className = 'section-title';
-        title.textContent = 'Settings';
-        const list = doc.createElement('div');
-        list.className = 'param-controls-list';
-        section.append(title, list);
-    }
-    placeFirst(pane, section);
-    return section.querySelector('.param-controls-list');
-}
-
-/**
- * Put a section first in the layer panel's content: after the panel's header
- * row (its title and fold button) when it has one, else at the top. Settings
- * comes first and the charts follow it. Called again on each use, since the
- * header can be added after the section.
- * @param {Element} pane
- * @param {Element} el - `.param-controls` or `.chart-cards`
- */
-export function placeFirst(pane, el) {
-    const header = pane.querySelector(':scope > .menu-header');
-    const settings = pane.querySelector(':scope > .param-controls');
-    const anchor = el === settings ? header : (settings || header);
-    if (anchor) {
-        if (anchor.nextElementSibling !== el) anchor.after(el);
-    } else if (pane.firstElementChild !== el) {
-        pane.prepend(el);
-    }
-    // the charts follow the settings wherever the settings moved to
-    const charts = pane.querySelector(':scope > .chart-cards');
-    if (el === settings && charts && settings.nextElementSibling !== charts) settings.after(charts);
+    const fresh = !findSection(pane, SECTION.SETTINGS);
+    const { section, body } = panelSection(pane, SECTION.SETTINGS, {
+        title: 'Settings',
+        className: 'param-controls',
+        bodyClass: 'param-controls-list',
+    });
+    if (fresh) section.hidden = true;
+    return body;
 }
 
 /**

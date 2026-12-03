@@ -1,5 +1,5 @@
 /**
- * panel-actions.js — the row of panel-level buttons above the layer list.
+ * panel-actions.js — the row of panel-level buttons in the Map section.
  *
  * Shared by three features that each may or may not be present: the map-wide
  * actions built with the menu (globe, send-to-back), the optional upload
@@ -12,17 +12,20 @@
  * lazily and should stay that way.
  */
 
+import { findSection, SECTION } from './panel-sections.js';
+
 export const PANEL_ACTIONS_ID = 'panel-actions';
 
 /**
- * Get the actions row, creating it before `controls` on first use.
+ * Get the actions row, creating it on first use: at the end of the panel's
+ * Map section (under the basemap buttons), or directly before `controls`
+ * when the panel has no Map section.
  *
- * Above the list, not below it: under the basemap buttons the row stays in
- * view, where below a long layer list it scrolled out of sight and people
+ * Above the layer list, not below it: under the basemap buttons the row stays
+ * in view, where below a long layer list it scrolled out of sight and people
  * could not find export.
  *
  * @param {HTMLElement} controls — #layer-controls-container, the layer list
- *   the row sits above
  * @returns {HTMLElement}
  */
 export function ensurePanelActions(controls) {
@@ -33,6 +36,9 @@ export function ensurePanelActions(controls) {
     const row = doc.createElement('div');
     row.id = PANEL_ACTIONS_ID;
     row.className = 'panel-actions';
-    controls.before(row);
+    const pane = controls.closest('.panel-section')?.parentElement;
+    const mapBody = findSection(pane, SECTION.MAP)?.querySelector(':scope > .panel-section-body');
+    if (mapBody) mapBody.appendChild(row);
+    else controls.before(row);
     return row;
 }

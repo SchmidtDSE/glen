@@ -715,6 +715,59 @@ body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
     color: var(--panel-fg);
 }
 
+/* ── Panel sections (panel-sections.js, SchmidtDSE/glen#559) ─────────────
+   Settings, Charts, Map and Layers, in that order. Each has a heading that
+   folds it, and a rule above it when a section shows before it. Layer group
+   headings inside Layers are one level down (.layer-group-title). */
+h3.section-title {
+    margin: 0;
+}
+
+.section-fold {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-transform: inherit;
+    letter-spacing: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.section-fold:hover {
+    color: var(--panel-fg);
+}
+
+.section-fold::after {
+    content: '▾';
+    margin-left: auto;
+    font-size: 10px;
+    color: var(--panel-fg-faint);
+}
+
+.panel-section.folded .section-fold::after {
+    content: '▸';
+}
+
+.panel-section-body {
+    margin-top: 8px;
+}
+
+.panel-section.folded > .panel-section-body {
+    display: none;
+}
+
+/* A rule between sections, wherever one shows above another. */
+.panel-section:not([hidden]) ~ .panel-section {
+    border-top: 1px solid var(--chrome-line);
+    padding-top: 12px;
+}
+
 .menu-header-btn {
     background: none;
     border: none;
@@ -733,11 +786,8 @@ body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
     cursor: default;
 }
 
-#menu.collapsed #menu-body,
-#menu.collapsed > .param-controls,
-#menu.collapsed > .chart-cards,
-#sidebar-layers-pane.collapsed > .param-controls,
-#sidebar-layers-pane.collapsed > .chart-cards {
+#menu.collapsed > .panel-section,
+#sidebar-layers-pane.collapsed > .panel-section {
     display: none;
 }
 
@@ -791,11 +841,10 @@ body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
 }
 
 .layer-group-title {
-    font-size: 11px;
+    /* one level below the section headings: sentence case, not small caps */
+    font-size: 12px;
     font-weight: 600;
     color: var(--panel-fg-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
     cursor: pointer;
     user-select: none;
     margin-bottom: 6px;
@@ -894,7 +943,7 @@ details.layer-group:not([open]) .layer-group-title::before {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(max(7.5rem, calc((100% - 2 * 8px) / 3)), 1fr));
     gap: 8px;
-    margin: 10px 0 14px; /* room before the first group heading below */
+    margin-top: 10px;
 }
 
 .panel-actions > .panel-btn,
@@ -952,6 +1001,28 @@ details.layer-group:not([open]) .layer-group-title::before {
 .basemap-btn:hover,
 .panel-btn:not(:disabled):hover {
     background: var(--control-bg-hover);
+}
+
+/* Actions — send to back, upload, export — do something once and have no
+   state, so they must not wear the "on" fill of a toggle. They are outlined
+   in the control colour instead (SchmidtDSE/glen#559). An action is a panel
+   button without aria-pressed. */
+.panel-actions > .panel-btn:not([aria-pressed]):not(:disabled),
+.panel-actions > .upload-btn:not(:disabled) {
+    background: transparent;
+    color: var(--panel-fg);
+    border-color: var(--control-bg);
+}
+
+.panel-actions > .panel-btn:not([aria-pressed]):disabled,
+.panel-actions > .upload-btn:disabled {
+    background: transparent;
+    border-color: var(--control-disabled-bg);
+}
+
+.panel-actions > .panel-btn:not([aria-pressed]):not(:disabled):hover,
+.panel-actions > .upload-btn:not(:disabled):hover {
+    background: color-mix(in srgb, var(--control-bg) 18%, transparent);
 }
 
 /* Toggles — basemap, globe, hex grid — read their state from colour, so
@@ -1422,6 +1493,12 @@ details.layer-group:not([open]) .layer-group-title::before {
     display: flex;
     flex-direction: column;
     gap: 10px;
+}
+
+.rc-layer {
+    margin: -2px 0 4px;
+    font-size: 11px;
+    color: var(--panel-fg-muted);
 }
 
 .param-head {

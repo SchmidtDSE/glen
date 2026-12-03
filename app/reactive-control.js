@@ -204,6 +204,17 @@ export class ReactiveControl {
         return v.toFixed(dp);
     }
 
+    /**
+     * A line naming the layer the slider filters, when the slider's own label
+     * does not (SchmidtDSE/glen#559): a filter sits among the app's params in
+     * Settings, and "Fire year" alone does not say which layer it acts on.
+     */
+    _layerNote(label) {
+        const name = this.displayName;
+        if (!name || name === this.layerId || name === label) return '';
+        return `<div class="rc-layer">Filters ${escapeHtml(name)}</div>`;
+    }
+
     _build() {
         const panel = this.doc.createElement('div');
         panel.className = 'param reactive-controls';
@@ -218,7 +229,7 @@ export class ReactiveControl {
             <div class="param-head">
                 <span class="step-label rc-label" title="${escapeAttr(label)}">${escapeHtml(label)}</span>
                 <span class="param-value rc-value"></span>
-            </div>
+            </div>${this._layerNote(label)}
             <div class="rc-row">
                 ${playBtn}
                 <input class="rc-slider" type="range" aria-label="${escapeAttr(label)}"
@@ -254,7 +265,7 @@ export class ReactiveControl {
             <div class="param-head">
                 <span class="step-label rc-label" title="${escapeAttr(label)}">${escapeHtml(label)}</span>
                 <span class="param-value rc-value"></span>
-            </div>
+            </div>${this._layerNote(label)}
             <div class="rc-span">
                 <div class="pr-track"><div class="pr-fill"></div>${input('from', this.value[0])}${input('to', this.value[1])}</div>
             </div>
