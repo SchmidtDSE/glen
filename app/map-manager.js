@@ -20,6 +20,8 @@ import { mountOverlay, SLOT } from './overlay-rail.js';
 import { ensurePanelActions } from './panel-actions.js';
 import { panelSection, panelViews, SECTION } from './panel-sections.js';
 import { settingsList, refreshSettings, setLayerSlotResolver } from './settings-section.js';
+import { buildLayerInfo } from './layer-info.js';
+import { infoIcon } from './icons.js';
 
 const BASEMAPS = {
     natgeo: {
@@ -2494,6 +2496,7 @@ export class MapManager {
         label.appendChild(checkbox);
         label.appendChild(span);
         wrapper.appendChild(label);
+        this._addInfoButton(wrapper, tg.members[0], tg.name);
         tg.checkbox = checkbox;
 
         // One dropdown over the union of the members' version labels.
@@ -2685,6 +2688,7 @@ export class MapManager {
         label.appendChild(checkbox);
         label.appendChild(span);
         wrapper.appendChild(label);
+        this._addInfoButton(wrapper, layerId, state.displayName);
 
         // Version selector dropdown for versioned layers
         if (state.versions && state.versions.length > 1) {
@@ -3269,7 +3273,10 @@ export class MapManager {
             : this._layerRow(layerId);
     }
 
-    /** A slot under a layer's row (`layer-controls`, `layer-legend`), made on first use. */
+    /**
+     * A slot under a layer's row, made on first use. Slots keep one order
+     * whichever is made first: what the layer is, its controls, its legend.
+     */
     _rowSlot(layerId, className) {
         const row = this._panelRowFor(layerId);
         if (!row) return null;
@@ -3277,11 +3284,52 @@ export class MapManager {
         if (!slot) {
             slot = document.createElement('div');
             slot.className = className;
-            // controls first, then the legend, whichever is made first
-            if (className === 'layer-controls') row.querySelector(':scope > .layer-legend')?.before(slot);
-            if (!slot.isConnected) row.appendChild(slot);
+            const order = ['layer-info', 'layer-controls', 'layer-legend'];
+            const later = order.slice(order.indexOf(className) + 1)
+                .map(c => row.querySelector(`:scope > .${c}`)).find(Boolean);
+            if (later) later.before(slot);
+            else row.appendChild(slot);
         }
         return slot;
+    }
+
+    /**
+     * Say what each layer is (SchmidtDSE/glen#563): a function from a layer
+     * id to its details (`layerDetails` in layer-info.js), or null when the
+     * catalog has none. Set before the rows are built; a row gets an ⓘ only
+     * when its layer has details.
+     * @param {((layerId: string) => object|null)|null} fn
+     */
+    setLayerInfo(fn) {
+        this._layerInfo = fn;
+    }
+
+    /** The ⓘ after a row's name, opening what the layer is under the row. */
+    _addInfoButton(wrapper, layerId, name) {
+        const info = this._layerInfo?.(layerId);
+        if (!info) return;
+        wrapper.classList.add('has-info');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'layer-info-btn';
+        btn.innerHTML = infoIcon(15);
+        btn.title = `About ${name}`;
+        btn.setAttribute('aria-label', `About ${name}`);
+        btn.setAttribute('aria-expanded', 'false');
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            const slot = this._rowSlot(layerId, 'layer-info');
+            if (!slot) return;
+            if (!slot.firstChild) {
+                slot.id = `${wrapper.id}-info`;
+                slot.hidden = true;
+                slot.appendChild(buildLayerInfo(document, info));
+                btn.setAttribute('aria-controls', slot.id);
+            }
+            slot.hidden = !slot.hidden;
+            btn.setAttribute('aria-expanded', String(!slot.hidden));
+        });
+        wrapper.querySelector(':scope > label')?.after(btn);
     }
 
     /**

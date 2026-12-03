@@ -26,6 +26,7 @@ import { buildLayout, sidebarHooks } from '../app/layout-manager.js';
 import { SHEET_EVENT } from '../app/mobile-sheet.js';
 import { createGeocoder } from '../app/geocoder.js';
 import { mountDataPage, dataFooterLinks } from '../app/data-page.js';
+import { layerDetails } from '../app/layer-info.js';
 import { mountH3GridToggle } from '../app/h3-grid.js';
 import { harnessUrl } from './harness.js';
 import { PortolanCatalog, exportCatalogView } from './portolan-catalog.js';
@@ -157,11 +158,19 @@ async function boot(extraPlugins, progress, given = {}) {
     progress.step('Drawing the layers\u2026', 0.9);
 
     // The data sources page (#data): every collection with its citation and license.
-    try { mountDataPage(catalog); } catch (err) { console.error('[core] Data page failed to mount:', err); }
+    // Where a collection's full record opens: the Portolan browser unless the
+    // app names another, or none with `links.catalog_browser: false` (#563)
+    const catalogBrowser = appConfig.links?.catalog_browser;
+    try { mountDataPage(catalog, { browser: catalogBrowser }); } catch (err) { console.error('[core] Data page failed to mount:', err); }
     sidebarHooks.onResizeTick = () => mapManager.map.resize();
     sidebarHooks.onResizeEnd = () => mapManager.map.resize();
     mapManager.generateMenu(layoutRefs.menuMountId);
     mapManager.addLayersFromCatalog(catalog.getMapLayerConfigs());
+    // What each layer is, behind an ⓘ on its row (#563)
+    mapManager.setLayerInfo(id => {
+        const l = catalog.layers.get(id);
+        return l ? layerDetails(catalog.datasets.get(l.datasetId), { browser: catalogBrowser }) : null;
+    });
     mapManager.generateControls('layer-controls-container');
     // Under the phone sheet each layer's legend sits under its row (#562)
     mapManager.setLegendInline(document.body.classList.contains('sheet-mode'));

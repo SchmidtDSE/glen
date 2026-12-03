@@ -999,6 +999,7 @@ Optional links surfaced in the chat UI. All fields are optional — omit any you
 | `docs` | URL to a documentation or about page for the app. Renders as an "About" text link in the chat footer. |
 | `carbon` | Set to `true` to show a carbon dashboard link (leaf icon) in the chat footer. Only meaningful for apps using NRP-hosted LLMs — links to the NRP carbon API dashboard. |
 | `data` | The link to the [data sources page](#data-sources-page), a "Data" text link shown **by default** whether or not a `links` block exists. Set `false` to drop the link, or `{ "label": "Data sources" }` to rename it. |
+| `catalog_browser` | The catalog browser that "Open in catalog" links go to, from each layer's details and the data sources page. Defaults to the [Portolan browser](https://browser.portolan-sdi.org/); any STAC Browser that opens `#/external/<url>` works. Set `false` to drop those links. |
 
 ## Data sources page
 
@@ -1011,7 +1012,8 @@ page and the export together, with no change to the app.
 
 Each entry has the title, the producers, the citation (`sci:citation` when the
 record has one, otherwise its `sci:doi` or `cite-as` link), the license and
-links to the STAC record and its `about` page. A collection that groups
+links to the STAC record, its `about` page and the collection in a catalog
+browser (`links.catalog_browser`). A collection that groups
 sub-collections lists them under it, folded, each with its own citation. A
 record with no citation says so rather than inventing one.
 
@@ -1021,6 +1023,19 @@ can link to `https://<your-app>/#data` instead. The header nav and the chat
 footer link to it by default (`links.data` above). Setting `links.data: false`
 removes those links, but `#data` still opens the page, so outside links keep
 working.
+
+## Layer details
+
+An ⓘ after a layer's name in the layer panel opens what the catalog says about
+it, under its row (SchmidtDSE/glen#563): the first sentence of the
+collection's description, its producers and license, its citation, its
+columns and a link to the collection in the catalog browser. The column list
+stays folded until opened; above 15 columns it has a filter box, and a
+column's description shows in full when tapped. Nothing here is configured:
+better descriptions and `table:columns` in the catalog improve it with no
+change to the app. Only the first sentence of the description shows, since
+collection descriptions often carry advice for the model too
+(SchmidtDSE/geo-workflows#1117); the catalog link has the rest.
 
 ## Plugins
 

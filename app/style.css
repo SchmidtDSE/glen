@@ -2152,9 +2152,6 @@ body.theme-dark .app-header-logo--dark {
     flex-wrap: wrap;
 }
 
-.layer-item.has-remove > :is(.layer-controls, .layer-legend) {
-    flex-basis: 100%;
-}
 
 /* A layer's own controls (filter slider, time-series player, playback) under
    its row (SchmidtDSE/glen#562). The row names the layer, so the control's
@@ -2174,4 +2171,150 @@ body.theme-dark .app-header-logo--dark {
 
 .layer-controls .rc-layer {
     display: none;
+}
+
+/* ── What a layer is (layer-info.js, SchmidtDSE/glen#563) ──────────────
+   An ⓘ after the layer's name opens a short panel under the row. A row
+   with an ⓘ (or a remove button) is a wrapping flex row: the label and its
+   buttons on the first line, everything else on lines of its own. */
+.layer-item.has-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.layer-item:is(.has-info, .has-remove) > label {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.layer-item:is(.has-info, .has-remove) > :not(label, button) {
+    flex-basis: 100%;
+}
+
+.layer-info-btn {
+    flex: none;
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    font: inherit;
+    display: inline-flex;
+    align-items: center;
+    min-width: 28px;
+    min-height: 28px;
+    justify-content: center;
+    color: var(--panel-fg-faint);
+    cursor: pointer;
+}
+
+.layer-info-btn:hover,
+.layer-info-btn[aria-expanded="true"] {
+    color: var(--control-bg);
+}
+
+.layer-item.has-info > .layer-info {
+    flex-basis: calc(100% - 26px);
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.layer-info {
+    margin: 2px 0 10px 26px;
+    padding: 8px 10px;
+    border-left: 2px solid var(--chrome-line);
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--panel-fg-muted);
+    overflow-wrap: anywhere;   /* long URLs in citations */
+}
+
+.layer-info[hidden] {
+    display: none;
+}
+
+.layer-info p {
+    margin: 0 0 6px;
+}
+
+.layer-info .li-summary {
+    color: var(--panel-fg);
+}
+
+.layer-info a {
+    color: var(--control-bg);
+}
+
+.layer-info .li-links {
+    margin: 6px 0 0;
+}
+
+.li-columns > summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--panel-fg);
+}
+
+.li-filter {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 6px 0 4px;
+    padding: 5px 8px;
+    border: 1px solid var(--chrome-line);
+    border-radius: 4px;
+    background: var(--chrome-hover);
+    color: var(--panel-fg);
+    font: inherit;
+    font-size: 16px;   /* below 16px iOS Safari zooms the page on focus */
+}
+
+/* About 100 columns stay inside the panel instead of stretching the list. */
+.li-column-list {
+    max-height: 280px;
+    overflow-y: auto;
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.li-column {
+    padding: 4px 0;
+    border-bottom: 1px solid var(--chrome-line);
+}
+
+.li-column[tabindex] {
+    cursor: pointer;
+}
+
+.li-column[hidden] {
+    display: none;
+}
+
+.li-column-head {
+    min-width: 0;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+}
+
+.li-column code {
+    color: var(--panel-fg);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.li-type {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--panel-fg-faint);
+}
+
+/* one line until the column is tapped */
+.li-desc {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.li-column[aria-expanded="true"] .li-desc {
+    white-space: normal;
 }
