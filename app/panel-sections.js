@@ -293,3 +293,68 @@ export function panelViews(pane) {
 export function noteViewNews(pane, name) {
     pane?._glenViews?.noteNews(name);
 }
+
+// ---- Finding a control the agent just made (SchmidtDSE/glen#570) ---------
+// A layer's slider goes under the layer's row, which in a long layer list can
+// be far below what the pane shows, inside a folded group or section, or in
+// the other view. The agent's tools bring it into view and say where it is.
+
+/** The row a layer's own control sits under, or null. */
+function rowOf(el) {
+    const slot = el.parentElement?.closest('.layer-controls');
+    return slot?.parentElement?.closest('.layer-item, .layer-toggle-group') || null;
+}
+
+/**
+ * Where a control in the panel is, in words the agent can pass on to the
+ * reader, or null when it is not on the page.
+ * @param {Element} el
+ * @returns {string|null}
+ */
+export function placementOf(el) {
+    if (!el?.isConnected) return null;
+    const row = rowOf(el);
+    if (row) {
+        const name = row.querySelector(':scope > label')?.textContent.trim();
+        const group = row.closest('details.layer-group')?.querySelector(':scope > summary')?.textContent.trim();
+        const where = name ? `under the layer "${name}" in the Layers list` : 'under its layer in the Layers list';
+        return group ? `${where}, in the "${group}" group` : where;
+    }
+    if (el.closest('.panel-section[data-section="settings"]')) return 'in the Settings section of the layer panel';
+    if (el.closest('#map-overlay-rail')) return 'on the map, at the bottom left';
+    return null;
+}
+
+const HIGHLIGHT_MS = 2400;
+
+/**
+ * Show the visitor a control the agent just made: open the layer group and
+ * the section it is in, unfold the panel, switch to its view, scroll it into
+ * view and highlight it for a moment. On a phone with the Chat tab open the
+ * tab stays; the agent's reply says where the control is.
+ * @param {Element} el
+ */
+export function revealInPanel(el) {
+    if (!el?.isConnected) return;
+    for (let d = el.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
+    const section = el.closest('.panel-section');
+    const pane = section?.parentElement;
+    if (pane) {
+        const name = section.dataset.section;
+        unfoldSection(pane, name);
+        if (pane.classList.contains('collapsed')) {
+            const toggle = pane.querySelector(':scope > .menu-header #menu-toggle');
+            if (toggle) toggle.click(); else pane.classList.remove('collapsed');
+        }
+        const view = Object.keys(VIEWS).find(v => VIEWS[v].includes(name));
+        const views = pane._glenViews;
+        if (view && views && views.view !== view) views.setView(view);
+    }
+    el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    el.classList.remove('just-added');
+    // restart the highlight when the same control is made again
+    void el.offsetWidth;
+    el.classList.add('just-added');
+    clearTimeout(el._glenHighlight);
+    el._glenHighlight = setTimeout(() => el.classList.remove('just-added'), HIGHLIGHT_MS);
+}
