@@ -2173,6 +2173,25 @@ body.theme-dark .app-header-logo--dark {
     display: none;
 }
 
+/* A control the agent just made, brought into view and marked for a moment
+   so the reader finds it in a long layer list (SchmidtDSE/glen#570). */
+.setting.just-added {
+    border-radius: 6px;
+    animation: just-added 2.4s ease-out;
+}
+
+@keyframes just-added {
+    0%, 40% { box-shadow: 0 0 0 2px var(--control-bg); background: var(--chrome-accent-wash); }
+    100%    { box-shadow: 0 0 0 2px transparent; background: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .setting.just-added {
+        animation: none;
+        box-shadow: 0 0 0 2px var(--control-bg);
+    }
+}
+
 /* ── What a layer is (layer-info.js, SchmidtDSE/glen#563) ──────────────
    An ⓘ after the layer's name opens a short panel under the row. A row
    with an ⓘ (or a remove button) is a wrapping flex row: the label and its

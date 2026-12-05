@@ -40,11 +40,11 @@ export function controlsPrompt(bus) {
 export function createControlTools({ bus, panel, map, charts }) {
     const createControl = {
         name: 'create_control',
-        description: `Add a control to the settings panel, change one, or set its value.
+        description: `Add a control to the Settings section of the layer panel, change one, or set its value.
 
 bind "param" (default): a setting whose value enters SQL as a {{TOKEN}}. A chart drawn with render_chart whose sql uses the token re-runs whenever the reader changes the control. Give id, label, token and options; an option is a value or {"value", "label", "tokens"}, and an option's "tokens" are bound while it is chosen, so one choice can set a dataset path and its column together. control "range" takes ordered options and binds {{TOKEN_MIN}} and {{TOKEN_MAX}}; "slider" picks one of ordered options; "segmented" and "select" pick one. "when": {"<control id>": value} shows a control only at that setting of another.
 
-bind "filter": a slider that filters one vector layer by a numeric feature property, such as a year, with no query. Give layer_id, field, min and max. mode "range" (default) has two handles and shows features between them; ">=" and "<=" have one handle and show features at or above, or at or below, it; "==" shows only features equal to it. "value" sets where the handles start, as "low,high" for a range.
+bind "filter": a slider that filters one vector layer by a numeric feature property, such as a year, with no query. Give layer_id, field, min and max. mode "range" (default) has two handles and shows features between them; ">=" and "<=" have one handle and show features at or above, or at or below, it; "==" shows only features equal to it. "value" sets where the handles start, as "low,high" for a range. The slider goes under the layer's name in the Layers list, not in Settings, and the result's "placement" says where; tell the reader that.
 
 Call again with the same id to change a control: fields you pass replace the old ones, and "value" alone sets what it shows. get_map_state lists the controls and their values.`,
         inputSchema: {
@@ -102,7 +102,7 @@ Call again with the same id to change a control: fields you pass replace the old
 
     const removeWidget = {
         name: 'remove_widget',
-        description: 'Remove a control from the settings panel (by its id), a chart (by its chart_id), or a layer\'s filter slider (by its layer_id). Charts that used a removed control\'s tokens stop updating.',
+        description: 'Remove a control from Settings (by its id), a chart (by its chart_id), or a layer\'s filter slider (by its layer_id). Charts that used a removed control\'s tokens stop updating.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -184,7 +184,7 @@ const plugin = {
 
         ctx.map?.addStateSection?.('controls', () => (bus.params.length ? bus.describe() : null));
         const state = ctx.tools.tools?.get?.('get_map_state');
-        if (state) state.description += ' It also lists the settings panel\'s controls, with their tokens and the values the reader chose.';
+        if (state) state.description += ' It also lists the Settings section\'s controls, with their tokens and the values the reader chose.';
         ctx.addPrompt?.(controlsPrompt(bus));
     },
 };

@@ -18,7 +18,7 @@ import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpress
 import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue } from './legend-helpers.js';
 import { mountOverlay, SLOT } from './overlay-rail.js';
 import { ensurePanelActions } from './panel-actions.js';
-import { panelSection, panelViews, SECTION } from './panel-sections.js';
+import { panelSection, panelViews, placementOf, revealInPanel, SECTION } from './panel-sections.js';
 import { settingsList, refreshSettings, setLayerSlotResolver } from './settings-section.js';
 import { buildLayerInfo } from './layer-info.js';
 import { infoIcon } from './icons.js';
@@ -867,12 +867,20 @@ export class MapManager {
         if (!reg.success) {
             return { success: false, error: `Failed to create slider: ${reg.error}` };
         }
+        // The slider may land far down a long layer list, or in a folded
+        // group: bring it into view, and tell the agent where it is so its
+        // reply sends the reader to the right place (SchmidtDSE/glen#570).
+        const el = state.control?._panel;
+        if (el && state.visible) revealInPanel(el);
+        const placement = el ? placementOf(el) : null;
         return {
             success: true,
             layer: layer_id,
             displayName: state.displayName,
             field, min, max, mode,
             animate: !!args.animate,
+            ...(placement && { placement }),
+            ...(!state.visible && { note: 'The layer is hidden, so its slider is too; show_layer shows both.' }),
         };
     }
 
