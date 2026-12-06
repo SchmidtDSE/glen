@@ -22,7 +22,7 @@ const plugin = {
         await mapDraw.init();
         ctx.draw = mapDraw;
         ctx.tools.registerLocal(createDrawnRegionTool(mapDraw));
-        ctx.onReady(({ agent, ui }) => wireDrawNotices({ agent, ui }));
+        ctx.onReady(({ agent, ui }) => { if (agent && ui) wireDrawNotices({ agent, ui }); });
     },
 };
 

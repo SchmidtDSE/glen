@@ -93,7 +93,8 @@ const plugin = {
         const lib = await import('../../app/query-download.js');
         const limit = Number.isFinite(options.max_rows) && options.max_rows > 0 ? Math.floor(options.max_rows) : lib.DOWNLOAD_ROW_LIMIT;
         ctx.onReady?.(({ ui }) => {
-            if (typeof ui?.addResultAction !== 'function') {
+            if (!ui) return; // no chat, so no query results to download
+            if (typeof ui.addResultAction !== 'function') {
                 console.warn('[downloads] This glen-harness has no ChatUI.addResultAction (v0.6.0 or later); no download buttons.');
                 return;
             }

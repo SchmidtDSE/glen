@@ -26,7 +26,7 @@ export const APP_KEYS = [
     'title', 'catalog', 'collections', 'max_collections', 'titiler_url', 'view',
     'welcome', 'default_basemap', 'custom_basemap', 'links', 'header', 'theme',
     'sidebar', 'geocoder', 'system_prompt', 'plugins', 'data_hosts', 's3_sources',
-    'auto_approve',
+    'auto_approve', 'chat',
 ];
 
 /** Longest app prompt, in characters. The prompt says what the data is, briefly. */

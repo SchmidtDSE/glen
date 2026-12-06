@@ -70,7 +70,7 @@ const plugin = {
         uploads.init();
         ctx.uploads = uploads;
         ctx.tools.registerLocal(createUploadedDatasetTool(uploads, POINT_CELL_COLUMNS));
-        ctx.onReady(({ agent, ui }) => wireUploadNotices({ agent, ui }));
+        ctx.onReady(({ agent, ui }) => { if (agent && ui) wireUploadNotices({ agent, ui }); });
     },
 };
 

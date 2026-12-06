@@ -30,6 +30,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `theme` | Chrome colour scheme: a mode string, or an object that also sets brand colours. See below. |
 | `sidebar` | Full-height resizable sidebar instead of the floating chat panel. See [Sidebar layout](#sidebar-layout). |
 | `geocoder` | Place-name search. See [Geocoding](#geocoding-optional). |
+| `chat` | `false` for an app with no chat: the map, its layers and plugins, with no agent and no LLM code loaded. Default: `true`. See [Apps with no chat](#apps-with-no-chat). |
 | `export` | The saved session report. Off by default. See [Chat export](#chat-export). |
 | `s3_sources` | Extra https → `s3://` rules for the catalog tools. See [Dataset metadata tools](#dataset-metadata-tools). |
 
@@ -1530,6 +1531,20 @@ Both keys may also be supplied at deploy time via `config.json`, which overrides
 ::: warning
 The checkpoint is the only per-turn cap on tool use. Setting a value to `0` removes it entirely for that mode — a misbehaving model could then loop indefinitely, stopped only by the per-call timeout or a manual **Stop**. Prefer a high value (e.g. several hundred) over `0` unless you have another guard in place.
 :::
+
+## Apps with no chat
+
+`"chat": false` makes an app with no agent: a map of its layers, with whatever its plugins add, such as Settings controls and the charts they drive. The page loads no model list, agent or chat code from glen-harness, only its tool registry, so it starts faster and needs no model service or key.
+
+```json
+{
+  "chat": false,
+  "collections": ["…"],
+  "plugins": [{ "url": "…/core/plugins/mcp.js", "options": { "worker": "geo-query-worker.js" } }]
+}
+```
+
+Plugins work as with chat, and their tools still answer SQL a plugin runs itself (`ctx.query`, see `core/README.md`), but no agent calls them, and `llm`, `welcome`, `auto_approve`, `export` and the system prompt are ignored. In the sidebar layout the layer panel takes the sidebar's full height. The app's links (`links`) are in the header's nav; with `header: { "enabled": false }` they move to the sidebar's footer, and the floating layout, which has no footer, does not show them. On a phone the sheet has no Chat tab.
 
 ## Chat export
 

@@ -51,7 +51,14 @@ describe('glen core module graph', () => {
         for (const f of ['core/main.js', 'core/plugins/mcp.js']) {
             expect(readFileSync(resolve(root, f), 'utf8')).not.toMatch(/glen-harness@/);
         }
-        expect(main).toMatch(/\['src\/core\.js', 'ui\/chat-ui\.js', 'ui\/deps\.js'\]\.map\(p => import\(harnessUrl\(p\)\)\)/);
+        // main.js loads the harness only through core/chat.js, which decides
+        // what a page loads with chat and without it (SchmidtDSE/glen#572).
+        expect(main).not.toMatch(/harnessUrl|import\(\s*['"`]https?:/);
+        expect(main).toMatch(/import \{ chatEnabled, loadHarness \} from '\.\/chat\.js'/);
+        const chat = readFileSync(resolve(root, 'core/chat.js'), 'utf8');
+        expect(chat.match(/import\(/g)).toHaveLength(1);
+        expect(chat).toMatch(/import\(harnessUrl\(path\)\)/);
+        expect(graph).toContain('core/chat.js');
         expect(graph).toContain('core/harness.js');
     });
 
