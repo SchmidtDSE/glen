@@ -1,7 +1,8 @@
 /**
  * run-query.js — Run SQL through the `query` tool another plugin registered
  * (an MCP server's, from plugins/mcp.js), for glen core's tools that run SQL
- * themselves: render_chart's `sql` path and filter_by_query.
+ * themselves (render_chart's `sql` path, filter_by_query, downloads) and for
+ * plugins, as `ctx.query`.
  */
 
 /**
@@ -24,4 +25,55 @@ export async function runQuery(tools, sql, extra = null) {
     const res = await tools.execute('query', { [key]: sql, ...pass });
     if (!res?.success) throw new Error(String(res?.result ?? 'query failed'));
     return res.result;
+}
+
+/** How many of a page's own queries go to the SQL engine at once. */
+export const QUERY_MAX_IN_FLIGHT = 3;
+
+/**
+ * `ctx.query`: run a SELECT outside the chat and get its rows, for a plugin
+ * that shows SQL results itself (SchmidtDSE/glen#572). It goes through the
+ * registered `query` tool, so it reaches whichever SQL engine the app has (an
+ * MCP server, or the browser's worker) without a client of its own, and the
+ * rows never pass through the model.
+ *
+ * The tool is looked up on each call, so a plugin may take `ctx.query` at
+ * setup whatever the order of plugins in the config; it fails until an SQL
+ * plugin has registered `query`. At most `maxInFlight` queries run at once and
+ * the rest wait their turn, so a plugin that fires many does not flood the
+ * server. The row parser loads on the first call, so a page that never calls
+ * it loads no SQL code.
+ *
+ * Tokens are the caller's: expand the controls' {{TOKEN}}s first with
+ * `expand(sql, ctx.params.tokens())` from app/params.js. Rows are parsed as
+ * JSON, so a 64-bit integer above 2^53, such as an H3 cell id, loses its last
+ * digits: cast it to VARCHAR in the SQL (downloads do this for every column,
+ * at the cost of a DESCRIBE first; app/query-download.js).
+ *
+ * @param {Object} tools - the harness ToolRegistry
+ * @param {Object} [opts]
+ * @param {number} [opts.maxInFlight]
+ * @param {() => Promise<Object>} [opts.load] - loads app/query-download.js (for tests)
+ * @returns {(sql: string, extra?: Object) => Promise<Object[]>} rows as objects;
+ *   `extra` passes `s3_endpoint` or `s3_scope` when the tool takes them
+ */
+export function createQuery(tools, { maxInFlight = QUERY_MAX_IN_FLIGHT, load = () => import('../app/query-download.js') } = {}) {
+    const limit = Math.max(1, maxInFlight);
+    let running = 0;
+    const waiting = [];
+    const acquire = () => (running < limit ? (running++, Promise.resolve()) : new Promise(resolve => waiting.push(resolve)));
+    // A finished query hands its place straight to the next in line.
+    const release = () => { const next = waiting.shift(); if (next) next(); else running--; };
+    return async function query(sql, extra = {}) {
+        if (typeof sql !== 'string' || !sql.trim()) throw new Error('query needs SQL text');
+        await acquire();
+        try {
+            const tool = tools.tools?.get?.('query');
+            if (!tool) throw new Error('no query tool is registered; add an SQL server with plugins/mcp.js');
+            const { rowFetcher } = await load();
+            return await rowFetcher(tool, (s, e) => runQuery(tools, s, e), extra)(sql);
+        } finally {
+            release();
+        }
+    };
 }

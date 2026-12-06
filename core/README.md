@@ -179,8 +179,15 @@ When the first server is on another origin from the page and its entry sets no `
 | `ctx.map` | glen's `MapManager` |
 | `ctx.catalog` | The `PortolanCatalog` with `datasets` and `layers` |
 | `ctx.tools` | The harness `ToolRegistry`; call `registerLocal` or `registerRemote` |
+| `ctx.query(sql)` | Runs a SELECT through the registered `query` tool and resolves to its rows, outside the chat; see below |
 | `ctx.addPrompt(text)` | Adds a section to the system prompt |
 | `ctx.onReady(fn)` | Runs `fn({ agent, ui })` once the agent and chat exist |
+
+`ctx.query` lets a plugin show SQL results itself, such as a card that follows a search, without an MCP client of its own (SchmidtDSE/glen#572). It reaches whichever SQL engine the app has, a server or the browser's worker, and the rows never pass through the model. It looks the `query` tool up on each call, so it may be taken at setup whatever the order of plugins; it fails until an SQL plugin has registered one, so call it from a visitor's action or `onReady`. At most three of a page's queries run at once and the rest wait. Tokens are the plugin's to expand: `expand(sql, ctx.params.tokens())` from `app/params.js` fills in the controls' values. Rows are parsed as JSON, so cast a 64-bit integer above 2^53, such as an H3 cell id, to `VARCHAR` in the SQL, or it loses its last digits.
+
+```js
+const rows = await ctx.query(`SELECT category, sum(area_km2) AS km2 FROM read_parquet('…') GROUP BY 1`);
+```
 
 A plugin that throws is logged and skipped, and the map and its tools keep working. Prompt text should stay the same for a deployment, so that providers can cache the prompt prefix (see `docs/design/prompt-prefix-stability.md`).
 
