@@ -1445,6 +1445,51 @@ export class MapManager {
     }
 
     /**
+     * A placeholder row at the top of the layer list for a layer still being
+     * built (a live hex layer's first build), marked busy so the Layers tab
+     * shows it is loading.
+     * @param {string} layerId
+     * @param {string} name
+     */
+    showPendingLayer(layerId, name) {
+        const list = this._controlsContainerEl;
+        if (!list || typeof document === 'undefined') return;
+        let row = list.querySelector(`:scope > .layer-item--pending[data-pending-id="${layerId}"]`);
+        if (!row) {
+            row = document.createElement('div');
+            row.className = 'layer-item layer-item--pending layer-item--busy';
+            row.dataset.pendingId = layerId;
+            const label = document.createElement('span');
+            label.className = 'layer-pending-name';
+            const note = document.createElement('div');
+            note.className = 'layer-status';
+            note.setAttribute('role', 'status');
+            row.append(label, note);
+            list.prepend(row);
+        }
+        row.setAttribute('aria-busy', 'true');
+        row.querySelector('.layer-pending-name').textContent = name;
+        row.querySelector('.layer-status').textContent = 'Building…';
+    }
+
+    /**
+     * Remove a pending layer's placeholder once the layer is drawn, or leave
+     * it saying why it could not be.
+     * @param {string} layerId
+     * @param {string|null} [error]
+     */
+    clearPendingLayer(layerId, error = null) {
+        const row = this._controlsContainerEl?.querySelector(`:scope > .layer-item--pending[data-pending-id="${layerId}"]`);
+        if (!row) return;
+        if (!error) { row.remove(); return; }
+        row.classList.remove('layer-item--busy');
+        row.setAttribute('aria-busy', 'false');
+        const note = row.querySelector('.layer-status');
+        note.textContent = error;
+        note.classList.add('layer-status--error');
+    }
+
+    /**
      * Mark a layer's row as updating, or show why its last update failed.
      * @param {string} layerId
      * @param {{busy?: boolean, error?: string|null}} status

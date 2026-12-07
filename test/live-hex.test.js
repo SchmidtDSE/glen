@@ -53,6 +53,23 @@ describe('live hex layers (SchmidtDSE/glen#426)', () => {
         expect(map.added[0]).toMatchObject({ layerId: 'hex-loss', displayName: 'Loss', valueColumn: 'v', tileUrl: expect.stringContaining('/h1/') });
     });
 
+    it('shows a placeholder while the first build runs, and leaves it saying why one failed', async () => {
+        const pending = [];
+        map.showPendingLayer = (id, name) => pending.push(['show', id, name]);
+        map.clearPendingLayer = (id, error) => pending.push(['clear', id, error]);
+        await live.add(spec);
+        expect(pending).toEqual([['show', 'hex-loss', 'Loss'], ['clear', 'hex-loss', null]]);
+        // a rebuild has a row of its own to mark: no placeholder
+        bus.set('years', 2020);
+        await vi.advanceTimersByTimeAsync(60);
+        expect(pending).toHaveLength(2);
+
+        pending.length = 0;
+        register.mockRejectedValueOnce(new Error('boom'));
+        await live.add({ ...spec, layer_id: 'other' });
+        expect(pending).toEqual([['show', 'hex-other', 'Loss'], ['clear', 'hex-other', 'register_hex_tiles failed: boom']]);
+    });
+
     it('rebuilds the same layer when a control its SQL uses changes', async () => {
         await live.add(spec);
         bus.set('years', 2020);

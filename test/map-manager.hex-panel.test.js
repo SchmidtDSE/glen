@@ -71,3 +71,23 @@ describe('MapManager hex panel controls (#318)', () => {
         expect(mm._controlsContainerEl.querySelector('#layer-item-hex-abc123')).toBeNull();
     });
 });
+
+describe('a live hex layer still being built (SchmidtDSE/glen#572)', () => {
+    it('stands as a busy placeholder at the top of the list, then goes, or says why it failed', () => {
+        const { mm } = createPanelManager();
+        mm._controlsContainerEl.innerHTML = '<div class="layer-item" data-layer-id="a"></div>';
+        mm.showPendingLayer('hex-loss', 'Tree cover loss');
+        const row = mm._controlsContainerEl.firstElementChild;
+        expect(row.dataset.pendingId).toBe('hex-loss');
+        expect(row.getAttribute('aria-busy')).toBe('true');
+        expect(row.textContent).toBe('Tree cover lossBuilding…');
+        mm.clearPendingLayer('hex-loss');
+        expect(mm._controlsContainerEl.querySelector('.layer-item--pending')).toBeNull();
+
+        mm.showPendingLayer('hex-loss', 'Tree cover loss');
+        mm.clearPendingLayer('hex-loss', 'register_hex_tiles failed: boom');
+        const failed = mm._controlsContainerEl.querySelector('.layer-item--pending');
+        expect(failed.getAttribute('aria-busy')).toBe('false');
+        expect(failed.querySelector('.layer-status--error').textContent).toBe('register_hex_tiles failed: boom');
+    });
+});
