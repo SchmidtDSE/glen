@@ -444,10 +444,13 @@ export class ChartRenderer {
         if (!entry) return;
         entry.card.classList.toggle('chart-card--loading', !!loading);
         entry.card.setAttribute('aria-busy', loading ? 'true' : 'false');
-        entry.status.textContent = loading ? 'Updating…' : (error || '');
+        // a chart with no rows yet is loading for the first time, not updating
+        const first = !entry.rows.length;
+        entry.status.textContent = loading ? (first ? 'Loading…' : 'Updating…') : (error || '');
         entry.status.classList.toggle('chart-card-status--error', !loading && !!error);
-        // a chart that never drew shows its error alone
-        if (error && !entry.rows.length) entry.body.replaceChildren();
+        // a chart that never drew shows its error, or that it is loading, alone,
+        // not an empty chart's "No rows to chart."
+        if ((error || loading) && first) entry.body.replaceChildren();
     }
 
     /** Hide or show a chart's card, as a chart's `when` does. */

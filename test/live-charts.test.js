@@ -79,6 +79,18 @@ describe('ChartRenderer in place (#426)', () => {
         expect(r.describe()[0].hidden).toBe(true);
     });
 
+    it('says Loading, with no empty chart, before a chart has any rows, and Updating after', async () => {
+        const r = new ChartRenderer();
+        await r.render({ chart_type: 'bar', x: 'a', y: 'b' }, [], { id: 'c1' });
+        const panel = document.querySelector('.chart-card');
+        r.setStatus('c1', { loading: true });
+        expect(panel.querySelector('.chart-card-status').textContent).toBe('Loading…');
+        expect(panel.textContent).not.toMatch(/No rows to chart/);
+        await r.render({ chart_type: 'bar', x: 'a', y: 'b' }, [{ a: 1, b: 2 }], { id: 'c1' });
+        r.setStatus('c1', { loading: true });
+        expect(panel.querySelector('.chart-card-status').textContent).toBe('Updating…');
+    });
+
     it('tells listeners when a panel closes', async () => {
         const r = new ChartRenderer();
         const seen = vi.fn();
