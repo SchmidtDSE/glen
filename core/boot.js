@@ -248,3 +248,15 @@ export async function resolveModels(config, { applyProxyModelList, buildUserMode
         return { source: 'none', notice: MODEL_SERVICE_UNAVAILABLE };
     }
 }
+
+/**
+ * Run the plugins' onReady hooks side by side, each started in the order the
+ * plugins registered them. A slow hook (a live hex layer that takes half a
+ * minute to build) must not hold back the others (configured charts), which
+ * do not depend on it.
+ */
+export async function runReadyHooks(hooks, args) {
+    await Promise.all(hooks.map(async (fn) => {
+        try { await fn(args); } catch (err) { console.error('[core] onReady hook failed:', err); }
+    }));
+}

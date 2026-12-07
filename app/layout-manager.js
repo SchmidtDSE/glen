@@ -104,6 +104,12 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
         footerRight.append(modelSelector);
         footer.append(footerRight);
 
+        // Until the agent is ready the Chat tab says so, and is busy.
+        messages.setAttribute('aria-busy', 'true');
+        const starting = el('div', { class: 'chat-starting' });
+        starting.textContent = 'Starting the assistant…';
+        messages.append(starting);
+
         sidebar.append(messages, inputContainer, footer);
         chatMount = {
             container: sidebar, messages, input, send, mic, header, footer, footerRight,
@@ -137,6 +143,17 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
     sidebarHooks.sheet = initMobileSheet(sidebar);
 
     return { chatMount, menuMountId: 'sidebar-layers-pane' };
+}
+
+/**
+ * The chat is ready: its tab stops being busy and the "starting" line goes.
+ * @param {{messages: HTMLElement}|null} chatMount
+ */
+export function chatStarted(chatMount) {
+    const messages = chatMount?.messages;
+    if (!messages) return;
+    messages.querySelector(':scope > .chat-starting')?.remove();
+    messages.setAttribute('aria-busy', 'false');
 }
 
 /* ----- Sidebar resize: edge drag + localStorage + rAF map reflow -------- */

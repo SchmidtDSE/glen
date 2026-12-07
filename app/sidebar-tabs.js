@@ -8,10 +8,12 @@
  *
  * The agent never switches tabs. A tab that gains something while another is
  * open gets a dot, and what arrived is brought into view when the visitor
- * opens it.
+ * opens it. A tab with something still loading in it (an element marked
+ * `aria-busy="true"`: a chart re-running, a live hex layer building, the
+ * agent starting) shows a spinner.
  */
 
-import { panelViews, VIEWS } from './panel-sections.js';
+import { findSection, panelViews, VIEWS } from './panel-sections.js';
 
 /** The tabs, in order. */
 export const TABS = [
@@ -112,12 +114,21 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
         },
     };
 
+    // Whether a tab has something still loading in it.
+    function busy(name) {
+        if (name === 'chat') return doc.getElementById('chat-messages')?.getAttribute('aria-busy') === 'true';
+        return VIEWS[name].some(s => findSection(pane, s)?.querySelector('[aria-busy="true"]'));
+    }
+
     function render() {
         doc.body.dataset.tab = active;
         for (const [name, b] of Object.entries(buttons)) {
             b.setAttribute('aria-selected', String(name === active));
             b.tabIndex = name === active ? 0 : -1;
             b.classList.toggle('has-news', name in VIEWS && views.news.has(name));
+            const loading = busy(name);
+            b.classList.toggle('is-busy', loading);
+            if (loading) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
         }
         if (buttons.report) buttons.report.hidden = !views.available;
         // one tab is no choice: no bar
@@ -131,6 +142,17 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
         if (active !== 'chat' && active !== v.view) active = v.view;
         render();
     });
+
+    // Follow what is loading in each tab.
+    if (win?.MutationObserver) {
+        // the tab bar's own changes are not news: rendering marks the tabs
+        // busy, and reacting to that would render for ever
+        new win.MutationObserver(records => {
+            if (records.some(r => !bar.contains(r.target))) render();
+        }).observe(sidebar, {
+            subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy'],
+        });
+    }
 
     // Arrow keys move between tabs, as in any tab list.
     bar.addEventListener('keydown', e => {

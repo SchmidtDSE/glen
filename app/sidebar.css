@@ -151,6 +151,40 @@ body.sidebar-mode #sidebar-tabs[hidden] {
     background: var(--control-accent, var(--control-bg));
 }
 
+/* Something still loading in a tab (sidebar-tabs.js): a small spinner
+   before its name, whichever tab is open. */
+.sidebar-tab.is-busy::before {
+    content: '';
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 6px;
+    vertical-align: -1px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: sidebar-tab-spin 0.8s linear infinite;
+}
+
+@keyframes sidebar-tab-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sidebar-tab.is-busy::before {
+        animation: none;
+        border-right-color: currentColor;
+        opacity: 0.6;
+    }
+}
+
+/* The chat's line while the agent starts. */
+body.sidebar-mode .chat-starting {
+    color: var(--chrome-fg-muted);
+    font-size: 13px;
+    padding: 4px 2px;
+}
+
 /* ----- The panes: one at a time ------------------------------------------ */
 
 body.sidebar-mode #sidebar-layers-pane {

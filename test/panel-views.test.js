@@ -4,6 +4,7 @@ import { panelSection, panelViews, noteViewNews, SECTION } from '../app/panel-se
 import { mountSetting, setLayerSlotResolver, settingsList, SETTING } from '../app/settings-section.js';
 import { MapManager } from '../app/map-manager.js';
 import { sidebarTabs, openingTab } from '../app/sidebar-tabs.js';
+import { buildLayout, chatStarted } from '../app/layout-manager.js';
 
 const tick = () => new Promise(r => setTimeout(r, 0));
 
@@ -95,6 +96,38 @@ describe('sidebar tabs', () => {
         expect(tabs.active).toBe('chat');   // Report is hidden, so skipped
         document.getElementById('sidebar-tabs').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
         expect(tabs.active).toBe('layers');
+    });
+});
+
+describe('loading in a tab', () => {
+    beforeEach(() => {
+        localStorage.clear();
+        window.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    });
+
+    it('shows a spinner on a tab while something in it is busy, and on Chat while the agent starts', async () => {
+        document.body.innerHTML = '<div id="map"></div>';
+        const refs = buildLayout({ header: { enabled: false } });
+        const pane = document.getElementById('sidebar-layers-pane');
+        const tab = name => document.querySelector(`.sidebar-tab[data-tab="${name}"]`);
+        expect(tab('chat').classList.contains('is-busy')).toBe(true);
+        expect(refs.chatMount.messages.textContent).toBe('Starting the assistant…');
+
+        const { body } = panelSection(pane, SECTION.CHARTS, { title: 'Charts' });
+        const card = document.createElement('div');
+        card.setAttribute('aria-busy', 'true');
+        body.appendChild(card);
+        await tick();
+        expect(tab('report').classList.contains('is-busy')).toBe(true);
+        expect(tab('layers').classList.contains('is-busy')).toBe(false);
+        card.setAttribute('aria-busy', 'false');
+        await tick();
+        expect(tab('report').classList.contains('is-busy')).toBe(false);
+
+        chatStarted(refs.chatMount);
+        await tick();
+        expect(tab('chat').classList.contains('is-busy')).toBe(false);
+        expect(refs.chatMount.messages.textContent).toBe('');
     });
 });
 
