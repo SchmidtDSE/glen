@@ -611,6 +611,8 @@ Three basemap presets are always available via the toggle buttons: **NatGeo** (d
 
 Valid values: `"natgeo"` (default), `"satellite"`, `"plain"`.
 
+**Credits.** The basemaps' credits are in MapLibre's ⓘ button at the bottom right of the map. It opens when the map loads, as the basemaps' providers ask, and folds after a few seconds or when the reader first moves the map. The [data sources page](#data-sources-page) lists them too, under Basemaps, after the datasets.
+
 **`custom_basemap`** — replaces the NatGeo slot with a custom raster tile URL:
 
 ```json
@@ -626,6 +628,7 @@ Valid values: `"natgeo"` (default), `"satellite"`, `"plain"`.
 |---|---|
 | `url` | XYZ raster tile URL with `{z}/{x}/{y}` placeholders. |
 | `label` | Button label to show in the basemap toggle group (replaces "NatGeo"). |
+| `attribution` | The tiles' credit, as their provider asks for it. It shows in the map's ⓘ and on the Data page. |
 
 Both fields are optional independently — you can swap the URL without changing the label, or vice versa. Terrain is disabled when a custom URL is set. The two options compose independently:
 

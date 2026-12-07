@@ -69,6 +69,21 @@ const BASEMAPS = {
     }
 };
 
+/** How long the basemap's credits stay open after the map loads. */
+export const ATTRIBUTION_FOLD_MS = 6000;
+
+/** The basemaps' names, as their buttons show them. */
+const BASEMAP_LABELS = { natgeo: 'NatGeo', satellite: 'Satellite', plain: 'Plain' };
+
+/** Text from a credit written with HTML entities (&copy;, &mdash;), never markup. */
+function creditText(html) {
+    if (!html) return '';
+    if (typeof document === 'undefined') return String(html);
+    const t = document.createElement('textarea');
+    t.innerHTML = String(html);
+    return t.value.replace(/<[^>]*>/g, '').trim();
+}
+
 /** A fill's outline when config and style give none. */
 const DEFAULT_OUTLINE = Object.freeze({ 'line-color': 'rgba(0,0,0,0.4)', 'line-width': 0.5 });
 
@@ -101,7 +116,7 @@ export class MapManager {
         this._customBasemapLabel = customBasemap?.label || null;
         if (customBasemap?.url) {
             this._basemaps.natgeo.source.tiles = [customBasemap.url];
-            this._basemaps.natgeo.source.attribution = '';
+            this._basemaps.natgeo.source.attribution = customBasemap.attribution || '';
             this._basemaps.natgeo.terrain = false;
         }
 
@@ -138,6 +153,12 @@ export class MapManager {
             bearing: options.bearing ?? 0,
             maxPitch: options.maxPitch ?? 75,
             renderWorldCopies: false,
+            // The basemap's credits as MapLibre's ⓘ button rather than a line
+            // across the bottom of the map: they credit the basemap alone, and
+            // read as the whole list when the data layers' credits are on the
+            // Data page. Open when the map loads, as the basemaps' providers
+            // ask, then folded (below); the Data page lists them too.
+            attributionControl: { compact: true },
         });
 
         this.map.addControl(new maplibregl.NavigationControl(), 'top-left');
@@ -165,6 +186,9 @@ export class MapManager {
                     const cb = document.getElementById('globe-checkbox');
                     if (cb) cb.checked = true;
                 }
+                // MapLibre folds the credits on the first drag; fold them
+                // after a few seconds too, for a reader who has not moved the map.
+                setTimeout(() => this.foldAttribution(), ATTRIBUTION_FOLD_MS);
                 resolve();
             });
         });
@@ -2279,6 +2303,25 @@ export class MapManager {
             btn.classList.toggle('active', this._globeEnabled);
             btn.setAttribute('aria-pressed', String(this._globeEnabled));
         }
+    }
+
+    /** Fold MapLibre's credits button to its ⓘ, if it is open. */
+    foldAttribution() {
+        this.map?.getContainer?.()
+            ?.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact-show')
+            ?.classList.remove('maplibregl-compact-show');
+    }
+
+    /**
+     * Each basemap with its credit as plain text, for the Data page.
+     * @returns {{key: string, label: string, credit: string}[]}
+     */
+    basemapCredits() {
+        return Object.entries(this._basemaps).map(([key, b]) => ({
+            key,
+            label: key === 'natgeo' && this._customBasemapLabel ? this._customBasemapLabel : BASEMAP_LABELS[key] || key,
+            credit: creditText(b.source?.attribution),
+        }));
     }
 
     /**

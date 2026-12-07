@@ -79,16 +79,17 @@ export function catalogDatasets(entries = []) {
  * @param {boolean} [opts.degraded] - the catalog could not be reached at boot
  * @returns {string}
  */
-export function dataPageHtml(datasets, { catalogUrl = null, degraded = false, browser } = {}) {
+export function dataPageHtml(datasets, { catalogUrl = null, degraded = false, browser, basemaps = [] } = {}) {
     const link = (href, text) => `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
     const from = catalogUrl ? ` Each entry comes from its record in the ${link(catalogUrl, 'STAC catalog')}.` : '';
     const intro = `<p class="data-page-intro">The datasets this app loads, with the citation each one's catalog record gives. Please cite the ones your work uses.${from}</p>`;
+    const base = basemapsHtml(basemaps);
 
     if (!datasets.length) {
         const why = degraded
             ? 'The data catalog could not be reached when the app loaded, so no datasets are listed. Reload the page to try again.'
             : 'This app loads no datasets from a catalog.';
-        return `${intro}<p class="data-page-empty">${why}</p>`;
+        return `${intro}<p class="data-page-empty">${why}</p>${base}`;
     }
 
     // each record in the catalog browser too, when the app has one (#563)
@@ -105,7 +106,22 @@ export function dataPageHtml(datasets, { catalogUrl = null, degraded = false, br
         }
         return `<li>${item(d)}${sub}</li>`;
     }).join('\n');
-    return `${intro}<ol class="ds-list">\n${items}\n</ol>`;
+    return `${intro}<ol class="ds-list">\n${items}\n</ol>${base}`;
+}
+
+/**
+ * The basemaps, with their providers' credits. They are pictures of a map,
+ * drawn under the data: the agent cannot query them.
+ * @param {{label: string, credit: string}[]} basemaps
+ * @returns {string}
+ */
+export function basemapsHtml(basemaps = []) {
+    const rows = (basemaps || []).filter(b => b?.label).map(b =>
+        `<li><strong>${escapeHtml(b.label)}</strong>${b.credit ? `: ${escapeHtml(b.credit)}` : ''}</li>`).join('');
+    if (!rows) return '';
+    return '<h3 class="data-page-subhead">Basemaps</h3>'
+        + '<p class="data-page-intro">The maps drawn under the data. They are images, so their contents cannot be queried.</p>'
+        + `<ul class="data-page-basemaps">${rows}</ul>`;
 }
 
 /**
@@ -120,9 +136,10 @@ export function dataPageHtml(datasets, { catalogUrl = null, degraded = false, br
  * @param {object} [opts]
  * @param {Document} [opts.doc]
  * @param {Window} [opts.win]
+ * @param {() => {label: string, credit: string}[]} [opts.basemaps] - the basemaps and their credits
  * @returns {{element: HTMLDialogElement, open: Function, close: Function}}
  */
-export function mountDataPage(catalog, { doc = document, win = window, browser } = {}) {
+export function mountDataPage(catalog, { doc = document, win = window, browser, basemaps = () => [] } = {}) {
     const dialog = doc.createElement('dialog');
     dialog.id = 'data-page';
     dialog.setAttribute('aria-labelledby', 'data-page-title');
@@ -151,6 +168,7 @@ export function mountDataPage(catalog, { doc = document, win = window, browser }
             catalogUrl: catalog?.catalogUrl || null,
             degraded: Boolean(catalog?.degraded),
             browser,
+            basemaps: basemaps(),
         });
     };
 

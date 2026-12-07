@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
+    basemapsHtml,
     DATA_PAGE_HASH, resolveDataLink, dataFooterLinks, catalogDatasets, dataPageHtml, mountDataPage,
 } from '../app/data-page.js';
 import { datasetCitation, datasetItemHtml, datasetTextLines } from '../app/dataset-citations.js';
@@ -87,6 +88,25 @@ describe('dataPageHtml', () => {
     it('says why the list is empty', () => {
         expect(dataPageHtml([], { degraded: true })).toContain('could not be reached');
         expect(dataPageHtml([])).toContain('loads no datasets');
+    });
+});
+
+describe('basemaps on the data page', () => {
+    const basemaps = [
+        { label: 'NatGeo', credit: 'Tiles © Esri — National Geographic' },
+        { label: 'Plain <b>', credit: '' },
+    ];
+
+    it('lists each basemap after the datasets, escaped, and says they cannot be queried', () => {
+        const html = dataPageHtml([], { basemaps });
+        expect(html).toMatch(/This app loads no datasets[\s\S]*<h3 class="data-page-subhead">Basemaps<\/h3>/);
+        expect(html).toContain('cannot be queried');
+        expect(html).toContain('<li><strong>NatGeo</strong>: Tiles © Esri — National Geographic</li>');
+        expect(html).toContain('<li><strong>Plain &lt;b&gt;</strong></li>');
+    });
+
+    it('adds nothing with no basemaps', () => {
+        expect(basemapsHtml([])).toBe('');
     });
 });
 
