@@ -56,7 +56,7 @@ describe('glen core module graph', () => {
     });
 
     it('loads no SQL or chart code at start', () => {
-        for (const f of ['app/query-filter-tool.js', 'app/hex-tools.js', 'app/chart-renderer.js', 'app/chart-tool.js']) {
+        for (const f of ['app/query-filter-tool.js', 'app/hex-tools.js', 'app/chart-renderer.js', 'app/chart-tool.js', 'app/query-download.js']) {
             expect(graph).not.toContain(f);
         }
     });
