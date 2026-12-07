@@ -69,8 +69,6 @@ const BASEMAPS = {
     }
 };
 
-/** How long the basemap's credits stay open after the map loads. */
-export const ATTRIBUTION_FOLD_MS = 6000;
 
 /** The basemaps' names, as their buttons show them. */
 const BASEMAP_LABELS = { natgeo: 'NatGeo', satellite: 'Satellite', plain: 'Plain' };
@@ -153,12 +151,10 @@ export class MapManager {
             bearing: options.bearing ?? 0,
             maxPitch: options.maxPitch ?? 75,
             renderWorldCopies: false,
-            // The basemap's credits as MapLibre's ⓘ button rather than a line
-            // across the bottom of the map: they credit the basemap alone, and
-            // read as the whole list when the data layers' credits are on the
-            // Data page. Open when the map loads, as the basemaps' providers
-            // ask, then folded (below); the Data page lists them too.
-            attributionControl: { compact: true },
+            // No credits on the map: they credit the basemap alone and read
+            // as the whole list, so the Data page lists them with the
+            // datasets' instead.
+            attributionControl: false,
         });
 
         this.map.addControl(new maplibregl.NavigationControl(), 'top-left');
@@ -186,9 +182,6 @@ export class MapManager {
                     const cb = document.getElementById('globe-checkbox');
                     if (cb) cb.checked = true;
                 }
-                // MapLibre folds the credits on the first drag; fold them
-                // after a few seconds too, for a reader who has not moved the map.
-                setTimeout(() => this.foldAttribution(), ATTRIBUTION_FOLD_MS);
                 resolve();
             });
         });
@@ -2303,13 +2296,6 @@ export class MapManager {
             btn.classList.toggle('active', this._globeEnabled);
             btn.setAttribute('aria-pressed', String(this._globeEnabled));
         }
-    }
-
-    /** Fold MapLibre's credits button to its ⓘ, if it is open. */
-    foldAttribution() {
-        this.map?.getContainer?.()
-            ?.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact-show')
-            ?.classList.remove('maplibregl-compact-show');
     }
 
     /**
