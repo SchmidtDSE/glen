@@ -99,3 +99,31 @@ describe('MapManager.applyPublishedStyle', () => {
         expect(mm.applyPublishedStyle('fee/fee-pmtiles', { paint: access }).success).toBe(false);
     });
 });
+
+describe('basemap credits', () => {
+    it('gives each basemap its credit as text, and a custom basemap its own', async () => {
+        const { MapManager } = await import('../app/map-manager.js');
+        const mm = Object.create(MapManager.prototype);
+        mm._basemaps = {
+            natgeo: { source: { attribution: 'Tiles &copy; Esri &mdash; <a href="x">NGS</a>' } },
+            plain: { source: { attribution: '' } },
+        };
+        mm._customBasemapLabel = 'Topo';
+        expect(mm.basemapCredits()).toEqual([
+            { key: 'natgeo', label: 'Topo', credit: 'Tiles © Esri — NGS' },
+            { key: 'plain', label: 'Plain', credit: '' },
+        ]);
+    });
+
+    it('folds the credits button, and leaves a folded one alone', async () => {
+        const { MapManager } = await import('../app/map-manager.js');
+        const mm = Object.create(MapManager.prototype);
+        const box = document.createElement('div');
+        box.innerHTML = '<details class="maplibregl-ctrl-attrib maplibregl-compact maplibregl-compact-show"></details>';
+        mm.map = { getContainer: () => box };
+        mm.foldAttribution();
+        expect(box.firstElementChild.className).toBe('maplibregl-ctrl-attrib maplibregl-compact');
+        mm.foldAttribution();
+        expect(box.firstElementChild.className).toBe('maplibregl-ctrl-attrib maplibregl-compact');
+    });
+});

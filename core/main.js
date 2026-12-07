@@ -161,7 +161,7 @@ async function boot(extraPlugins, progress, given = {}) {
     // Where a collection's full record opens: the Portolan browser unless the
     // app names another, or none with `links.catalog_browser: false` (#563)
     const catalogBrowser = appConfig.links?.catalog_browser;
-    try { mountDataPage(catalog, { browser: catalogBrowser }); } catch (err) { console.error('[core] Data page failed to mount:', err); }
+    try { mountDataPage(catalog, { browser: catalogBrowser, basemaps: () => mapManager.basemapCredits() }); } catch (err) { console.error('[core] Data page failed to mount:', err); }
     sidebarHooks.onResizeTick = () => mapManager.map.resize();
     sidebarHooks.onResizeEnd = () => mapManager.map.resize();
     mapManager.generateMenu(layoutRefs.menuMountId);

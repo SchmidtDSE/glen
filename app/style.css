@@ -2021,6 +2021,20 @@ body.theme-dark .app-header-logo--dark {
     padding-left: 1.4rem;
 }
 
+.data-page-subhead {
+    margin: 20px 0 6px;
+    font-size: 15px;
+}
+
+.data-page-basemaps {
+    margin: 0;
+    padding-left: 1.4rem;
+}
+
+.data-page-basemaps > li {
+    margin: 0 0 8px;
+}
+
 .data-page-body .ds-list > li {
     margin: 0 0 14px;
 }
