@@ -901,7 +901,8 @@ details.layer-group:not([open]) .layer-group-title::before {
 .layer-item.has-remove:has(> .layer-status) { flex-wrap: wrap; }
 .layer-item[hidden] { display: none; }
 .layer-item--busy .layer-toggle { opacity: 0.6; }
-.layer-item--pending { flex-wrap: wrap; padding: 4px 0 4px 26px; }
+.layer-item--pending { flex-direction: column; align-items: flex-start; padding: 4px 0 4px 33px; }
+.layer-item--pending .layer-status { margin-top: 0; }
 .layer-item--pending .layer-pending-name { font-size: 13px; opacity: 0.7; }
 
 .layer-status {

@@ -346,8 +346,11 @@ export class ChartRenderer {
     /** (Re)draw an entry's figure at its card's current width. */
     _drawFigure(entry) {
         if (!entry || !entry.body) return;
-        const width = Math.max(220, entry.body.clientWidth || 400);
         entry.width = entry.body.clientWidth || 0;
+        // a chart loading for the first time shows that, not an empty chart,
+        // even when a change of width (its tab opening) asks for a redraw
+        if (!entry.rows.length && entry.card.getAttribute('aria-busy') === 'true') return;
+        const width = Math.max(220, entry.body.clientWidth || 400);
         const figure = this._figure(entry.spec, entry.rows, { width, height: Math.round(Math.min(320, Math.max(200, width * 0.62))) });
         if (figure) entry.body.replaceChildren(figure);
     }
