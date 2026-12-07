@@ -179,9 +179,10 @@ When the first server is on another origin from the page and its entry sets no `
 | `ctx.map` | glen's `MapManager` |
 | `ctx.catalog` | The `PortolanCatalog` with `datasets` and `layers` |
 | `ctx.tools` | The harness `ToolRegistry`; call `registerLocal` or `registerRemote` |
+| `ctx.chat` | Whether the app has a chat. With `"chat": false` the tools still serve `ctx.query` and the page, but no agent calls them |
 | `ctx.query(sql)` | Runs a SELECT through the registered `query` tool and resolves to its rows, outside the chat; see below |
 | `ctx.addPrompt(text)` | Adds a section to the system prompt |
-| `ctx.onReady(fn)` | Runs `fn({ agent, ui })` once the agent and chat exist |
+| `ctx.onReady(fn)` | Runs `fn({ agent, ui })` once start-up is done: after the agent and chat exist, or with both `null` in an app with no chat |
 
 `ctx.query` lets a plugin show SQL results itself, such as a card that follows a search, without an MCP client of its own (SchmidtDSE/glen#572). It reaches whichever SQL engine the app has, a server or the browser's worker, and the rows never pass through the model. It looks the `query` tool up on each call, so it may be taken at setup whatever the order of plugins; it fails until an SQL plugin has registered one, so call it from a visitor's action or `onReady`. At most three of a page's queries run at once and the rest wait. Tokens are the plugin's to expand: `expand(sql, ctx.params.tokens())` from `app/params.js` fills in the controls' values. Rows are parsed as JSON, so cast a 64-bit integer above 2^53, such as an H3 cell id, to `VARCHAR` in the SQL, or it loses its last digits.
 
@@ -193,13 +194,14 @@ A plugin that throws is logged and skipped, and the map and its tools keep worki
 
 ## Harness
 
-The agent loop, tool registry and chat come from [glen-harness](https://github.com/SchmidtDSE/glen-harness). `main.js` imports them from jsDelivr at a release tag, the same way apps load glen, so glen keeps no copy. It imports the `src/core.js` entry, which leaves out the MCP client, and turns the session export off unless the config sets `export`; the harness loads the export only if it runs. The release is `HARNESS_TAG` in `harness.js`, which `main.js` and `plugins/mcp.js` both read; a new harness release is that one line. To try an unreleased harness, a page sets `window.GLEN_HARNESS_URL` (a base URL, such as a jsDelivr commit or a local checkout) before it loads `main.js`. On localhost, `?harness=<base url>` in the address does the same; other hosts ignore it, since anyone can send a link.
+The agent loop, tool registry and chat come from [glen-harness](https://github.com/SchmidtDSE/glen-harness). `main.js` imports them from jsDelivr at a release tag, the same way apps load glen, so glen keeps no copy. Which modules it imports depends on the config (`chat.js`): every page loads the tool registry (`src/tool-registry.js`, which imports nothing), and only a page with chat loads the `src/core.js` entry (the agent loop and model list, without the MCP client), the chat and the chat's libraries. An app with `"chat": false` thus loads no LLM code, as glen-charts pages without a chat do (SchmidtDSE/glen#572); its SQL plugin still loads the harness's MCP client. With chat, `main.js` turns the session export off unless the config sets `export`; the harness loads the export only if it runs. The release is `HARNESS_TAG` in `harness.js`, which `chat.js` and `plugins/mcp.js` both read; a new harness release is that one line. To try an unreleased harness, a page sets `window.GLEN_HARNESS_URL` (a base URL, such as a jsDelivr commit or a local checkout) before it loads `main.js`. On localhost, `?harness=<base url>` in the address does the same; other hosts ignore it, since anyone can send a link.
 
 ## Modules
 
 | Module | What it does |
 |---|---|
 | `main.js` | Bootstrap: config, Portolan catalog, map, map tools, plugins, agent, chat |
+| `chat.js` | Whether the app has a chat, and which glen-harness modules the page loads for it |
 | `portolan.js` | Pure rules for reading a Portolan collection: tiles, styles, rasters, metadata |
 | `portolan-catalog.js` | Fetches collections, styles and PMTiles metadata; builds layer configs and the prompt |
 | `map-tools.js` | The shared map-control tools from `app/map-control-tools.js`, with Portolan wording, plus `apply_style`, `set_raster_colormap` and `describe_layer` |

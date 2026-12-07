@@ -228,7 +228,7 @@ export default {
         const offerToken = !servers[0].worker && token.userTokenApplies(servers[0]);
         const primary = { client: null, authFailed: false, down: null };
         if (offerToken) {
-            ctx.onReady(({ ui }) => ui.enableMcpToken?.({
+            ctx.onReady(({ ui }) => ui?.enableMcpToken?.({
                 authFailed: primary.authFailed,
                 apply: async (value) => {
                     // A server that refused us at start registers its tools
@@ -286,7 +286,7 @@ export default {
                 console.warn(`[mcp plugin] ${server.url} unavailable; continuing without its tools:`, err.message);
                 if (rank !== 0) return null;
                 if (offerToken && token.isMcpAuthError(err)) primary.authFailed = true;
-                else ctx.onReady(({ ui }) => ui.addMessage?.('system', SQL_UNAVAILABLE_NOTICE));
+                else ctx.onReady(({ ui }) => ui?.addMessage?.('system', SQL_UNAVAILABLE_NOTICE));
                 primary.down = filters;
                 return null;
             }

@@ -9,6 +9,11 @@
  *     menuMountId: string   // DOM id where MapManager.generateMenu() should mount
  *   }
  *
+ * An app with no chat (`"chat": false`, SchmidtDSE/glen#572) gets no chat
+ * markup and `chatMount: null`. In sidebar mode the layer panel then takes the
+ * sidebar's height, and the sidebar's footer keeps the app's links, unless
+ * the app header's nav already shows them.
+ *
  * Two modes, chosen by appConfig.sidebar?.enabled:
  *   - Floating (default): builds the translucent #chat-container on <body>.
  *   - Sidebar:   builds a full-height right-side panel, adds body.sidebar-mode,
@@ -17,7 +22,7 @@
  * Only floating mode is implemented in Task 1. Sidebar mode comes in Task 5.
  */
 
-import { buildAppHeader } from './app-header.js';
+import { buildAppHeader, resolveHeaderConfig } from './app-header.js';
 import { applyTheme } from './theme.js';
 import { initMobileSheet } from './mobile-sheet.js';
 import { micIcon } from './icons.js';
@@ -32,7 +37,7 @@ export const sidebarHooks = {
     sheet: null,
 };
 
-export function buildLayout(appConfig) {
+export function buildLayout(appConfig, { chat = true } = {}) {
     const title = appConfig.sidebar?.title || 'Data Assistant';
 
     // Theme first: the header and sidebar are one surface and both read the
@@ -50,8 +55,12 @@ export function buildLayout(appConfig) {
     if (legacy) legacy.remove();
 
     if (appConfig.sidebar?.enabled) {
-        return buildSidebarLayout(appConfig, title, absorbsLinks);
+        return chat
+            ? buildSidebarLayout(appConfig, title, absorbsLinks)
+            : buildSidebarLayoutNoChat(appConfig, title, absorbsLinks);
     }
+    // Floating with no chat: the layer panel floats on its own (#menu).
+    if (!chat) return { chatMount: null, menuMountId: 'menu' };
     return buildFloatingLayout(appConfig, title, absorbsLinks);
 }
 
@@ -234,6 +243,53 @@ function buildSidebarLayout(appConfig, title, linksAbsorbed = false) {
         },
         menuMountId: 'sidebar-layers-pane',
     };
+}
+
+/* ----- Sidebar mode with no chat ----------------------------------------- */
+
+/**
+ * The sidebar with the layer panel alone: no splitter, chat or model menu.
+ * The footer lists the app's links (About, Data, GitHub, …), as the chat's
+ * footer would, unless the header's nav has them.
+ */
+function buildSidebarLayoutNoChat(appConfig, title, linksAbsorbed = false) {
+    document.body.classList.add('sidebar-mode', 'no-chat');
+    const defaultWidth = Number(appConfig.sidebar?.default_width) || 480;
+    document.documentElement.style.setProperty('--sidebar-width', defaultWidth + 'px');
+
+    const sidebar = el('aside', { id: 'sidebar' });
+    const resizeHandle = el('div', { class: 'sidebar-resize-handle' });
+    const header = el('div', { id: 'sidebar-header' });
+    const h3 = el('h3');
+    h3.textContent = title;
+    const hideBtn = el('button', { id: 'sidebar-hide', title: 'Hide sidebar' });
+    hideBtn.textContent = '→';
+    header.append(h3, hideBtn);
+    const layersPane = el('div', { id: 'sidebar-layers-pane' });
+    sidebar.append(resizeHandle, header, layersPane);
+
+    const links = linksAbsorbed ? [] : resolveHeaderConfig(appConfig).nav;
+    if (links.length) {
+        const footer = el('div', { id: 'sidebar-footer' });
+        for (const link of links) {
+            const a = el('a', { class: 'footer-link', href: link.href });
+            a.textContent = link.label;
+            if (link.external) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+            footer.append(a);
+        }
+        sidebar.append(footer);
+    }
+    document.body.appendChild(sidebar);
+
+    const showBtn = el('button', { id: 'sidebar-show-btn', title: 'Show sidebar' });
+    showBtn.textContent = '←';
+    document.body.appendChild(showBtn);
+
+    initSidebarResize(resizeHandle, defaultWidth);
+    initSidebarCollapse(sidebar, hideBtn, showBtn);
+    sidebarHooks.sheet = initMobileSheet(sidebar, { chat: false });
+
+    return { chatMount: null, menuMountId: 'sidebar-layers-pane' };
 }
 
 /* ----- Floating mode resize (drag top-left corner) ----------------------- */

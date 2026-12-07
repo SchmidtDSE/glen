@@ -119,6 +119,12 @@ body.sidebar-mode.chat-collapsed:not(.sheet-mode) #sidebar-layers-pane {
     border-bottom: 1px solid var(--chrome-line);
 }
 
+/* With no chat (SchmidtDSE/glen#572) the layer panel is the sidebar. */
+body.sidebar-mode.no-chat:not(.sheet-mode) #sidebar-layers-pane {
+    flex: 1 1 auto;
+    max-height: none;
+}
+
 /* Layers pane keeps a visible divider when its own splitter is hidden
  * (which happens when the layers pane itself is collapsed). */
 body.sidebar-mode #sidebar-layers-pane.collapsed {
@@ -255,6 +261,10 @@ body.sidebar-mode #sidebar-footer {
     border-top: 1px solid var(--chrome-line);
     font-size: 11px;
     flex: 0 0 auto;
+}
+
+body.sidebar-mode.no-chat #sidebar-footer {
+    justify-content: flex-start;
 }
 
 body.sidebar-mode #sidebar-footer #chat-footer-right {
@@ -408,6 +418,12 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
         display: flex;
         gap: 6px;
         padding: 0 12px 10px;
+    }
+
+    /* One tab is no choice: an app with no chat and nothing in Analysis
+       shows the Map view under the handle alone (SchmidtDSE/glen#572). */
+    #sheet-tabs:not(:has(.sheet-tab:not([hidden]) ~ .sheet-tab:not([hidden]))) {
+        display: none;
     }
 
     .sheet-tab {

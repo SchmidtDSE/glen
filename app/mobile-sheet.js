@@ -102,14 +102,15 @@ export function stepDetent(current, direction) {
  * @param {HTMLElement} sidebar
  * @param {Object} [opts]
  * @param {Window} [opts.win]
+ * @param {boolean} [opts.chat] - false for an app with no chat: no Chat tab
  * @returns {{ destroy: () => void, setDetent: (d: string) => void }}
  */
-export function initMobileSheet(sidebar, { win = window } = {}) {
+export function initMobileSheet(sidebar, { win = window, chat = true } = {}) {
     const doc = sidebar.ownerDocument;
     const body = doc.body;
     const mq = win.matchMedia(SHEET_QUERY);
 
-    const { grabber, tabs, tabButtons } = buildControls(doc);
+    const { grabber, tabs, tabButtons } = buildControls(doc, chat ? TABS : TABS.filter(([name]) => name !== 'chat'));
     let detent = 'peek';
     let active = 'map';
     const pane = doc.getElementById('sidebar-layers-pane');
@@ -251,7 +252,7 @@ export function initMobileSheet(sidebar, { win = window } = {}) {
     };
 }
 
-function buildControls(doc) {
+function buildControls(doc, tabList = TABS) {
     const grabber = doc.createElement('button');
     grabber.id = 'sheet-grabber';
     grabber.type = 'button';
@@ -264,7 +265,7 @@ function buildControls(doc) {
     tabs.setAttribute('aria-label', 'Panel');
 
     const tabButtons = [];
-    for (const [name, label] of TABS) {
+    for (const [name, label] of tabList) {
         const btn = doc.createElement('button');
         btn.type = 'button';
         btn.className = 'sheet-tab';

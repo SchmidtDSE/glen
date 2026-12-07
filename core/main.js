@@ -28,7 +28,7 @@ import { createGeocoder } from '../app/geocoder.js';
 import { mountDataPage, dataFooterLinks } from '../app/data-page.js';
 import { layerDetails } from '../app/layer-info.js';
 import { mountH3GridToggle } from '../app/h3-grid.js';
-import { harnessUrl } from './harness.js';
+import { chatEnabled, loadHarness } from './chat.js';
 import { createQuery } from './run-query.js';
 import { PortolanCatalog, exportCatalogView } from './portolan-catalog.js';
 import { createCoreMapTools } from './map-tools.js';
@@ -38,31 +38,20 @@ import { initialView, loadHighlighter, loadStylesheets, addScripts, addStyleshee
 import { createBootProgress } from '../app/boot-progress.js';
 import { bindMapLink, linkParams, parseMapView } from '../app/link-state.js';
 
-// glen-harness, from jsDelivr at the release tag in harness.js, as apps load
-// glen itself. Its src/core.js entry is the agent loop and tool registry
-// without the MCP client. A page may point harness.js at an unreleased
-// harness to try it (SchmidtDSE/glen#511).
-// The start-up overlay goes up before the harness downloads, so the page is
-// never blank while it loads, and says so if it cannot (SchmidtDSE/glen#512).
+// glen-harness comes from jsDelivr at the release tag in harness.js, as apps
+// load glen itself, once the config says whether the app has a chat
+// (core/chat.js). A page with no chat loads only the harness's tool
+// registry. A page may point harness.js at an unreleased harness to try it
+// (SchmidtDSE/glen#511).
+// The start-up overlay goes up at once, so the page is never blank while
+// the rest loads, and says so if it cannot (SchmidtDSE/glen#512).
 const AUTO_START = typeof window !== 'undefined' && !window.GLEN_CORE_MANUAL_START;
 let earlyProgress = AUTO_START ? createBootProgress() : null;
 // MapLibre, PMTiles and glen's stylesheets, unless the page already has them
-// (SchmidtDSE/glen#511). They start downloading now, beside the harness.
+// (SchmidtDSE/glen#511). They start downloading now, beside the config.
 const pageDeps = typeof document !== 'undefined'
     ? Promise.all([addStylesheets([...PAGE_STYLESHEETS, ...glenStylesheets()]), addScripts(PAGE_SCRIPTS)])
     : Promise.resolve();
-let harness;
-try {
-    harness = await Promise.all(['src/core.js', 'ui/chat-ui.js', 'ui/deps.js'].map(p => import(harnessUrl(p))));
-} catch (err) {
-    earlyProgress?.fail(`could not load glen-harness (${err.message})`);
-    throw err;
-}
-const [
-    { Agent, ToolRegistry, applyProxyModelList, buildUserModels, loadUserSettings },
-    { ChatUI },
-    { CHAT_SCRIPTS, chatStylesheets },
-] = harness;
 
 /**
  * The harness's chat, with Export in the panel's action row beside Globe and
@@ -71,20 +60,22 @@ const [
  * it falls back to the footer. The footer links the data sources page, as in
  * v3, unless the app header's nav already does.
  */
-class GlenChatUI extends ChatUI {
-    exportRow() {
-        const controls = document.getElementById('layer-controls-container');
-        return controls ? ensurePanelActions(controls) : null;
-    }
+function glenChatUI(ChatUI) {
+    return class GlenChatUI extends ChatUI {
+        exportRow() {
+            const controls = document.getElementById('layer-controls-container');
+            return controls ? ensurePanelActions(controls) : null;
+        }
 
-    footerLinks(links) {
-        return [...super.footerLinks(links), ...dataFooterLinks(links, { absorbed: this.linksAbsorbed })];
-    }
+        footerLinks(links) {
+            return [...super.footerLinks(links), ...dataFooterLinks(links, { absorbed: this.linksAbsorbed })];
+        }
 
-    /** glen's own tag in the export, not the harness's. */
-    appVersion() {
-        return CORE_VERSION;
-    }
+        /** glen's own tag in the export, not the harness's. */
+        appVersion() {
+            return CORE_VERSION;
+        }
+    };
 }
 
 /** The ref this module was loaded at (a tag or SHA on jsDelivr), or 'dev'. */
@@ -103,7 +94,7 @@ export const CORE_VERSION = import.meta.url.match(/glen@([^/]+)/)?.[1] || 'dev';
  */
 export async function start({ plugins: extraPlugins = [], config, runtimeConfig } = {}) {
     // The overlay until the map is drawn, then a bar until the chat is ready.
-    // On load it is already up, from before the harness was imported.
+    // On load it is already up, from when this module was evaluated.
     const progress = earlyProgress ?? createBootProgress();
     earlyProgress = null;
     try {
@@ -117,33 +108,47 @@ export async function start({ plugins: extraPlugins = [], config, runtimeConfig 
 async function boot(extraPlugins, progress, given = {}) {
     /* ── 1. Config ─────────────────────────────────────────────────────── */
     progress.step('Loading settings\u2026', 0.1);
-    // The chat's stylesheet comes from the harness, beside the config, so the
-    // chat is styled before the layout builds it (SchmidtDSE/glen#510).
     const [appConfig, runtimeConfig] = await Promise.all([
         given.config ? structuredClone(given.config) : fetchJson('layers-input.json'),
         given.runtimeConfig !== undefined ? given.runtimeConfig : fetchJson('config.json').catch(() => null),
-        loadStylesheets(chatStylesheets({ docked: false })),
+    ]);
+    // The config says whether the app has a chat; only then is the agent and
+    // chat code loaded (core/chat.js).
+    const hasChat = chatEnabled(appConfig);
+    let harness;
+    try {
+        harness = await loadHarness(appConfig);
+    } catch (err) {
+        throw new Error(`could not load glen-harness (${err.message})`);
+    }
+    const { ToolRegistry, chat } = harness;
+    // The chat's stylesheet comes from the harness, so the chat is styled
+    // before the layout builds it (SchmidtDSE/glen#510).
+    await Promise.all([
+        chat ? loadStylesheets(chat.chatStylesheets({ docked: false })) : null,
         pageDeps,
     ]);
     if (typeof maplibregl === 'undefined') throw new Error('MapLibre GL JS did not load');
     // marked and DOMPurify, which the chat renders the model's answers with.
-    const chatScripts = addScripts(CHAT_SCRIPTS.filter((x) => !x.src.includes('/highlight.js/')));
+    const chatScripts = chat ? addScripts(chat.CHAT_SCRIPTS.filter((x) => !x.src.includes('/highlight.js/'))) : null;
     mergeRuntimeConfig(appConfig, runtimeConfig);
     // The model service's /models gives the model list (SchmidtDSE/glen#542),
     // or the visitor brings their own key (glen#443). This runs beside the
     // catalog and map, and the agent waits for it.
-    const modelsP = resolveModels(appConfig, { applyProxyModelList, buildUserModels, loadUserSettings });
+    const modelsP = chat ? resolveModels(appConfig, chat) : null;
 
     /* ── 2. Chrome, catalog and map (catalog and map load in parallel) ── */
-    const layoutRefs = buildLayout(appConfig);
+    const layoutRefs = buildLayout(appConfig, { chat: hasChat });
     progress.holdInput(layoutRefs.chatMount?.input);
     progress.step('Loading the map and data\u2026', 0.3);
     // Core's base prompt, then the app's own (system_prompt_url, or a
     // system-prompt.md beside the page).
-    const promptP = loadPrompts(appConfig, { baseUrl: new URL('./system-prompt.md', import.meta.url).href, pageUrl: document.baseURI });
+    const promptP = chat
+        ? loadPrompts(appConfig, { baseUrl: new URL('./system-prompt.md', import.meta.url).href, pageUrl: document.baseURI })
+        : null;
     const catalog = new PortolanCatalog();
     // highlight.js colours the SQL in tool calls; the page need not load it.
-    loadHighlighter(CHAT_SCRIPTS).catch(err => console.warn('[core] highlight.js failed:', err.message));
+    if (chat) loadHighlighter(chat.CHAT_SCRIPTS).catch(err => console.warn('[core] highlight.js failed:', err.message));
     // A link's view (?map=, SchmidtDSE/glen#506) takes over from the app's.
     const linkView = parseMapView(linkParams().get('map'));
     const mapManager = new MapManager('map', {
@@ -224,12 +229,14 @@ async function boot(extraPlugins, progress, given = {}) {
         map: mapManager,
         catalog,
         tools,
+        /** Whether the app has a chat; with none, agent and ui stay null. */
+        chat: hasChat,
         /** Run a SELECT outside the chat and get its rows (run-query.js). */
         query: createQuery(tools),
         layout: layoutRefs,
         /** Add a section to the system prompt (keep it static per deployment). */
         addPrompt: (text) => { if (text) promptParts.push(String(text)); },
-        /** Run once the agent and chat exist: fn({ agent, ui }). */
+        /** Run once start-up is done: fn({ agent, ui }), both null with no chat. */
         onReady: (fn) => readyHooks.push(fn),
         agent: null,
         ui: null,
@@ -246,11 +253,18 @@ async function boot(extraPlugins, progress, given = {}) {
     }
 
     /* ── 5. Agent and chat ─────────────────────────────────────────────── */
+    if (!chat) {
+        // No agent: the plugins' tools serve ctx.query and the page itself.
+        progress.done();
+        await runReadyHooks(readyHooks, { agent: null, ui: null });
+        console.log(`[core] Ready, with no chat: ${catalog.layers.size} layers, ${tools.getNames().length} tools`);
+        return ctx;
+    }
     const systemPrompt = [await promptP, catalog.generatePrompt(), ...promptParts].join('\n\n');
     const models = await modelsP;
     if (models.tier) console.log(`[core] Models from the proxy (${models.tier} tier): ${appConfig.llm_models.length}`);
     progress.step(null, 0.95);
-    const agent = new Agent(appConfig, tools, { clientName: `glen-core/${CORE_VERSION}` });
+    const agent = new chat.Agent(appConfig, tools, { clientName: `glen-core/${CORE_VERSION}` });
     agent.setSystemPrompt(systemPrompt);
     // The session export documents SQL sessions; a map-only app leaves it off
     // unless its config turns it on, and then the harness loads it on first use.
@@ -258,20 +272,24 @@ async function boot(extraPlugins, progress, given = {}) {
     appConfig.export ??= false;
     progress.done();
     await chatScripts;
+    const GlenChatUI = glenChatUI(chat.ChatUI);
     const ui = new GlenChatUI(agent, appConfig, layoutRefs.chatMount, mapManager, ctx.charts || null);
     ui.catalog = exportCatalogView(catalog);
     ctx.agent = agent;
     ctx.ui = ui;
     if (models.notice) ui.addMessage('system', models.notice);
-    for (const fn of readyHooks) {
-        try { await fn({ agent, ui }); } catch (err) { console.error('[core] onReady hook failed:', err); }
-    }
+    await runReadyHooks(readyHooks, { agent, ui });
     console.log(`[core] Ready: ${catalog.layers.size} layers, ${tools.getNames().length} tools`);
     return ctx;
 }
 
 /* ── Helpers ──────────────────────────────────────────────────────────── */
 
+async function runReadyHooks(hooks, args) {
+    for (const fn of hooks) {
+        try { await fn(args); } catch (err) { console.error('[core] onReady hook failed:', err); }
+    }
+}
 
 async function loadPluginModules(specs) {
     const out = [];

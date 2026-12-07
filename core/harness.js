@@ -1,6 +1,6 @@
 /**
  * Where glen core loads glen-harness from: jsDelivr at one release tag.
- * core/main.js and plugins/mcp.js both take their harness URLs from here, so
+ * core/chat.js and plugins/mcp.js both take their harness URLs from here, so
  * a new harness release is this one line (SchmidtDSE/glen#511).
  */
 export const HARNESS_TAG = 'v0.11.1';
