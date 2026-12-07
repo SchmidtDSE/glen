@@ -315,7 +315,7 @@ export class ChartRenderer {
         // if the visitor had folded it; an app's own charts open in place
         if (removable) {
             unfoldSection(this.mount || d.body, SECTION.CHARTS);
-            noteViewNews(this.mount || d.body, 'analysis');
+            noteViewNews(this.mount || d.body, 'report');
             card.scrollIntoView?.({ block: 'nearest' });
         }
         return { id };

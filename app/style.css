@@ -769,68 +769,19 @@ h3.section-title {
     padding-top: 12px;
 }
 
-/* ── Views (SchmidtDSE/glen#562) ───────────────────────────────────────
-   Map shows the Map and Layers sections, Analysis shows Settings and
-   Charts. The switch sits in the panel's header row; on a phone the
-   sheet's tabs take its place. */
-[data-view="map"] > .panel-section:is([data-section="settings"], [data-section="charts"]),
-[data-view="analysis"] > .panel-section:is([data-section="map"], [data-section="layers"]) {
+/* ── Views (SchmidtDSE/glen#562, SchmidtDSE/glen#572) ──────────────────
+   The Layers tab shows the Basemap and Layers sections, the Report tab shows
+   Settings and Charts (sidebar-tabs.js). */
+[data-view="layers"] > .panel-section:is([data-section="settings"], [data-section="charts"]),
+[data-view="report"] > .panel-section:is([data-section="map"], [data-section="layers"]) {
     display: none;
 }
 
 /* the first section of a view has no rule above it */
-[data-view="map"] > .panel-section[data-section="map"],
-[data-view="analysis"] > .panel-section[data-section="settings"] {
+[data-view="layers"] > .panel-section[data-section="map"],
+[data-view="report"] > .panel-section[data-section="settings"] {
     border-top: 0;
     padding-top: 0;
-}
-
-.panel-views {
-    display: inline-flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: 6px;
-    background: var(--chrome-hover);
-}
-
-.panel-views[hidden] {
-    display: none;
-}
-
-.panel-view {
-    position: relative;
-    padding: 4px 12px;
-    border: 0;
-    border-radius: 4px;
-    background: none;
-    font: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--panel-fg-muted);
-    cursor: pointer;
-}
-
-.panel-view:hover {
-    color: var(--panel-fg);
-}
-
-.panel-view[aria-selected="true"] {
-    background: var(--control-bg);
-    color: var(--control-fg);
-}
-
-/* Something new in a view the visitor is not looking at (a chart the agent
-   drew while the Map view was on show). */
-.panel-view.has-news::after,
-.sheet-tab.has-news::after {
-    content: '';
-    position: absolute;
-    top: 3px;
-    right: 3px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--control-accent, var(--control-bg));
 }
 
 .menu-header-btn {

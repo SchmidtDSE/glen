@@ -2,19 +2,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { chatEnabled, harnessModules, loadHarness, REGISTRY_MODULE, CHAT_MODULES } from '../core/chat.js';
 import { buildLayout } from '../app/layout-manager.js';
-import { initMobileSheet } from '../app/mobile-sheet.js';
-
-/** A window whose sheet media query matches or not. */
-function fakeWindow(matches) {
-    const computed = window.getComputedStyle.bind(window);
-    return {
-        matchMedia: () => ({ matches, addEventListener() {}, removeEventListener() {} }),
-        addEventListener() {},
-        innerHeight: 800,
-        getComputedStyle: computed,
-        CustomEvent: window.CustomEvent,
-    };
-}
 
 beforeEach(() => {
     document.body.innerHTML = '<div id="map"></div><div id="menu"></div>';
@@ -56,9 +43,9 @@ describe('what a page loads from glen-harness (SchmidtDSE/glen#572)', () => {
 });
 
 describe('the layout with no chat', () => {
-    it('builds no chat in the floating layout, and mounts the layers on #menu', () => {
+    it('builds the sidebar even for an app that asked for the floating layout', () => {
         const refs = buildLayout({ header: { enabled: false } }, { chat: false });
-        expect(refs).toEqual({ chatMount: null, menuMountId: 'menu' });
+        expect(refs).toEqual({ chatMount: null, menuMountId: 'sidebar-layers-pane' });
         expect(document.getElementById('chat-container')).toBeNull();
         expect(document.getElementById('chat-input')).toBeNull();
     });
@@ -92,10 +79,8 @@ describe('the layout with no chat', () => {
         expect(document.body.classList.contains('no-chat')).toBe(false);
     });
 
-    it('offers no Chat tab on a phone', () => {
-        const aside = document.createElement('aside');
-        document.body.appendChild(aside);
-        initMobileSheet(aside, { win: fakeWindow(true), chat: false });
-        expect([...document.querySelectorAll('.sheet-tab')].map(b => b.dataset.tab)).toEqual(['map', 'analysis']);
+    it('offers no Chat tab', () => {
+        buildLayout({ header: { enabled: false } }, { chat: false });
+        expect([...document.querySelectorAll('.sidebar-tab')].map(b => b.dataset.tab)).toEqual(['layers', 'report']);
     });
 });

@@ -18,7 +18,7 @@ import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpress
 import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue } from './legend-helpers.js';
 import { mountOverlay, SLOT } from './overlay-rail.js';
 import { ensurePanelActions } from './panel-actions.js';
-import { panelSection, panelViews, placementOf, revealInPanel, SECTION } from './panel-sections.js';
+import { panelSection, panelViews, revealInPanel, SECTION } from './panel-sections.js';
 import { settingsList, refreshSettings, setLayerSlotResolver } from './settings-section.js';
 import { buildLayerInfo } from './layer-info.js';
 import { infoIcon } from './icons.js';
@@ -884,19 +884,18 @@ export class MapManager {
         if (!reg.success) {
             return { success: false, error: `Failed to create slider: ${reg.error}` };
         }
-        // The slider may land far down a long layer list, or in a folded
-        // group: bring it into view, and tell the agent where it is so its
-        // reply sends the reader to the right place (SchmidtDSE/glen#570).
+        // The slider may land far down a long layer list, in a folded group,
+        // or in a tab that is not open: the page shows the visitor where it
+        // is (SchmidtDSE/glen#570). The agent is told nothing about the
+        // layout (SchmidtDSE/glen#572).
         const el = state.control?._panel;
         if (el && state.visible) revealInPanel(el);
-        const placement = el ? placementOf(el) : null;
         return {
             success: true,
             layer: layer_id,
             displayName: state.displayName,
             field, min, max, mode,
             animate: !!args.animate,
-            ...(placement && { placement }),
             ...(!state.visible && { note: 'The layer is hidden, so its slider is too; show_layer shows both.' }),
         };
     }
@@ -2350,12 +2349,12 @@ export class MapManager {
         // Map: the basemap, the map-wide toggles and the panel's actions.
         // Layers: the layer list. Settings and Charts, when an app has them,
         // go above both.
-        const { body: mapBody } = panelSection(container, SECTION.MAP, { title: 'Map' });
+        const { body: mapBody } = panelSection(container, SECTION.MAP, { title: 'Basemap' });
         const { body: layersBody } = panelSection(container, SECTION.LAYERS, { title: 'Layers' });
 
         // Map-wide controls: globe projection and send-to-back. Built here
         // but mounted in the panel actions row (see ensurePanelActions at
-        // the end of this method), under the basemap row in the Map section.
+        // the end of this method), under the basemap row in the Basemap section.
         const globeBtn = document.createElement('button');
         globeBtn.id = 'globe-btn';
         globeBtn.className = 'panel-btn globe-btn' + (this._globeEnabled ? ' active' : '');
@@ -2396,12 +2395,12 @@ export class MapManager {
         layerControls.className = 'checkbox-group';
         layersBody.appendChild(layerControls);
 
-        // The actions row is in the Map section, above the layer list. Globe
+        // The actions row is in the Basemap section, above the layer list. Globe
         // and send-back go in first so they precede the data actions
         // (upload, export) that mount into the same row later.
         ensurePanelActions(layerControls).append(globeBtn, cycleBtn);
 
-        // Map and Analysis views, and the switch between them (#562)
+        // The Layers and Report views, which the sidebar's tabs show (#572)
         panelViews(container);
 
         this._refreshCycleBtnState();

@@ -1,30 +1,30 @@
 /**
  * layout-manager.js — builds the outer UI chrome.
  *
- * Exports one function, called once from main.js before ChatUI is constructed.
- * Returns mount refs that ChatUI and MapManager consume:
+ * Exports one function, called once from main.js before the chat is built.
+ * Returns mount refs that the chat and MapManager consume:
  *
  *   {
  *     chatMount: { container, messages, input, send, mic, header, footer, footerRight },
  *     menuMountId: string   // DOM id where MapManager.generateMenu() should mount
  *   }
  *
- * An app with no chat (`"chat": false`, SchmidtDSE/glen#572) gets no chat
- * markup and `chatMount: null`. In sidebar mode the layer panel then takes the
- * sidebar's height, and the sidebar's footer keeps the app's links, unless
+ * Since v5 there is one layout (SchmidtDSE/glen#572, docs/design/v5-layout.md):
+ * a sidebar beside the map, made of tabs — Layers, Report and Chat — one on
+ * show at a time, each with the sidebar's full height. On a phone the sidebar
+ * is a bottom sheet with the same tabs (mobile-sheet.js). v4's floating layout,
+ * and the splitter between the layer panel and the chat, are gone;
+ * `sidebar.enabled` is no longer read.
+ *
+ * An app with no chat (`"chat": false`) gets no chat markup, no Chat tab and
+ * `chatMount: null`. The sidebar's footer then keeps the app's links, unless
  * the app header's nav already shows them.
- *
- * Two modes, chosen by appConfig.sidebar?.enabled:
- *   - Floating (default): builds the translucent #chat-container on <body>.
- *   - Sidebar:   builds a full-height right-side panel, adds body.sidebar-mode,
- *                houses both the layer menu and the chat.
- *
- * Only floating mode is implemented in Task 1. Sidebar mode comes in Task 5.
  */
 
 import { buildAppHeader, resolveHeaderConfig } from './app-header.js';
 import { applyTheme } from './theme.js';
 import { initMobileSheet } from './mobile-sheet.js';
+import { sidebarTabs } from './sidebar-tabs.js';
 import { micIcon } from './icons.js';
 
 // State exposed to main.js so it can wire map.resize() into the drag loop.
@@ -35,6 +35,8 @@ export const sidebarHooks = {
     onResizeEnd: null,
     /** @type {{destroy:()=>void, setDetent:(d:string)=>void} | null} */
     sheet: null,
+    /** @type {{active: string, setTab: Function} | null} — the sidebar's tabs */
+    tabs: null,
 };
 
 export function buildLayout(appConfig, { chat = true } = {}) {
@@ -49,283 +51,92 @@ export function buildLayout(appConfig, { chat = true } = {}) {
     const { absorbsLinks } = buildAppHeader(appConfig);
 
     // Remove any hardcoded chat scaffold left over from legacy index.html
-    // files.  Without this, downstream apps that still ship the old
-    // <div id="chat-container"> markup will end up with duplicate chat UI.
-    const legacy = document.getElementById('chat-container');
-    if (legacy) legacy.remove();
+    // files, which would otherwise show a second chat.
+    document.getElementById('chat-container')?.remove();
 
-    if (appConfig.sidebar?.enabled) {
-        return chat
-            ? buildSidebarLayout(appConfig, title, absorbsLinks)
-            : buildSidebarLayoutNoChat(appConfig, title, absorbsLinks);
-    }
-    // Floating with no chat: the layer panel floats on its own (#menu).
-    if (!chat) return { chatMount: null, menuMountId: 'menu' };
-    return buildFloatingLayout(appConfig, title, absorbsLinks);
+    return buildSidebarLayout(appConfig, title, { chat, linksAbsorbed: absorbsLinks });
 }
 
-/* ----- Floating mode ------------------------------------------------------ */
+/* ----- The sidebar -------------------------------------------------------- */
 
-function buildFloatingLayout(_appConfig, title, linksAbsorbed = false) {
-    const container = el('div', { id: 'chat-container' });
-
-    const header = el('div', { id: 'chat-header' });
-    const h3 = el('h3');
-    h3.textContent = title;
-    const toggle = el('button', { id: 'chat-toggle', title: 'Toggle chat' });
-    toggle.textContent = '\u2212';
-    header.append(h3, toggle);
-
-    const messages = el('div', { id: 'chat-messages' });
-
-    const inputContainer = el('div', { id: 'chat-input-container' });
-    const input = el('textarea', {
-        id: 'chat-input',
-        placeholder: 'Ask about the data\u2026',
-        rows: '1',
-        autocomplete: 'off',
-    });
-    const mic = el('button', {
-        id: 'chat-mic',
-        title: 'Record voice input',
-        'aria-label': 'Record voice input',
-    });
-    mic.hidden = true;
-    mic.innerHTML = micIcon();
-    const send = el('button', { id: 'chat-send' });
-    send.textContent = 'Send';
-    inputContainer.append(input, mic, send);
-
-    // Footer with left + right zones built upfront (no later restructuring).
-    const footer = el('div', { id: 'chat-footer' });
-    const footerRight = el('div', { id: 'chat-footer-right' });
-    const modelSelector = el('select', {
-        id: 'model-selector',
-        title: 'Select model',
-    });
-    footerRight.append(modelSelector);
-    footer.append(footerRight);
-
-    container.append(header, messages, inputContainer, footer);
-    document.body.appendChild(container);
-
-    initFloatingResize(container);
-
-    return {
-        chatMount: {
-            container, messages, input, send, mic, header, footer, footerRight,
-            linksAbsorbed,
-        },
-        menuMountId: 'menu',
-    };
-}
-
-/* ----- Sidebar mode ------------------------------------------------------ */
-
-function buildSidebarLayout(appConfig, title, linksAbsorbed = false) {
+function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
     document.body.classList.add('sidebar-mode');
+    document.body.classList.toggle('no-chat', !chat);
 
-    // Apply initial --sidebar-width from config (localStorage override
-    // is applied in Task 7 when resize persistence is added).
-    const defaultWidth = Number(appConfig.sidebar?.default_width) || 480;
-    document.documentElement.style.setProperty('--sidebar-width', defaultWidth + 'px');
-
-    const sidebar = el('aside', { id: 'sidebar' });
-
-    // Resize handle (wired in Task 7).
-    const resizeHandle = el('div', { class: 'sidebar-resize-handle' });
-
-    // Header
-    const header = el('div', { id: 'sidebar-header' });
-    const h3 = el('h3');
-    h3.textContent = title;
-    const hideBtn = el('button', {
-        id: 'sidebar-hide',
-        title: 'Hide sidebar',
-    });
-    hideBtn.textContent = '→';
-    header.append(h3, hideBtn);
-
-    // Layers pane — MapManager.generateMenu() will mount inside this element.
-    const layersPane = el('div', { id: 'sidebar-layers-pane' });
-
-    // Splitter — draggable bar to resize the layers/chat split.
-    const splitter = el('div', { class: 'sidebar-splitter', title: 'Drag to resize' });
-
-    // Chat section header — mirrors the layers .menu-header pattern so the
-    // chat can be collapsed independently. By default the title only shows
-    // while collapsed; set sidebar.chat_title to render it as a persistent
-    // heading above the chat (parallel to the layers "Overlays" label).
-    const chatSectionHeader = el('div', { id: 'chat-section-header' });
-    const chatSectionTitle = el('label', { class: 'section-title' });
-    const chatTitle = appConfig.sidebar?.chat_title;
-    chatSectionTitle.textContent = chatTitle || 'Chat';
-    if (chatTitle) chatSectionHeader.classList.add('has-chat-title');
-    const chatToggle = el('button', {
-        id: 'chat-section-toggle',
-        title: 'Toggle chat',
-    });
-    chatToggle.textContent = '−';
-    chatSectionHeader.append(chatSectionTitle, chatToggle);
-
-    // Chat message list
-    const messages = el('div', { id: 'chat-messages' });
-
-    // Input row
-    const inputContainer = el('div', { id: 'chat-input-container' });
-    const input = el('textarea', {
-        id: 'chat-input',
-        placeholder: 'Ask about the data…',
-        rows: '1',
-        autocomplete: 'off',
-    });
-    const mic = el('button', {
-        id: 'chat-mic',
-        title: 'Record voice input',
-        'aria-label': 'Record voice input',
-    });
-    mic.hidden = true;
-    mic.innerHTML = micIcon();
-    const send = el('button', { id: 'chat-send' });
-    send.textContent = 'Send';
-    inputContainer.append(input, mic, send);
-
-    // Footer with left + right zones — same structure as floating mode so
-    // ChatUI code is layout-agnostic.
-    const footer = el('div', { id: 'sidebar-footer' });
-    const footerRight = el('div', { id: 'chat-footer-right' });
-    const modelSelector = el('select', {
-        id: 'model-selector',
-        title: 'Select model',
-    });
-    footerRight.append(modelSelector);
-    footer.append(footerRight);
-
-    sidebar.append(
-        resizeHandle,
-        header,
-        layersPane,
-        splitter,
-        chatSectionHeader,
-        messages,
-        inputContainer,
-        footer,
-    );
-    document.body.appendChild(sidebar);
-
-    // Floating "show" button pinned to the top-right of the map,
-    // visible only when body.sidebar-mode.sidebar-collapsed. Click restores.
-    const showBtn = el('button', {
-        id: 'sidebar-show-btn',
-        title: 'Show sidebar',
-    });
-    showBtn.textContent = '←';
-    document.body.appendChild(showBtn);
-
-    initSidebarResize(resizeHandle, defaultWidth);
-    initSidebarCollapse(sidebar, hideBtn, showBtn);
-    initLayersSplitter(splitter, sidebar);
-    initChatCollapse(chatToggle);
-    // Takes over only below the narrow breakpoint, and hands back above it.
-    sidebarHooks.sheet = initMobileSheet(sidebar);
-
-    return {
-        chatMount: {
-            container: sidebar,
-            messages,
-            input,
-            send,
-            mic,
-            header,
-            footer,
-            footerRight,
-            linksAbsorbed,
-        },
-        menuMountId: 'sidebar-layers-pane',
-    };
-}
-
-/* ----- Sidebar mode with no chat ----------------------------------------- */
-
-/**
- * The sidebar with the layer panel alone: no splitter, chat or model menu.
- * The footer lists the app's links (About, Data, GitHub, …), as the chat's
- * footer would, unless the header's nav has them.
- */
-function buildSidebarLayoutNoChat(appConfig, title, linksAbsorbed = false) {
-    document.body.classList.add('sidebar-mode', 'no-chat');
     const defaultWidth = Number(appConfig.sidebar?.default_width) || 480;
     document.documentElement.style.setProperty('--sidebar-width', defaultWidth + 'px');
 
     const sidebar = el('aside', { id: 'sidebar' });
     const resizeHandle = el('div', { class: 'sidebar-resize-handle' });
+
     const header = el('div', { id: 'sidebar-header' });
     const h3 = el('h3');
     h3.textContent = title;
     const hideBtn = el('button', { id: 'sidebar-hide', title: 'Hide sidebar' });
     hideBtn.textContent = '→';
     header.append(h3, hideBtn);
-    const layersPane = el('div', { id: 'sidebar-layers-pane' });
+
+    // The Layers and Report tabs: MapManager.generateMenu() mounts here.
+    const layersPane = el('div', { id: 'sidebar-layers-pane', role: 'tabpanel' });
     sidebar.append(resizeHandle, header, layersPane);
 
-    const links = linksAbsorbed ? [] : resolveHeaderConfig(appConfig).nav;
-    if (links.length) {
+    let chatMount = null;
+    if (chat) {
+        // The Chat tab: messages, input and footer (links and the model menu).
+        const messages = el('div', { id: 'chat-messages' });
+        const inputContainer = el('div', { id: 'chat-input-container' });
+        const input = el('textarea', {
+            id: 'chat-input',
+            placeholder: 'Ask about the data…',
+            rows: '1',
+            autocomplete: 'off',
+        });
+        const mic = el('button', { id: 'chat-mic', title: 'Record voice input', 'aria-label': 'Record voice input' });
+        mic.hidden = true;
+        mic.innerHTML = micIcon();
+        const send = el('button', { id: 'chat-send' });
+        send.textContent = 'Send';
+        inputContainer.append(input, mic, send);
+
         const footer = el('div', { id: 'sidebar-footer' });
-        for (const link of links) {
-            const a = el('a', { class: 'footer-link', href: link.href });
-            a.textContent = link.label;
-            if (link.external) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
-            footer.append(a);
+        const footerRight = el('div', { id: 'chat-footer-right' });
+        const modelSelector = el('select', { id: 'model-selector', title: 'Select model' });
+        footerRight.append(modelSelector);
+        footer.append(footerRight);
+
+        sidebar.append(messages, inputContainer, footer);
+        chatMount = {
+            container: sidebar, messages, input, send, mic, header, footer, footerRight,
+            linksAbsorbed,
+        };
+    } else {
+        const links = linksAbsorbed ? [] : resolveHeaderConfig(appConfig).nav;
+        if (links.length) {
+            const footer = el('div', { id: 'sidebar-footer' });
+            for (const link of links) {
+                const a = el('a', { class: 'footer-link', href: link.href });
+                a.textContent = link.label;
+                if (link.external) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+                footer.append(a);
+            }
+            sidebar.append(footer);
         }
-        sidebar.append(footer);
     }
     document.body.appendChild(sidebar);
 
+    // Floating "show" button pinned to the top-right of the map, visible
+    // only while the sidebar is hidden. Click restores.
     const showBtn = el('button', { id: 'sidebar-show-btn', title: 'Show sidebar' });
     showBtn.textContent = '←';
     document.body.appendChild(showBtn);
 
     initSidebarResize(resizeHandle, defaultWidth);
     initSidebarCollapse(sidebar, hideBtn, showBtn);
-    sidebarHooks.sheet = initMobileSheet(sidebar, { chat: false });
+    sidebarHooks.tabs = sidebarTabs(sidebar, { chat });
+    // Takes over only below the narrow breakpoint, and hands back above it.
+    sidebarHooks.sheet = initMobileSheet(sidebar);
 
-    return { chatMount: null, menuMountId: 'sidebar-layers-pane' };
-}
-
-/* ----- Floating mode resize (drag top-left corner) ----------------------- */
-
-function initFloatingResize(container) {
-    const handle = document.createElement('div');
-    handle.className = 'resize-handle';
-    container.prepend(handle);
-
-    let startX, startY, startW, startH;
-
-    const onMove = (e) => {
-        const dx = startX - e.clientX;   // positive = dragging left → wider
-        const dy = startY - e.clientY;   // positive = dragging up   → taller
-        const maxW = window.innerWidth - 40;
-        const maxH = window.innerHeight - 100;
-        container.style.width = Math.min(maxW, Math.max(280, startW + dx)) + 'px';
-        container.style.height = Math.min(maxH, Math.max(200, startH + dy)) + 'px';
-    };
-
-    const onUp = () => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
-        document.body.style.userSelect = '';
-    };
-
-    handle.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        startX = e.clientX;
-        startY = e.clientY;
-        startW = container.offsetWidth;
-        startH = container.offsetHeight;
-        document.body.style.userSelect = 'none';
-        document.addEventListener('mousemove', onMove);
-        document.addEventListener('mouseup', onUp);
-    });
+    return { chatMount, menuMountId: 'sidebar-layers-pane' };
 }
 
 /* ----- Sidebar resize: edge drag + localStorage + rAF map reflow -------- */
@@ -434,105 +245,6 @@ function initSidebarCollapse(sidebar, hideBtn, showBtn) {
     // that's what actually transitions.
     sidebar.addEventListener('transitionend', (e) => {
         if (e.propertyName !== 'transform') return;
-        sidebarHooks.onResizeEnd?.();
-    });
-}
-
-/* ----- Layers/chat splitter: drag → CSS var → localStorage --------------- */
-
-const LAYERS_PANE_HEIGHT_KEY = 'geo-agent-layers-pane-height';
-// Min content height for either side; also leaves the chat input visible.
-const SPLITTER_MIN = 80;
-
-function layersHeightBounds(sidebar) {
-    // Reserve room for sidebar-header + chat-section-header + input + footer
-    // plus a SPLITTER_MIN floor for the chat-messages region.
-    const reserved = Array.from(
-        sidebar.querySelectorAll(
-            '#sidebar-header, #chat-section-header, #chat-input-container, #sidebar-footer',
-        ),
-    ).reduce((sum, n) => sum + n.offsetHeight, 0);
-    const max = Math.max(SPLITTER_MIN, sidebar.clientHeight - reserved - SPLITTER_MIN);
-    return { min: SPLITTER_MIN, max };
-}
-
-function applyLayersPaneHeight(h) {
-    document.documentElement.style.setProperty('--layers-pane-height', h + 'px');
-    document.body.classList.add('layers-pane-resized');
-}
-
-function initLayersSplitter(handle, sidebar) {
-    // Restore persisted height on boot (sets the body class so CSS takes over).
-    const stored = Number(localStorage.getItem(LAYERS_PANE_HEIGHT_KEY));
-    if (Number.isFinite(stored) && stored >= SPLITTER_MIN) {
-        applyLayersPaneHeight(stored);
-    }
-
-    let dragging = false;
-    let startY = 0;
-    let startH = 0;
-    let pendingH = 0;
-    let rafPending = false;
-
-    const onMove = (e) => {
-        if (!dragging) return;
-        const { min, max } = layersHeightBounds(sidebar);
-        pendingH = Math.min(max, Math.max(min, startH + (e.clientY - startY)));
-        if (!rafPending) {
-            rafPending = true;
-            requestAnimationFrame(() => {
-                rafPending = false;
-                applyLayersPaneHeight(pendingH);
-            });
-        }
-    };
-
-    const onUp = () => {
-        if (!dragging) return;
-        dragging = false;
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
-        document.body.style.userSelect = '';
-        document.body.style.cursor = '';
-        applyLayersPaneHeight(pendingH);
-        localStorage.setItem(LAYERS_PANE_HEIGHT_KEY, String(pendingH));
-    };
-
-    handle.addEventListener('mousedown', (e) => {
-        if (getComputedStyle(handle).pointerEvents === 'none') return;
-        e.preventDefault();
-        dragging = true;
-        startY = e.clientY;
-        const layersPane = sidebar.querySelector('#sidebar-layers-pane');
-        startH = layersPane ? layersPane.offsetHeight : 200;
-        pendingH = startH;
-        document.body.style.userSelect = 'none';
-        document.body.style.cursor = 'row-resize';
-        document.addEventListener('mousemove', onMove);
-        document.addEventListener('mouseup', onUp);
-    });
-}
-
-/* ----- Chat collapse toggle --------------------------------------------- */
-
-const CHAT_COLLAPSED_KEY = 'geo-agent-chat-collapsed';
-
-function setChatCollapsed(collapsed, toggleBtn) {
-    document.body.classList.toggle('chat-collapsed', collapsed);
-    toggleBtn.textContent = collapsed ? '+' : '−';
-    localStorage.setItem(CHAT_COLLAPSED_KEY, collapsed ? '1' : '0');
-}
-
-function initChatCollapse(toggleBtn) {
-    // Restore persisted state.
-    const initial = localStorage.getItem(CHAT_COLLAPSED_KEY) === '1';
-    setChatCollapsed(initial, toggleBtn);
-
-    toggleBtn.addEventListener('click', () => {
-        const next = !document.body.classList.contains('chat-collapsed');
-        setChatCollapsed(next, toggleBtn);
-        // Map width hasn't changed, but trigger the same reflow hook used by
-        // sidebar resize in case downstream code wants to react.
         sidebarHooks.onResizeEnd?.();
     });
 }

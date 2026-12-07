@@ -28,7 +28,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `links` | Links shown in the chat UI. See below. |
 | `header` | App chrome band across the top: logos and top-level nav. Off unless configured. See below. |
 | `theme` | Chrome colour scheme: a mode string, or an object that also sets brand colours. See below. |
-| `sidebar` | Full-height resizable sidebar instead of the floating chat panel. See [Sidebar layout](#sidebar-layout). |
+| `sidebar` | The sidebar's width and title. See [Sidebar layout](#sidebar-layout). |
 | `geocoder` | Place-name search. See [Geocoding](#geocoding-optional). |
 | `chat` | `false` for an app with no chat: the map, its layers and plugins, with no agent and no LLM code loaded. Default: `true`. See [Apps with no chat](#apps-with-no-chat). |
 | `export` | The saved session report. Off by default. See [Chat export](#chat-export). |
@@ -646,74 +646,35 @@ The **Hex grid** button beside **Globe** draws the H3 grid over the map, so a re
 
 ## Sidebar layout
 
-By default, GLEN renders a small translucent chat panel floating in the
-bottom-right corner of the map. Apps that benefit from more chat real-estate
-(e.g., heavy analytical use, long tool-call transcripts, prominent layer menus)
-can opt in to a full-height, resizable sidebar via a top-level `sidebar` block
-in `layers-input.json`.
+Since v5 every app has one layout ([#572](https://github.com/SchmidtDSE/glen/issues/572)): a full-height sidebar beside the map, made of tabs, one on show at a time.
 
-### Enabling sidebar mode
+| Tab | Holds | Shown when |
+|---|---|---|
+| Layers | Basemap (the basemap buttons, Globe, Hex grid and the panel's actions), then the layer list, with each layer's controls and legend under its row | always |
+| Report | Settings, then charts | the app or the agent has put something there |
+| Chat | the agent | the app has chat (see [No chat](#no-chat)) |
 
-**Step 1 — Check that `index.html` loads `sidebar.css`**, as glen-template's and `core/index.html` do:
+A page opens on Chat when the app has chat, else on Report when the app has settings or charts, else on Layers. A tab the reader picks is remembered for that page. The agent never switches tabs: a tab that gains something while another is open, such as a chart the agent drew or a slider it made, gets a dot, and what arrived is brought into view when the reader opens it.
 
-```html
-<head>
-  <!-- ... other tags ... -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/app/style.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/app/chat.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/app/sidebar.css">
-</head>
-<body>
-  <div id="map"></div>
-  <div id="menu"></div>
-  <script type="module" src="https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/core/main.js"></script>
-</body>
-```
+The sidebar's left edge is draggable (width clamps to `[280px, 60vw]`), and a header button hides it for an unobstructed map; a "show" button on the map brings it back. Below a viewport width of 700px the sidebar is a bottom sheet with peek, half and full heights and the same tabs. The legend of a layer with no row and the H3 badge stay on the map.
 
-::: warning Remove hardcoded chat HTML
-If your `index.html` contains a `<div id="chat-container">` block with nested chat elements, **remove it**. Since v3.2.0 the layout manager builds the entire chat DOM dynamically. The old hardcoded scaffold is cleaned up automatically on boot, but removing it keeps your HTML clean.
-:::
-
-**Step 2 — Add the `sidebar` block** to `layers-input.json`:
+v4's floating layout, and the splitter between the layer list and the chat, are gone. `sidebar.enabled` is no longer read, and neither is `chat_title`.
 
 ```json
 "sidebar": {
-    "enabled": true,
     "default_width": 480,
-    "title": "Data Assistant",
-    "chat_title": "Chatbot"
+    "title": "Data Assistant"
 }
 ```
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `enabled` | boolean | `false` | Opts in to sidebar mode. Omitting the whole `sidebar` block is equivalent to `false`. |
-| `default_width` | number | `480` | Starting width in pixels. The user's last-dragged width (stored in `localStorage`) overrides this on reload, as long as it's within bounds. |
-| `title` | string | `"Data Assistant"` | Text shown in the sidebar header (and in the floating panel header too — this key applies to both modes). This is the header at the **top** of the sidebar, above both the layers and the chat. |
-| `chat_title` | string | _(unset)_ | Optional heading shown **persistently above the chat section**, mirroring the layers "Overlays" label. When unset, the chat section has no visible heading except a "Chat" label that appears only while the chat pane is collapsed. |
+| `default_width` | number | `480` | Starting width in pixels. The reader's last-dragged width (stored in `localStorage`) overrides this on reload, as long as it's within bounds. |
+| `title` | string | `"Data Assistant"` | Text in the sidebar's header, above the tabs. |
 
-### Behavior
-
-In sidebar mode, the layer-controls menu and the chat share one full-height
-right-side panel. The map reflows to fill the remaining width. The sidebar's
-left edge is draggable (width clamps to `[280px, 60vw]`), and a header button
-collapses it off-screen for an unobstructed map. A floating "show" button on
-the map restores the sidebar when collapsed.
-
-Within the panel, the layer-controls menu sits on top (under its "Overlays"
-heading) and the chat below, separated by a draggable splitter that lets you
-rebalance the two. Each section can be collapsed independently. Set
-`chat_title` to give the chat section a persistent heading that mirrors the
-layers "Overlays" label; otherwise the chat has no heading except while
-collapsed.
-
-Below a viewport width of 700px (tablets, phones), the sidebar automatically
-switches to overlay mode: it floats above the map rather than pushing it, and
-drag-resize is disabled. It also starts collapsed by default, so mobile users
-see the full map first.
-
-The legend and H3/draw buttons remain free-floating overlays on the map in
-both modes.
+::: warning Remove hardcoded chat HTML
+If your `index.html` contains a `<div id="chat-container">` block with nested chat elements, **remove it**. The layout builds the chat itself, and removes the old scaffold on boot.
+:::
 
 ## App header
 
@@ -1103,7 +1064,7 @@ The token comes from the server's operator. In user-provided mode the field sits
 
 `plugins/charts.js` adds a `render_chart` tool that turns a query result into a **bar**, **line**, **scatter**, or **histogram** chart ([#277](https://github.com/SchmidtDSE/glen/issues/277)). Without the plugin, the agent answers with the map and SQL result tables.
 
-Charts are cards in a Charts section of the side panel's **Analysis** view, newest first, under the [settings](#controls) if the app has any ([#391](https://github.com/SchmidtDSE/glen/issues/391), [#562](https://github.com/SchmidtDSE/glen/issues/562)). They never cover the map. The panel switches between its Map view (basemap, layers and their legends) and its Analysis view with a switch at its top, or on a phone with the bottom sheet's Map and Analysis tabs. A chart the agent draws while the Map view is on show marks the Analysis switch with a dot rather than switching to it. Each card has a button that shows the chart large and a ▾ that folds it to its title. A chart the agent drew also has a ✕ that removes it; a chart from the app's config has none, since nothing could bring it back.
+Charts are cards in a Charts section of the sidebar's **Report** tab, newest first, under the [settings](#controls) if the app has any ([#391](https://github.com/SchmidtDSE/glen/issues/391), [#562](https://github.com/SchmidtDSE/glen/issues/562)). They never cover the map. A chart the agent draws while another tab is open marks the Report tab with a dot rather than switching to it ([#572](https://github.com/SchmidtDSE/glen/issues/572)). Each card has a button that shows the chart large and a ▾ that folds it to its title. A chart the agent drew also has a ✕ that removes it; a chart from the app's config has none, since nothing could bring it back.
 
 The agent calls `render_chart` with a chart type, the columns to plot (`x`, `y`, optional `series`), and the data — either an inline `data` array it already computed, or a `sql` query the card runs through the `query` tool of an SQL server added with `plugins/mcp.js` (so large result sets never pass back through the LLM; if both are supplied, `sql` wins). An optional `title` and `x_label` / `y_label` name the chart and its axes.
 
@@ -1132,7 +1093,7 @@ The plugin's `charts` option lists charts to draw when the app opens. Each is a 
 
 ### Controls
 
-`plugins/controls.js` adds a Settings section to the side panel's Analysis view, with controls whose values enter SQL as `{{TOKEN}}`s ([#426](https://github.com/SchmidtDSE/glen/issues/426)). The controls are glen-charts' settings controls: pill buttons, a menu, a slider over clickable stops, and a two-handle range. A slider or range sets its value when the handle is released. A chart whose SQL uses a token re-runs when the reader changes that control, as does a [live hex layer](#hex-tile-layers), after the controls have been still for a moment. While it re-runs the chart is dimmed and says it is updating, and a failed run is reported on the chart. A change re-runs only the charts that use a token it changed, and a chart hidden by its `when` runs only once it is shown.
+`plugins/controls.js` adds a Settings section to the sidebar's Report tab, with controls whose values enter SQL as `{{TOKEN}}`s ([#426](https://github.com/SchmidtDSE/glen/issues/426)). The controls are glen-charts' settings controls: pill buttons, a menu, a slider over clickable stops, and a two-handle range. A slider or range sets its value when the handle is released. A chart whose SQL uses a token re-runs when the reader changes that control, as does a [live hex layer](#hex-tile-layers), after the controls have been still for a moment. While it re-runs the chart is dimmed and says it is updating, and a failed run is reported on the chart. A change re-runs only the charts that use a token it changed, and a chart hidden by its `when` runs only once it is shown.
 
 A control is written in the form of a glen-charts param: an id, a label, a token, its options and how it is drawn. glen's controls were ported from glen-charts and now change on their own, so a param from glen-charts may need changes here (multi-select params, for one, are not supported):
 
@@ -1544,11 +1505,11 @@ The checkpoint is the only per-turn cap on tool use. Setting a value to `0` remo
 }
 ```
 
-Plugins work as with chat, and their tools still answer SQL a plugin runs itself (`ctx.query`, see `core/README.md`), but no agent calls them, and `llm`, `welcome`, `auto_approve`, `export` and the system prompt are ignored. In the sidebar layout the layer panel takes the sidebar's full height. The app's links (`links`) are in the header's nav; with `header: { "enabled": false }` they move to the sidebar's footer, and the floating layout, which has no footer, does not show them. On a phone the sheet has no Chat tab.
+Plugins work as with chat, and their tools still answer SQL a plugin runs itself (`ctx.query`, see `core/README.md`), but no agent calls them, and `llm`, `welcome`, `auto_approve`, `export` and the system prompt are ignored. The sidebar has no Chat tab. The app's links (`links`) are in the header's nav; with `header: { "enabled": false }` they move to the sidebar's footer.
 
 ## Chat export
 
-The "💾 Export session" button in the layer panel, beside Globe and Hex grid, saves the current conversation as a self-contained HTML document you can share or print. The button is disabled until the first user message and enables automatically after. In the floating layout, which has no layer panel, it is a 💾 icon in the chat footer.
+The "💾 Export session" button in the layer panel, beside Globe and Hex grid, saves the current conversation as a self-contained HTML document you can share or print. The button is disabled until the first user message and enables automatically after.
 
 The export is **off by default**, since a map-only app has little to report. Turn it on with `"export": true`, or configure it with an `export` block in `layers-input.json` (or the deploy-time `config.json`, which wins). The report comes from glen-harness, which loads it on first use, and redraws the session's charts when `plugins/charts.js` is loaded.
 
