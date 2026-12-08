@@ -58,14 +58,3 @@ export async function loadHarness(config = {}, load = importHarness) {
 export function loadExportBuilder(load = importHarness) {
     return load('ui/export-report.js');
 }
-
-/**
- * The harness's list of the chat's page libraries (ui/deps.js), alone: an
- * app's markdown pages render with its marked, chat or no chat.
- *
- * @param {(path: string) => Promise<Object>} [load]
- * @returns {Promise<{CHAT_SCRIPTS: Array<Object>}>}
- */
-export function loadChatDepsList(load = importHarness) {
-    return load('ui/deps.js');
-}

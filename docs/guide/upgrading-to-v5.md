@@ -1,6 +1,6 @@
 # Upgrading to v5
 
-v5 gives every app one layout: a sidebar of tabs beside the map, at every width (SchmidtDSE/glen#572). It also adds blocks an app writes in its config with no JavaScript: a report on a subject the reader chooses, a table that ranks every subject, and the app's own pages. This page lists what an app on v4 has to change, and what it may add.
+v5 gives every app one layout: a sidebar of tabs beside the map, at every width (SchmidtDSE/glen#572). It also adds blocks an app writes in its config with no JavaScript: a report on a subject the reader chooses and a table that ranks every subject. This page lists what an app on v4 has to change, and what it may add.
 
 An app pinned to a v4 tag keeps working as it is, because jsDelivr serves each tag unchanged. v4 fixes go to the `release-v4.x` branch. Move an app to v5 when you are ready to test it.
 
@@ -47,7 +47,6 @@ Each of these is optional and written in `layers-input.json`. glen loads the cod
 | `tabs` | Renames any tab, such as `{ "table": "Ranking" }` | [Sidebar layout](./configuration#sidebar-layout) |
 | `subject`, `sections`, `tokens` | A report on the Report tab: a subject the reader chooses by list, search or a click on the map, and sections of cards over SQL | [Report and table](./configuration#report-and-table) |
 | `table` | The Table tab: every subject ranked by a score the reader re-weights, coloured on the map | [Table](./configuration#table) |
-| `pages` | The app's own pages, such as About, Methods and Data, each a tab. A page with `"sources": true` lists the data sources. | [Pages](./configuration#pages) |
 
 An app with a report has the export on unless it sets `"export": false`. The export starts with the report, then the chat's questions, and an app with no chat can export its report alone. See [Chat export](./configuration#chat-export).
 

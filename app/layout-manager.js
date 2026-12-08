@@ -10,8 +10,7 @@
  *   }
  *
  * Since v5 there is one layout (SchmidtDSE/glen#572, docs/design/v5-layout.md):
- * a sidebar beside the map, made of tabs — Layers, Report, Table, Chat and the
- * app's pages (page-tabs.js) — one on
+ * a sidebar beside the map, made of tabs — Layers, Report, Table and Chat — one on
  * show at a time, each with the sidebar's full height. On a phone the sidebar
  * is a bottom sheet with the same tabs (mobile-sheet.js). v4's floating layout,
  * and the splitter between the layer panel and the chat, are gone;
@@ -26,7 +25,6 @@ import { buildAppHeader, resolveHeaderConfig } from './app-header.js';
 import { applyTheme } from './theme.js';
 import { initMobileSheet } from './mobile-sheet.js';
 import { sidebarTabs } from './sidebar-tabs.js';
-import { resolvePages, addPagePanes } from './page-tabs.js';
 import { micIcon } from './icons.js';
 
 // State exposed to main.js so it can wire map.resize() into the drag loop.
@@ -81,9 +79,6 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
     // The Layers and Report tabs: MapManager.generateMenu() mounts here.
     const layersPane = el('div', { id: 'sidebar-layers-pane', role: 'tabpanel' });
     sidebar.append(resizeHandle, header, layersPane);
-    // The app's pages, each a tab after the others (page-tabs.js)
-    const pages = resolvePages(appConfig.pages);
-    addPagePanes(sidebar, pages, layersPane);
 
     let chatMount = null;
     if (chat) {
@@ -143,7 +138,7 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
 
     initSidebarResize(resizeHandle, defaultWidth);
     initSidebarCollapse(sidebar, hideBtn, showBtn);
-    sidebarHooks.tabs = sidebarTabs(sidebar, { chat, labels: appConfig.tabs, pages });
+    sidebarHooks.tabs = sidebarTabs(sidebar, { chat, labels: appConfig.tabs });
     // Takes over only below the narrow breakpoint, and hands back above it.
     sidebarHooks.sheet = initMobileSheet(sidebar);
 

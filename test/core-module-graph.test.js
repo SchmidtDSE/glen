@@ -54,7 +54,7 @@ describe('glen core module graph', () => {
         // main.js loads the harness only through core/chat.js, which decides
         // what a page loads with chat and without it (SchmidtDSE/glen#572).
         expect(main).not.toMatch(/harnessUrl|import\(\s*['"`]https?:/);
-        expect(main).toMatch(/import \{ chatEnabled, loadHarness, loadChatDepsList \} from '\.\/chat\.js'/);
+        expect(main).toMatch(/import \{ chatEnabled, loadHarness \} from '\.\/chat\.js'/);
         const chat = readFileSync(resolve(root, 'core/chat.js'), 'utf8');
         expect(chat.match(/import\(/g)).toHaveLength(1);
         expect(chat).toMatch(/import\(harnessUrl\(path\)\)/);

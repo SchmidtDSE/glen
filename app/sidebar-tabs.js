@@ -13,8 +13,7 @@
  * `aria-busy="true"`: a chart re-running, a live hex layer building, the
  * agent starting) shows a spinner.
  *
- * The app's own pages (page-tabs.js) come after these, one tab each, and an
- * app may rename any tab with `tabs`, as in `"tabs": {"table": "Leaderboard"}`.
+ * An app may rename any tab with `tabs`, as in `"tabs": {"table": "Leaderboard"}`.
  */
 
 import { findSection, panelViews, VIEWS } from './panel-sections.js';
@@ -59,12 +58,12 @@ function writeTab(win, tab) {
  * The tab a page opens on: the visitor's last choice on this page, else Chat
  * when the app has chat, else the panel's own view (Report when the app has
  * settings or charts, Layers otherwise).
- * @param {{stored: string|null, chat: boolean, view: string, pages?: string[]}} state
+ * @param {{stored: string|null, chat: boolean, view: string}} state
  * @returns {string}
  */
-export function openingTab({ stored, chat, view, pages = [] }) {
+export function openingTab({ stored, chat, view }) {
     if (stored === 'chat' && chat) return 'chat';
-    if (stored && (stored in VIEWS || pages.includes(stored))) return stored;
+    if (stored && stored in VIEWS) return stored;
     return chat ? 'chat' : view;
 }
 
@@ -76,11 +75,9 @@ export function openingTab({ stored, chat, view, pages = [] }) {
  * @param {Object} [opts]
  * @param {boolean} [opts.chat] - false for an app with no chat: no Chat tab
  * @param {Object<string, string>} [opts.labels] - the app's own tab labels, by tab name
- * @param {Array<{tab: string, label: string}>} [opts.pages] - the app's pages, whose
- *   panes (`#sidebar-<tab>`) are already in the sidebar
  * @returns {{ readonly active: string, setTab: (name: string, opts?: {chosen?: boolean}) => void, bar: HTMLElement }}
  */
-export function sidebarTabs(sidebar, { chat = true, labels = {}, pages = [] } = {}) {
+export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
     const doc = sidebar.ownerDocument;
     const win = doc.defaultView;
     const pane = doc.getElementById('sidebar-layers-pane');
@@ -91,9 +88,8 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, pages = [] } = 
     bar.setAttribute('role', 'tablist');
     bar.setAttribute('aria-label', 'Sidebar');
     const buttons = {};
-    const panes = Object.fromEntries(pages.map(p => [p.tab, doc.getElementById(`sidebar-${p.tab}`)]));
     const named = (name, label) => (typeof labels?.[name] === 'string' && labels[name].trim()) || label;
-    for (const [name, label] of [...TABS, ...pages.map(p => [p.tab, p.label])]) {
+    for (const [name, label] of TABS) {
         if (name === 'chat' && !chat) continue;
         const b = doc.createElement('button');
         b.type = 'button';
@@ -108,7 +104,7 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, pages = [] } = 
     const header = sidebar.querySelector(':scope > #sidebar-header');
     if (header) header.after(bar); else sidebar.prepend(bar);
 
-    let active = openingTab({ stored: readTab(win), chat, view: views.view, pages: Object.keys(panes) });
+    let active = openingTab({ stored: readTab(win), chat, view: views.view });
 
     const tabs = {
         get active() { return active; },
@@ -134,13 +130,11 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, pages = [] } = 
     // Whether a tab has something still loading in it.
     function busy(name) {
         if (name === 'chat') return doc.getElementById('chat-messages')?.getAttribute('aria-busy') === 'true';
-        if (panes[name]) return panes[name].getAttribute('aria-busy') === 'true';
         return VIEWS[name].some(s => findSection(pane, s)?.querySelector('[aria-busy="true"]'));
     }
 
     function render() {
         doc.body.dataset.tab = active;
-        for (const [name, pane] of Object.entries(panes)) if (pane) pane.hidden = name !== active;
         for (const [name, b] of Object.entries(buttons)) {
             b.setAttribute('aria-selected', String(name === active));
             b.tabIndex = name === active ? 0 : -1;
@@ -156,7 +150,7 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, pages = [] } = 
 
     // Follow the views: Report comes and goes with its content, and when the
     // pane changes view by itself (Report for the app's own settings, Layers
-    // when Report empties) the tab follows, unless Chat or a page is open.
+    // when Report empties) the tab follows, unless Chat is open.
     views.subscribe(v => {
         if (active in VIEWS && active !== v.view) active = v.view;
         render();

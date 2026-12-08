@@ -194,33 +194,6 @@ export function addScripts(scripts, { doc = document, win = globalThis } = {}) {
     return Promise.all(all).then(() => {});
 }
 
-/**
- * The markdown renderer for the app's pages (app/page-tabs.js): marked, the
- * build the chat renders with. A page with chat already has it; one without
- * loads it from the harness's pinned list on first use.
- *
- * @param {Object} deps
- * @param {() => Promise<{CHAT_SCRIPTS: Array<{global?: string}>}>} deps.chatDeps - the harness's ui/deps.js
- * @param {Object} [opts]
- * @param {Object} [opts.win] - where the globals live
- * @param {Function} [opts.add] - adds script tags (addScripts)
- * @returns {() => Promise<(md: string) => string>}
- */
-export function markdownRenderer({ chatDeps }, { win = globalThis, add = addScripts } = {}) {
-    let ready = null;
-    return () => {
-        ready ||= (async () => {
-            if (!win.marked) {
-                const { CHAT_SCRIPTS } = await chatDeps();
-                await add(CHAT_SCRIPTS.filter(s => s.global === 'marked'), { win });
-            }
-            if (!win.marked?.parse) { ready = null; throw new Error('the markdown library did not load'); }
-            return (md) => win.marked.parse(md);
-        })();
-        return ready;
-    };
-}
-
 /** Copy the deploy-time settings over the static config. */
 export function mergeRuntimeConfig(appConfig, runtimeConfig) {
     if (!runtimeConfig) return appConfig;
