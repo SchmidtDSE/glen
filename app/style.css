@@ -332,15 +332,8 @@ body.has-app-header #sidebar-show-btn {
     top: var(--app-header-h);
 }
 
-/* Anything else anchored to the top of the viewport has to clear the band
-   too, or it lands underneath it. The floating-mode layer panel is measured
-   from the viewport, so it needs the full offset... */
-body.has-app-header #menu {
-    top: calc(var(--app-header-h) + 10px);
-}
-
-/* ...whereas MapLibre's own controls are measured from #map, which already
-   starts below a solid band. Only the scrim case needs the nudge. */
+/* MapLibre's own controls are measured from #map, which already starts
+   below a solid band. Only the scrim case needs a nudge to clear it. */
 body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-left,
 body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
     margin-top: var(--app-header-h);
@@ -619,22 +612,6 @@ body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
     min-height: 0;
 }
 
-#menu {
-    background: var(--panel-bg) !important;
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-    position: absolute;
-    z-index: var(--z-map-overlay);
-    top: 10px;
-    right: 10px;
-    border-radius: 5px;
-    min-width: 160px;
-    border: 1px solid var(--panel-line);
-    font-family: 'Open Sans', sans-serif;
-    padding: 12px;
-    box-shadow: 0 2px 4px var(--panel-shadow);
-}
-
 .menu-section {
     margin-bottom: 12px;
 }
@@ -682,16 +659,6 @@ body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
 }
 
 
-
-
-
-.menu-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 8px;
-}
-
 .section-title {
     display: block;
     font-size: 11px;
@@ -699,21 +666,6 @@ body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
     color: var(--panel-fg-muted);
     text-transform: uppercase;
     letter-spacing: 0.5px;
-}
-
-#menu-toggle {
-    margin-left: auto;   /* right-hand end, whether or not the view switch shows */
-    background: none;
-    border: none;
-    font-size: 18px;
-    cursor: pointer;
-    color: var(--panel-fg-muted);
-    padding: 0 2px;
-    line-height: 1;
-}
-
-#menu-toggle:hover {
-    color: var(--panel-fg);
 }
 
 /* ── Panel sections (panel-sections.js, SchmidtDSE/glen#559) ─────────────
@@ -779,43 +731,12 @@ h3.section-title {
     display: none;
 }
 
-/* the first section a view shows has no rule above it */
-.panel-section.view-first {
+/* the first section a view shows has no rule above it, even after a
+   section the other view shows (hidden by the view, not by [hidden]) */
+.panel-section.view-first,
+.panel-section:not([hidden]) ~ .panel-section.view-first {
     border-top: 0;
     padding-top: 0;
-}
-
-.menu-header-btn {
-    background: none;
-    border: none;
-    cursor: pointer;
-    color: var(--panel-fg-muted);
-    padding: 0 4px;
-    line-height: 1;
-    display: flex;
-    align-items: center;
-}
-.menu-header-btn:hover:not(:disabled) {
-    color: var(--panel-fg);
-}
-.menu-header-btn:disabled {
-    opacity: 0.35;
-    cursor: default;
-}
-
-#menu.collapsed > .panel-section,
-#sidebar-layers-pane.collapsed > .panel-section {
-    display: none;
-}
-
-/* Hide the "Layers" title when expanded — only show it in the collapsed state */
-#menu:not(.collapsed) .menu-header .section-title {
-    display: none;
-}
-
-#menu:not(.collapsed) .menu-header {
-    justify-content: space-between;
-    margin-bottom: 4px;
 }
 
 .radio-group label,
@@ -842,10 +763,6 @@ h3.section-title {
 .radio-group span,
 .checkbox-group span {
     margin-left: 6px;
-}
-
-#menu input[type="checkbox"] {
-    cursor: pointer;
 }
 
 /* Layer groups */
@@ -1123,23 +1040,6 @@ details.layer-group:not([open]) .layer-group-title::before {
     margin: 3px 0 0 22px;
     font-size: 11px;
     color: var(--panel-fg-muted);
-}
-
-/* Glass effect for species richness dropdown */
-#species-taxon {
-    background: var(--control-bg) !important;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid var(--panel-line);
-    border-radius: 3px;
-    color: var(--panel-fg);
-    padding: 4px 8px;
-    cursor: pointer;
-}
-
-#species-taxon option {
-    background: var(--panel-bg-strong);
-    color: var(--panel-fg);
 }
 
 /* Legend styles */
@@ -1743,8 +1643,8 @@ details.layer-group:not([open]) .layer-group-title::before {
 .chart-dialog-body { margin-top: 10px; }
 
 /* ── Geocoder search box (maplibre-gl-geocoder) ──────────────────────────
-   Frosted-glass surface to match the app's other map controls (#menu,
-   .version-select) instead of the library's solid white — light tint +
+   Frosted-glass surface to match the app's other map controls
+   (.version-select) instead of the library's solid white — light tint +
    backdrop blur with DARK text, the way the rest of the map chrome reads
    over the (light) basemaps. The geocoder's CDN stylesheet is appended to
    <head> at runtime (after this file), so !important pins the surface colors
@@ -1874,9 +1774,9 @@ body.theme-dark .app-header-logo--dark {
 .panel-btn:focus-visible,
 .upload-btn:focus-visible,
 .basemap-btn:focus-visible,
-#menu button:focus-visible,
-#menu select:focus-visible,
-#menu input:focus-visible,
+#sidebar-layers-pane button:focus-visible,
+#sidebar-layers-pane select:focus-visible,
+#sidebar-layers-pane input:focus-visible,
 #legend button:focus-visible,
 #map-overlay-rail button:focus-visible,
 #map-overlay-rail input:focus-visible {

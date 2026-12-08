@@ -12,8 +12,8 @@ body.sidebar-mode #map {
     width: auto;
 }
 
-/* Keep the original floating #menu div out of the way in sidebar mode —
- * the layer menu renders inside #sidebar-layers-pane instead. */
+/* A v4 page's own <div id="menu"> stays out of the way: the layer panel is
+ * #sidebar-layers-pane. */
 body.sidebar-mode #menu {
     display: none;
 }
@@ -260,16 +260,6 @@ body.sidebar-mode:not([data-tab="chat"]) #chat-input-container,
 body.sidebar-mode:not(.no-chat):not([data-tab="chat"]) #sidebar-footer,
 body.sidebar-mode:not([data-tab="chat"]) #api-settings-panel {
     display: none;
-}
-
-/* The tabs do what the panel's own fold button did, so it and its row go,
-   and a panel folded under v4 opens again. */
-body.sidebar-mode #sidebar-layers-pane > .menu-header {
-    display: none;
-}
-
-body.sidebar-mode #sidebar-layers-pane.collapsed > .panel-section:not([hidden]) {
-    display: block;
 }
 
 /* The tab is called Layers, so the layer list needs no heading of its own:

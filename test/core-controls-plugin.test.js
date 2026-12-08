@@ -20,7 +20,7 @@ const unit = { id: 'unit', label: 'Unit', token: 'UNIT', options: ['hex', 'radiu
 const radius = { id: 'radius', label: 'Radius', token: 'K', control: 'slider', options: [1, 2, 3], when: { unit: 'radius' } };
 
 async function setup(controls = [years, unit, radius]) {
-    document.body.innerHTML = '<div id="menu"><div class="menu-header"></div></div>';
+    document.body.innerHTML = '<div id="sidebar-layers-pane"></div>';
     const sections = new Map();
     const map = {
         createSlider: vi.fn(async (a) => ({ success: true, layer: a.layer_id })),
@@ -28,7 +28,7 @@ async function setup(controls = [years, unit, radius]) {
         addStateSection: (name, fn) => sections.set(name, fn),
     };
     const prompts = [];
-    const ctx = { tools: registry(), map, layout: { menuMountId: 'menu' }, addPrompt: (t) => t && prompts.push(t) };
+    const ctx = { tools: registry(), map, layout: { menuMountId: 'sidebar-layers-pane' }, addPrompt: (t) => t && prompts.push(t) };
     await plugin.setup(ctx, { controls });
     const call = async (name, args) => JSON.parse(await ctx.tools.tools.get(name).execute(args));
     return { ctx, map, sections, prompts, call };
@@ -41,9 +41,9 @@ describe('glen core controls plugin (#426)', () => {
     it('puts the configured controls on the bus and in the layer panel', async () => {
         const { ctx } = await setup();
         expect(ctx.params.tokens()).toMatchObject({ YEAR_MIN: '2001', YEAR_MAX: '2020', UNIT: 'hex', K: '1' });
-        const section = document.querySelector('#menu > .param-controls');
+        const section = document.querySelector('#sidebar-layers-pane > .param-controls');
         expect(section).not.toBeNull();
-        expect(document.querySelector('#menu .menu-header').nextElementSibling).toBe(section);
+        expect(document.getElementById('sidebar-layers-pane').firstElementChild).toBe(section);
         expect([...section.querySelectorAll('.param')].map(r => r.dataset.paramId)).toEqual(['years', 'unit', 'radius']);
         expect(section.querySelector('[data-param-id="radius"]').hidden).toBe(true);
     });
@@ -216,7 +216,7 @@ describe('charts plugin with controls', () => {
     });
 
     it('draws the configured charts once the app is ready, with their tokens filled', async () => {
-        document.body.innerHTML = '<div id="menu"></div>';
+        document.body.innerHTML = '<div id="sidebar-layers-pane"></div>';
         const ready = [];
         const tools = new Map();
         const run = vi.fn(async () => 'rows\n[{"y":2001,"v":1}]');
@@ -224,7 +224,7 @@ describe('charts plugin with controls', () => {
         const ctx = {
             config: { plugins: ['core/plugins/controls.js', 'core/plugins/charts.js'] },
             tools: { tools, registerLocal: (t) => tools.set(t.name, t), execute: async (n, a) => ({ success: true, result: await run(a) }) },
-            layout: { menuMountId: 'menu' },
+            layout: { menuMountId: 'sidebar-layers-pane' },
             onReady: (fn) => ready.push(fn),
         };
         await chartsPlugin.setup(ctx, { charts: [{ chart_id: 'loss', chart_type: 'line', x: 'y', y: 'v', sql: 'SELECT y, v FROM t WHERE y >= {{YEAR_MIN}}', when: { unit: 'hex' } }] });

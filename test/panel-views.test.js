@@ -13,7 +13,7 @@ describe('sidebar tabs', () => {
     let pane, sidebar;
     function build({ chat = true } = {}) {
         document.body.innerHTML = '<aside id="sidebar"><div id="sidebar-header"></div>'
-            + '<div id="sidebar-layers-pane"><div class="menu-header"></div></div></aside>';
+            + '<div id="sidebar-layers-pane"></div></aside>';
         sidebar = document.getElementById('sidebar');
         pane = document.getElementById('sidebar-layers-pane');
         panelSection(pane, SECTION.MAP, { title: 'Basemap' });

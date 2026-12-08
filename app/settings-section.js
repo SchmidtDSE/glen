@@ -6,15 +6,14 @@
  * and the map's own buttons stay on the map.
  *
  * The section is made on first use, first in the layer panel
- * (`#sidebar-layers-pane` in the sidebar layout, `#menu` in the floating
- * one), and hides itself when nothing in it is showing. A page with no layer
+ * (`#sidebar-layers-pane`), and hides itself when nothing in it is showing. A page with no layer
  * panel (a test, an embed) falls back to the map's overlay rail.
  */
 
 import { mountOverlay } from './overlay-rail.js';
 import { panelSection, findSection, SECTION } from './panel-sections.js';
 
-const PANE_IDS = ['sidebar-layers-pane', 'menu'];
+const PANE_IDS = ['sidebar-layers-pane'];
 
 /** Order within the section: params first, then the map's own controls. */
 export const SETTING = {

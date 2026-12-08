@@ -56,7 +56,7 @@ export function findSection(pane, name) {
 
 /**
  * The named section of `pane`, made on first use and put in its place.
- * @param {Element} pane - the layer panel (`#sidebar-layers-pane` or `#menu`)
+ * @param {Element} pane - the layer panel (`#sidebar-layers-pane`)
  * @param {string} name - a SECTION value
  * @param {Object} opts
  * @param {string} opts.title - the heading
@@ -122,8 +122,7 @@ export function unfoldSection(pane, name) {
 
 /**
  * Put a section in order: before the first section that comes after it,
- * else after the last that comes before it, else after the panel's header
- * row (its title and fold button), else first.
+ * else after the last that comes before it, else first.
  */
 function place(pane, section, name) {
     const rank = ORDER.indexOf(name);
@@ -133,8 +132,7 @@ function place(pane, section, name) {
         if (section.nextElementSibling !== later) later.before(section);
         return;
     }
-    const earlier = others.filter(s => ORDER.indexOf(s.dataset.section) < rank).pop()
-        || pane.querySelector(':scope > .menu-header');
+    const earlier = others.filter(s => ORDER.indexOf(s.dataset.section) < rank).pop();
     if (earlier) {
         if (earlier.nextElementSibling !== section) earlier.after(section);
     } else if (pane.firstElementChild !== section) {
