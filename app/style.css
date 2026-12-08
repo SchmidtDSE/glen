@@ -2387,6 +2387,16 @@ body.theme-dark .app-header-logo--dark {
     font-variant-numeric: tabular-nums;
 }
 .report-number-label { font-size: 12px; color: var(--text-2); }
+.report-number-ref {
+    font-size: 12px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
+.report-strip-ref {
+    fill: var(--card-bg);
+    stroke: var(--text);
+    stroke-width: 1.5;
+}
 .report-card svg { display: block; max-width: 100%; height: auto; }
 .report-card svg text { font-size: 11.5px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
 .report-card svg .val { fill: var(--text); }

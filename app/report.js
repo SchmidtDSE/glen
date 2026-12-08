@@ -26,8 +26,8 @@
 
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen } from './params.js';
-import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, REGION } from './report-config.js';
-import { renderCard } from './report-cards.js';
+import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, valueAt, REGION } from './report-config.js';
+import { renderCard, pickRow } from './report-cards.js';
 import { escapeHtml } from './chart-format.js';
 
 const RESIZE_MS = 150;
@@ -53,6 +53,7 @@ export class Report {
         this.current = null;
         this.kind = null;
         this.results = new Map();
+        this.refResults = new Map();   // `${ref}|${section}/${query}` → a subject reference's rows
         this._listeners = new Set();
         this._kindListeners = new Set();
         this._resultListeners = new Set();
@@ -144,17 +145,104 @@ export class Report {
         return this.applies(section) ? section.cards.filter(c => this.applies(c)) : [];
     }
 
-    /** The tokens queries expand with now. */
-    tokens() {
-        return resolveTokens(this._rawTokens());
+    /** The tokens queries expand with now, for the subject or another row. */
+    tokens(row = this.current) {
+        return resolveTokens(this._rawTokens(row));
     }
 
-    _rawTokens() {
+    _rawTokens(row = this.current) {
         return {
             ...this.spec.tokens,
             ...(this.params?.tokens?.() || {}),
-            ...subjectTokens(this.current, this._cellsFor(this.current)),
+            ...subjectTokens(row, this._cellsFor(row)),
         };
+    }
+
+    // ── References ─────────────────────────────────────────────────────
+
+    get references() {
+        return this.spec.references || [];
+    }
+
+    /**
+     * The references a card shows now, as [{ ref, path }]: by default every
+     * subject reference; `"references": false` none; a list names subject
+     * references; an object maps a reference's id to true, or for a values
+     * reference to the path of its value. A reference whose `when` does not
+     * match, or that is the subject itself, is left out.
+     */
+    cardRefs(card) {
+        const want = card.references;
+        if (want === false) return [];
+        const out = [];
+        for (const ref of this.references) {
+            let path = null;
+            if (want === undefined || want === null) {
+                if (ref.kind !== 'subject') continue;
+            } else if (Array.isArray(want)) {
+                if (!want.includes(ref.id) || ref.kind !== 'subject') continue;
+            } else if (typeof want === 'object') {
+                const w = want[ref.id];
+                if (w === undefined || w === false) continue;
+                if (ref.kind === 'values') {
+                    if (typeof w !== 'string') continue;
+                    path = w;
+                }
+            }
+            if (!this.applies(ref)) continue;
+            if (ref.kind === 'subject' && this.current?.kind === ref.subject) continue;
+            out.push({ ref, path });
+        }
+        return out;
+    }
+
+    _refRow(ref) {
+        return ref.subject === REGION ? regionRow(this.spec.subject?.region) : null;
+    }
+
+    /** Run a query for the subject references its cards show, beside the subject's. */
+    _runRefs(section, q, readers) {
+        if (q.peers || !this.current) return;
+        const refs = new Set();
+        for (const c of readers) if (this.applies(c)) for (const { ref } of this.cardRefs(c)) if (ref.kind === 'subject') refs.add(ref);
+        for (const ref of refs) {
+            const key = `${ref.id}|${section.id}/${q.name}`;
+            let sql;
+            try {
+                sql = expand(q.sql, this.tokens(this._refRow(ref)), `query "${q.name}" for reference "${ref.id}"`);
+            } catch (err) {
+                this.refResults.set(key, { sql: null, rows: null, error: err.message });
+                continue;
+            }
+            const prev = this.refResults.get(key);
+            if (prev && prev.sql === sql) continue;
+            const entry = { sql, rows: null, error: null };
+            this.refResults.set(key, entry);
+            this.query(sql).then(rows => { entry.rows = rows; }, err => { entry.error = err.message; }).then(() => {
+                if (this.refResults.get(key) === entry) this._renderSection(section);
+            });
+        }
+    }
+
+    /**
+     * A card's references with their values: [{ id, label, title, rows }]
+     * for a subject reference whose rows are in, and { …, value } or
+     * { …, rows: [object] } for a values reference's path.
+     */
+    _refData(section, q, card, rows) {
+        const out = [];
+        for (const { ref, path } of this.cardRefs(card)) {
+            const base = { id: ref.id, label: ref.label, chart_label: ref.chart_label || ref.label, title: ref.title || ref.citation || null };
+            if (ref.kind === 'subject') {
+                const entry = q && this.refResults.get(`${ref.id}|${section.id}/${q.name}`);
+                if (entry?.rows) out.push({ ...base, rows: entry.rows });
+            } else {
+                const v = valueAt(ref.values, path, pickRow(rows || [], card.row) || {});
+                if (v === undefined || v === null) continue;
+                out.push(v && typeof v === 'object' ? { ...base, rows: [v] } : { ...base, value: v });
+            }
+        }
+        return out;
     }
 
     /** Whether a query waits for a subject: it uses a token only a subject gives. */
@@ -335,7 +423,11 @@ export class Report {
                 if (data.state !== 'ready') continue;
                 if (card.type === 'number') {
                     const row = data.rows.find(r => !card.row || Object.entries(card.row).every(([k, v]) => String(r[k]) === String(v)));
-                    if (row) values.push({ label: card.label || card.field, value: row[card.field] ?? null });
+                    if (!row) continue;
+                    const refs = this._refData(section, q, card, data.rows)
+                        .map(r => ({ label: r.label, value: r.value ?? pickRow(r.rows || [], card.row)?.[card.field] ?? null }))
+                        .filter(r => r.value !== null);
+                    values.push({ label: card.label || card.field, value: row[card.field] ?? null, ...(refs.length && { references: refs }) });
                 } else if (card.type === 'strip') {
                     for (const r of data.rows) {
                         values.push({
@@ -366,6 +458,7 @@ export class Report {
         if (!this.applies(section)) return;
         const readers = section.cards.filter(c => c.query === q.name);
         if (readers.length && !readers.some(c => this.applies(c))) return;
+        this._runRefs(section, q, readers);
         if (this.needsSubject(q) && !this.current) {
             this.results.delete(key);
             return;
@@ -668,6 +761,7 @@ export class Report {
                     idField: q.id,
                     subjectName: this.current?.name,
                     plural: s?.plural,
+                    references: this._refData(section, q, card, data.rows),
                 });
             } else {
                 body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(data, s))}</p>`;

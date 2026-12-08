@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, subjectBounds, parseSubjectRef,
+    loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, subjectBounds, parseSubjectRef, valueAt,
 } from '../app/report-config.js';
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
@@ -13,6 +13,7 @@ import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkV
 import { boundaryLayers, selectedFilter, boundaryIds } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
 import { panelSection, SECTION } from '../app/panel-sections.js';
+import { ParamBus } from '../app/params.js';
 
 const files = {
     'https://app.test/sql/list.sql': "SELECT id, name FROM sites",
@@ -459,5 +460,123 @@ describe('when', () => {
         expect(pane.querySelector('[data-group=statewide]').hidden).toBe(true);
         expect(report.describe().sections.map(x => x.id)).toEqual(['all']);
         await vi.waitFor(() => expect(pane.querySelector('[data-group=all] .report-card--bar').textContent).toMatch(/California/));
+    });
+});
+
+describe('references', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+
+    const reportValues = {
+        source: 'The 2025 assessment',
+        url: 'https://report.test/report.pdf',
+        land: { frac_gap12: 0.261, frac_gap34: 0.255 },
+        features: { 'cwhr:52': { pct: 14 } },
+    };
+    const refFiles = { ...files, 'https://app.test/data/report.json': JSON.stringify(reportValues) };
+    const refFetch = async (url) => {
+        if (!(url in refFiles)) throw new Error(`no ${url}`);
+        return refFiles[url];
+    };
+    const manager = { id: 'manager', token: 'MANAGER', options: ['all', 'federal'] };
+    const config = {
+        subject: {
+            label: 'Area',
+            region: { id: 'CA', label: 'California', cells: 'STATE' },
+            kinds: [{ id: 'county', label: 'Counties', singular: 'County', list: 'COUNTIES', cells: "COUNTY '{{ID}}'" }],
+        },
+        references: [
+            { id: 'state', label: 'California', subject: 'region' },
+            { id: 'report', label: 'Report', chart_label: 'Report (2025)', values: 'data/report.json', when: { manager: 'all' } },
+        ],
+        sections: [{
+            id: 'land',
+            queries: { land: 'LAND {{CELLS}} {{MANAGER}}', habitat: 'HABITAT {{CELLS}}' },
+            cards: [
+                { type: 'number', query: 'land', field: 'frac_gap12', format: 'pct', label: 'In 30x30', references: { state: true, report: 'land.frac_gap12' } },
+                { type: 'number', query: 'land', field: 'acres', label: 'Land area', references: false },
+                { type: 'bar', query: 'land', category: '__label', series: [{ field: 'frac_gap12' }, { field: 'frac_gap34' }], references: { state: true, report: 'land' } },
+                { type: 'number', query: 'habitat', field: 'pct', label: 'Hardwood', references: { report: 'features.{feature}.pct' } },
+            ],
+        }],
+    };
+    const answers = {
+        'COUNTIES': [{ id: '06037', name: 'Los Angeles County' }],
+        "LAND COUNTY '06037' all": [{ frac_gap12: 0.1, frac_gap34: 0.2, acres: 5 }],
+        "LAND COUNTY '06037' federal": [{ frac_gap12: 0.05, frac_gap34: 0.1, acres: 5 }],
+        "LAND STATE all": [{ frac_gap12: 0.26, frac_gap34: 0.25, acres: 100 }],
+        "LAND STATE federal": [{ frac_gap12: 0.2, frac_gap34: 0.15, acres: 100 }],
+        "HABITAT COUNTY '06037'": [{ feature: 'cwhr:52', pct: 9 }],
+        'HABITAT STATE': [{ feature: 'cwhr:52', pct: 15 }],
+    };
+    async function make() {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText: refFetch });
+        const params = new ParamBus([manager]);
+        const query = vi.fn(async (sql) => answers[sql] || []);
+        const report = new Report({ spec, query, params, pane });
+        await report.start();
+        return { spec, query, report, params };
+    }
+    const settle = () => new Promise(r => setTimeout(r, 0));
+    const figText = (i) => pane.querySelectorAll('.report-card')[i].textContent;
+
+    it('reads a subject reference and a values reference, and refuses one with neither', async () => {
+        const { spec } = await make();
+        expect(spec.references.map(r => [r.id, r.kind])).toEqual([['state', 'subject'], ['report', 'values']]);
+        expect(spec.references[1]).toMatchObject({ citation: 'The 2025 assessment', url: 'https://report.test/report.pdf' });
+        await expect(loadReport({ references: [{ id: 'x' }] }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/needs "subject" or "values"/);
+        await expect(loadReport({ references: [{ id: 'x', subject: 'region' }] }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/no region/);
+    });
+
+    it('finds a value by path, filling {field} from the subject\'s row', () => {
+        expect(valueAt(reportValues, 'land.frac_gap12')).toBe(0.261);
+        expect(valueAt(reportValues, 'features.{feature}.pct', { feature: 'cwhr:52' })).toBe(14);
+        expect(valueAt(reportValues, 'features.{feature}.pct', {})).toBeUndefined();
+        expect(valueAt(reportValues, 'land.nope')).toBeUndefined();
+    });
+
+    it('shows no subject reference on the region itself, and runs the region\'s queries beside a county\'s', async () => {
+        const { report, query } = await make();
+        await settle();
+        expect(figText(0)).not.toMatch(/California:/);
+        expect(figText(0)).toMatch(/Report: 26%/);
+        report.choose('06037', { kind: 'county' });
+        await settle(); await settle();
+        expect(query.mock.calls.map(c => c[0])).toContain("LAND STATE all");
+        // the region's habitat query runs only for cards that show the region
+        expect(query.mock.calls.filter(c => c[0] === 'HABITAT STATE')).toHaveLength(1);
+        expect(figText(0)).toMatch(/10%.*California: 26%.*Report: 26%/);
+        expect(figText(1)).not.toMatch(/California/);
+        expect(figText(3)).toMatch(/Report: 14/);
+    });
+
+    it('draws a bar row for the subject and each reference', async () => {
+        const { report } = await make();
+        report.choose('06037', { kind: 'county' });
+        await settle(); await settle();
+        const labels = [...pane.querySelectorAll('.report-card')[2].querySelectorAll('text')].map(t => t.textContent);
+        expect(labels).toEqual(expect.arrayContaining(['Los Angeles County', 'California', 'Report (2025)']));
+    });
+
+    it('keeps a reference off a view whose when it does not match, and re-runs the region\'s query with the controls', async () => {
+        const { report, params, query } = await make();
+        report.choose('06037', { kind: 'county' });
+        await settle(); await settle();
+        params.set('manager', 'federal');
+        await settle(); await settle();
+        expect(query.mock.calls.map(c => c[0])).toContain("LAND STATE federal");
+        expect(figText(0)).toMatch(/5%.*California: 20%/);
+        expect(figText(0)).not.toMatch(/Report:/);
+    });
+
+    it('gives the agent the reference values beside a number', async () => {
+        const { report } = await make();
+        report.choose('06037', { kind: 'county' });
+        await settle(); await settle();
+        const v = report.describe().sections[0].values[0];
+        expect(v).toEqual({ label: 'In 30x30', value: 0.1, references: [{ label: 'California', value: 0.26 }, { label: 'Report', value: 0.261 }] });
     });
 });

@@ -56,7 +56,65 @@ export async function loadReport(config, { base, fetchText }) {
         }
         sections.push(await loadSection(spec, at, fetchText));
     }
-    return { tokens, subject, sections };
+    const references = await loadReferences(config.references, subject, base, fetchText);
+    return { tokens, subject, sections, references };
+}
+
+/**
+ * What the subject's numbers are shown beside (docs/design/v5-subjects.md).
+ * A subject reference (`"subject": "region"`) runs the sections' queries
+ * over the region; a values reference reads published numbers from a JSON
+ * file (`"values": "data/report.json"` or `{ "file": … }`), which cards pick
+ * by a path.
+ */
+async function loadReferences(list, subject, base, fetchText) {
+    const out = [];
+    for (const r of [].concat(list || [])) {
+        if (!r || !/^\w+$/.test(String(r.id ?? ''))) throw new Error('Every reference needs an id of letters, digits and _.');
+        if (out.some(x => x.id === r.id)) throw new Error(`Two references have the id "${r.id}".`);
+        const ref = {
+            id: String(r.id),
+            label: r.label || String(r.id),
+            chart_label: r.chart_label || null,
+            title: r.title || null,
+            citation: r.citation || null,
+            url: r.url || null,
+            when: r.when || null,
+        };
+        if (r.subject != null) {
+            if (r.subject !== REGION) throw new Error(`Reference "${r.id}" names subject "${r.subject}"; a subject reference is the region ("region").`);
+            if (!subject?.region) throw new Error(`Reference "${r.id}" is the region, and the subject has no region.`);
+            out.push({ ...ref, kind: 'subject', subject: REGION });
+        } else if (r.values != null) {
+            const file = typeof r.values === 'string' ? r.values : r.values.file;
+            if (typeof file !== 'string') throw new Error(`Reference "${r.id}" needs "values" as a file.`);
+            const values = JSON.parse(await fetchText(new URL(file, base).href));
+            out.push({ ...ref, kind: 'values', values, url: ref.url || values.url || null, citation: ref.citation || values.source || null });
+        } else {
+            throw new Error(`Reference "${r.id}" needs "subject" or "values".`);
+        }
+    }
+    return out;
+}
+
+/**
+ * A value at a path in a values reference: "land.frac_gap12", with {field}
+ * filled from the subject's row ("features.{feature}.pct"). Undefined where
+ * the path leads nowhere.
+ */
+export function valueAt(values, path, row = {}) {
+    let missing = false;
+    const filled = String(path).replace(/\{(\w+)\}/g, (m, k) => {
+        if (row?.[k] == null) { missing = true; return m; }
+        return String(row[k]);
+    });
+    if (missing) return undefined;
+    let v = values;
+    for (const part of filled.split('.')) {
+        if (v == null || typeof v !== 'object' || !Object.prototype.hasOwnProperty.call(v, part)) return undefined;
+        v = v[part];
+    }
+    return v;
 }
 
 /** The kind id the region has, in links, tokens and `when`. */
