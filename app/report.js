@@ -58,7 +58,7 @@ export class Report {
         this._resultListeners = new Set();
         this._pending = null;
         this.doc = pane.ownerDocument;
-        this._build(title || spec.subject?.label || 'Report');
+        this._build(title || 'Report');
         params?.subscribe?.((changed) => {
             this._onTokens(changed);
             // a control's value may show or hide sections and cards
@@ -441,6 +441,9 @@ export class Report {
         this.body = body;
 
         if (this.spec.subject) {
+            // The picker has a section of its own, before Settings, so the
+            // reader picks an area and then narrows it with the controls.
+            const { body: subjectBody } = panelSection(this.pane, SECTION.SUBJECT, { title: this.spec.subject.label, className: 'report-subject-section' });
             const subj = this.spec.subject;
             const picker = doc.createElement('div');
             picker.className = 'report-picker';
@@ -499,7 +502,8 @@ export class Report {
             this.hint = doc.createElement('p');
             this.hint.className = 'report-hint';
             picker.appendChild(this.hint);
-            body.appendChild(picker);
+            subjectBody.appendChild(picker);
+            this.picker = picker;
 
             this.heading = doc.createElement('h4');
             this.heading.className = 'report-subject';
@@ -600,8 +604,7 @@ export class Report {
         for (const [id, b] of this.kindButtons || []) b.setAttribute('aria-checked', String(id === this.kind));
         const k = this.kindOf(this.kind);
         const entry = k ? this.lists.get(k.id) : null;
-        const picker = this.section.querySelector('.report-picker');
-        picker?.setAttribute('aria-busy', String(Boolean(entry && !entry.done)));
+        this.picker?.setAttribute('aria-busy', String(Boolean(entry && !entry.done)));
         if (this.input) {
             const searchable = Boolean(k && (k.pick.includes('list') || k.pick.includes('search')));
             this.input.hidden = !searchable;

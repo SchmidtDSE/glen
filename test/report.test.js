@@ -12,6 +12,7 @@ import { Report, article } from '../app/report.js';
 import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue } from '../core/report.js';
 import { boundaryLayers, selectedFilter, boundaryIds } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
+import { panelSection, SECTION } from '../app/panel-sections.js';
 
 const files = {
     'https://app.test/sql/list.sql': "SELECT id, name FROM sites",
@@ -318,6 +319,13 @@ describe('kinds of subject and the region', () => {
         await expect(loadReport({ subject: { kinds: [{ id: 'x' }] } }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/kind "x" needs a list/);
         await expect(loadReport({ subject: { region: { label: 'CA' }, kinds: [{ id: 'x', list: 'L' }] } }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/region needs a cells/);
         await expect(loadReport({ subject: { kinds: [{ id: 'region', list: 'L' }] } }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/other than "region"/);
+    });
+
+    it('puts the picker in a section of its own, before Settings and the report', async () => {
+        panelSection(pane, SECTION.SETTINGS, { title: 'Settings' });
+        await make();
+        expect([...pane.querySelectorAll('[data-section]')].map(e => e.dataset.section)).toEqual(['subject', 'settings', 'report']);
+        expect(pane.querySelector('[data-section=subject] .report-kinds')).not.toBeNull();
     });
 
     it('reads a subject of one kind as before', async () => {
