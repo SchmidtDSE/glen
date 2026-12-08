@@ -723,10 +723,10 @@ h3.section-title {
 
 /* ── Views (SchmidtDSE/glen#562, SchmidtDSE/glen#572) ──────────────────
    Each view shows only its own sections (VIEWS in panel-sections.js): the
-   Layers tab the Basemap and Layers sections, the Report tab Settings, the
-   app's report and Charts, the Table tab the ranked table. */
+   Layers tab the Basemap and Layers sections, the Report tab the subject,
+   Settings, the app's report and Charts, the Table tab the ranked table. */
 [data-view="layers"] > .panel-section:not([data-section="map"], [data-section="layers"]),
-[data-view="report"] > .panel-section:not([data-section="settings"], [data-section="report"], [data-section="charts"]),
+[data-view="report"] > .panel-section:not([data-section="subject"], [data-section="settings"], [data-section="report"], [data-section="charts"]),
 [data-view="table"] > .panel-section:not([data-section="table"]) {
     display: none;
 }
@@ -1378,7 +1378,9 @@ details.layer-group:not([open]) .layer-group-title::before {
 .param-controls,
 .chart-cards,
 .chart-dialog,
-.layer-controls {
+.layer-controls,
+.report-section,
+.report-subject-section {
     --primary: var(--control-bg);
     --on-primary: var(--control-fg);
     --primary-wash: var(--chrome-accent-wash);
@@ -2284,18 +2286,8 @@ body.theme-dark .app-header-logo--dark {
 }
 
 /* ── Report: an app's subject and sections of cards (SchmidtDSE/glen#572) ──
-   app/report.js. The section uses the chart cards' colour tokens. */
-.report-section {
-    --primary: var(--control-bg);
-    --card-bg: var(--chrome-bg-raised);
-    --text: var(--panel-fg);
-    --text-2: var(--panel-fg-muted);
-    --text-3: var(--panel-fg-faint);
-    --line: var(--chrome-line);
-    --line-strong: var(--panel-line);
-    --grid: var(--chrome-line);
-    color: var(--text);
-}
+   app/report.js. The report and its subject picker use the chart cards' colour
+   tokens (with Settings', above). */
 .report-picker {
     display: grid;
     gap: 4px;

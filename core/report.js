@@ -239,7 +239,7 @@ export function createReportExport(ctx, report, {
     return {
         async sections() {
             const { reportTurns, figureCss } = await load();
-            const turns = reportTurns(report, { table: ctx.table || null, opening: { appTitle: (typeof document !== 'undefined' && document.title) || '', url: (typeof location !== 'undefined' && location.href) || '' } });
+            const turns = reportTurns(report, { table: ctx.table || null, opening: { appTitle: appName(ctx), url: (typeof location !== 'undefined' && location.href) || '' } });
             cssText ??= await fetchCss(cssUrl).catch(() => '');
             // custom cards' own styles go in whole, as their classes are theirs
             const own = [...(ctx.reportExtensions?.cards.values() || [])].map(d => d.css || '').filter(Boolean).join('\n');
@@ -248,6 +248,12 @@ export function createReportExport(ctx, report, {
         },
         css: () => css,
     };
+}
+
+/** The app's name: its header's title, else the page's. */
+function appName(ctx) {
+    const h = ctx.config?.header;
+    return (h && typeof h === 'object' && h.title) || (typeof document !== 'undefined' && document.title) || '';
 }
 
 /** Save report, in the Report tab: the report as an HTML document, with no chat. */
@@ -270,7 +276,7 @@ function mountReportExport(ctx, report) {
                 config: ctx.config,
                 mapManager: ctx.map,
                 catalog: ctx.catalog,
-                appTitle: document.title || 'GLEN',
+                appTitle: appName(ctx) || 'GLEN',
                 appUrl: window.location.href,
                 version: ctx.version,
                 extraCss: ctx.reportExport.css(),
