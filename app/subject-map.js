@@ -13,24 +13,40 @@
 export const BOUNDARY_SOURCE = 'report-subjects';
 export const BOUNDARY_LAYERS = { fill: 'report-subjects-fill', line: 'report-subjects-line', selected: 'report-subjects-selected' };
 
+/**
+ * The source and layer ids of one kind's outlines. The first kind keeps the
+ * plain ids, which the Table tab colours; another kind's carry its id.
+ */
+export function boundaryIds(key = null) {
+    if (!key) return { source: BOUNDARY_SOURCE, layers: BOUNDARY_LAYERS };
+    const p = `${BOUNDARY_SOURCE}-${key}`;
+    return { source: p, layers: { fill: `${p}-fill`, line: `${p}-line`, selected: `${p}-selected` } };
+}
+
 const DEFAULT_STYLE = { line: '#7cc4f0', line_opacity: 0.5, selected: '#ff8a3d', selected_width: 1.6 };
 
 /** The layers that draw a boundary, for MapLibre's addLayer. */
-export function boundaryLayers(boundary) {
+export function boundaryLayers(boundary, key = null) {
+    const { source, layers: ids } = boundaryIds(key);
     const st = { ...DEFAULT_STYLE, ...(boundary.style || {}) };
-    const base = { source: BOUNDARY_SOURCE, 'source-layer': boundary.source_layer };
+    const base = { source, 'source-layer': boundary.source_layer };
     const none = ['==', ['to-string', ['get', boundary.id_prop]], ''];
+    // A boundary may keep only some of its tile's features, as a county
+    // layer of the whole country keeps one state's.
+    const keep = boundary.filter || null;
+    const all = (f) => (keep ? (f ? ['all', keep, f] : keep) : f);
     return [
         // Clicks land on the fill, which is all but invisible.
-        { id: BOUNDARY_LAYERS.fill, type: 'fill', ...base, paint: { 'fill-color': st.line, 'fill-opacity': 0.01 } },
-        { id: BOUNDARY_LAYERS.line, type: 'line', ...base, paint: { 'line-color': st.line, 'line-opacity': st.line_opacity, 'line-width': 0.8 } },
-        { id: BOUNDARY_LAYERS.selected, type: 'line', ...base, filter: none, paint: { 'line-color': st.selected, 'line-width': st.selected_width } },
+        { id: ids.fill, type: 'fill', ...base, ...(keep && { filter: keep }), paint: { 'fill-color': st.line, 'fill-opacity': 0.01 } },
+        { id: ids.line, type: 'line', ...base, ...(keep && { filter: keep }), paint: { 'line-color': st.line, 'line-opacity': st.line_opacity, 'line-width': 0.8 } },
+        { id: ids.selected, type: 'line', ...base, filter: all(none), paint: { 'line-color': st.selected, 'line-width': st.selected_width } },
     ];
 }
 
 /** The filter that draws only the subject with this id. */
 export function selectedFilter(boundary, id) {
-    return ['==', ['to-string', ['get', boundary.id_prop]], id == null ? '' : String(id)];
+    const one = ['==', ['to-string', ['get', boundary.id_prop]], id == null ? '' : String(id)];
+    return boundary.filter ? ['all', boundary.filter, one] : one;
 }
 
 /**
@@ -40,24 +56,31 @@ export function selectedFilter(boundary, id) {
  * @param {Object} boundary - subject.boundary
  * @param {Object} opts
  * @param {(ids: string[]) => void} [opts.onPick]
- * @returns {{select: (id: string|null) => void}}
+ * @param {string|null} [opts.key] - the kind, for a subject with several (boundaryIds)
+ * @returns {{select: (id: string|null) => void, show: (on: boolean) => void}}
  */
-export function addSubjectBoundary(map, boundary, { onPick } = {}) {
+export function addSubjectBoundary(map, boundary, { onPick, key = null } = {}) {
+    const { source, layers: ids } = boundaryIds(key);
     const url = String(boundary.url);
-    map.addSource(BOUNDARY_SOURCE, { type: 'vector', url: url.startsWith('pmtiles://') ? url : `pmtiles://${url}` });
-    for (const layer of boundaryLayers(boundary)) map.addLayer(layer);
+    map.addSource(source, { type: 'vector', url: url.startsWith('pmtiles://') ? url : `pmtiles://${url}` });
+    for (const layer of boundaryLayers(boundary, key)) map.addLayer(layer);
 
     if (onPick) {
-        map.on('click', BOUNDARY_LAYERS.fill, (e) => {
-            const ids = [...new Set((e.features || []).map(f => f.properties?.[boundary.id_prop]).filter(v => v != null).map(String))];
-            if (ids.length) onPick(ids);
+        map.on('click', ids.fill, (e) => {
+            const found = [...new Set((e.features || []).map(f => f.properties?.[boundary.id_prop]).filter(v => v != null).map(String))];
+            if (found.length) onPick(found);
         });
-        map.on('mouseenter', BOUNDARY_LAYERS.fill, () => { map.getCanvas().style.cursor = 'pointer'; });
-        map.on('mouseleave', BOUNDARY_LAYERS.fill, () => { map.getCanvas().style.cursor = ''; });
+        map.on('mouseenter', ids.fill, () => { map.getCanvas().style.cursor = 'pointer'; });
+        map.on('mouseleave', ids.fill, () => { map.getCanvas().style.cursor = ''; });
     }
     return {
         select(id) {
-            if (map.getLayer(BOUNDARY_LAYERS.selected)) map.setFilter(BOUNDARY_LAYERS.selected, selectedFilter(boundary, id));
+            if (map.getLayer(ids.selected)) map.setFilter(ids.selected, selectedFilter(boundary, id));
+        },
+        show(on) {
+            for (const id of Object.values(ids)) {
+                if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+            }
         },
     };
 }

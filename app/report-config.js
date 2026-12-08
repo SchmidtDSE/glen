@@ -45,21 +45,7 @@ export async function loadReport(config, { base, fetchText }) {
         tokens[k] = await textOf(v, base, fetchText);
     }
 
-    let subject = null;
-    if (config.subject) {
-        const s = config.subject;
-        subject = {
-            label: s.label || 'Subject',
-            plural: s.plural || s.label || 'Subjects',
-            pick: [].concat(s.pick || ['list']),
-            list: await textOf(s.list, base, fetchText),
-            cells: s.cells ? await textOf(s.cells, base, fetchText) : null,
-            boundary: s.boundary || null,
-            default: s.default ?? null,
-            hint: s.hint || null,
-        };
-        if (!subject.list) throw new Error('subject needs a list query (id, name and a bounding box).');
-    }
+    const subject = config.subject ? await loadSubject(config.subject, base, fetchText) : null;
 
     const sections = [];
     for (const entry of config.sections || []) {
@@ -71,6 +57,86 @@ export async function loadReport(config, { base, fetchText }) {
         sections.push(await loadSection(spec, at, fetchText));
     }
     return { tokens, subject, sections };
+}
+
+/** The kind id the region has, in links, tokens and `when`. */
+export const REGION = 'region';
+
+/**
+ * A subject's kinds and its region (SchmidtDSE/glen#572,
+ * docs/design/v5-subjects.md). A subject written as one kind (a `list` and no
+ * `kinds`) is a subject with that one kind and no region. The subject's own
+ * label, plural, list, cells and boundary are its first kind's, for what reads
+ * one list (the Table tab, the peers queries).
+ */
+async function loadSubject(s, base, fetchText) {
+    const one = !Array.isArray(s.kinds);
+    const entries = one ? [{ ...s, id: s.id || 'subject', singular: s.label, label: s.plural || s.label }] : s.kinds;
+    const kinds = [];
+    for (const [i, k] of entries.entries()) {
+        const id = String(k?.id || '');
+        if (!/^[\w-]+$/.test(id) || id === REGION) throw new Error(`Subject kind ${i + 1} needs an id of letters, digits, - and _, other than "${REGION}".`);
+        if (kinds.some(x => x.id === id)) throw new Error(`Two subject kinds have the id "${id}".`);
+        const singular = k.singular || k.label || 'Subject';
+        const kind = {
+            id,
+            label: k.label || singular,
+            singular,
+            plural: k.plural || k.label || singular,
+            pick: [].concat(k.pick || s.pick || ['list']),
+            list: await textOf(k.list, base, fetchText),
+            cells: k.cells ? await textOf(k.cells, base, fetchText) : null,
+            boundary: k.boundary || null,
+            hint: k.hint || null,
+        };
+        if (!kind.list) throw new Error(one ? 'subject needs a list query (id, name and a bounding box).' : `Subject kind "${id}" needs a list query (id, name and a bounding box).`);
+        kinds.push(kind);
+    }
+    if (!kinds.length) throw new Error('subject needs a list query, or kinds.');
+    let region = null;
+    if (s.region) {
+        const r = s.region;
+        if (!r.cells) throw new Error('The subject\'s region needs a cells query.');
+        region = {
+            id: String(r.id || REGION),
+            name: String(r.label || r.name || 'All'),
+            kind_label: r.kind_label || null,
+            cells: await textOf(r.cells, base, fetchText),
+        };
+    }
+    const first = kinds[0];
+    return {
+        label: one ? first.singular : (s.label || 'Area'),
+        plural: one ? first.plural : (s.plural || s.label || 'Areas'),
+        kinds,
+        region,
+        pick: first.pick,
+        list: first.list,
+        cells: first.cells,
+        boundary: first.boundary,
+        default: s.default ?? null,
+        hint: s.hint || null,
+    };
+}
+
+/**
+ * A subject's row for its region: what the report shows when no area is
+ * chosen.
+ */
+export function regionRow(region) {
+    return region ? { id: region.id, name: region.name, kind: REGION } : null;
+}
+
+/**
+ * A link's or a tool's subject, as `kind:id`, `region`, or a bare id or name.
+ * @returns {{kind: string|null, text: string}}
+ */
+export function parseSubjectRef(value, kinds = []) {
+    const v = String(value ?? '').trim();
+    if (v === REGION) return { kind: REGION, text: '' };
+    const i = v.indexOf(':');
+    if (i > 0 && kinds.some(k => k.id === v.slice(0, i))) return { kind: v.slice(0, i), text: v.slice(i + 1) };
+    return { kind: null, text: v };
 }
 
 async function loadSection(spec, base, fetchText) {
@@ -143,9 +209,10 @@ export function tokensUsed(template, tokens) {
 }
 
 /**
- * The tokens a chosen subject gives: `ID`, `NAME`, `CELLS` (the subject's
- * cells query, when the app has one) and every other column of its list row
- * by its upper-cased name. Nothing when no subject is chosen.
+ * The tokens a chosen subject gives: `ID`, `NAME`, `KIND` (its kind's id, or
+ * `region`), `CELLS` (its kind's cells query, or the region's) and every other
+ * column of its list row by its upper-cased name. Nothing when no subject is
+ * chosen.
  *
  * @param {Object|null} row - the subject's list row
  * @param {string|null} cells - the cells query
@@ -158,6 +225,7 @@ export function subjectTokens(row, cells) {
     }
     out.ID = String(row.id);
     out.NAME = String(row.name ?? row.id);
+    if (row.kind != null) out.KIND = String(row.kind);
     if (cells) out.CELLS = cells;
     return out;
 }

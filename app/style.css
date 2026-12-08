@@ -2225,6 +2225,7 @@ body.theme-dark .app-header-logo--dark {
     gap: 4px;
     margin: 6px 0 10px;
 }
+.report-kinds { margin-bottom: 4px; }
 .report-picker-label {
     font-size: 12px;
     font-weight: 600;

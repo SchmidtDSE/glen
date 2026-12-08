@@ -14,14 +14,27 @@
  *   "sections": ["sections/protection.json", …],
  *   "tokens": { "SOURCE": "s3://…" }
  *
- * The link keeps the chosen subject (`?subject=<id>`).
+ * A subject may have kinds and a region (docs/design/v5-subjects.md):
+ *
+ *   "subject": {
+ *     "label": "Area",
+ *     "region": { "id": "CA", "label": "California", "cells": "SELECT DISTINCT h0, h8 FROM …" },
+ *     "kinds": [
+ *       { "id": "county", "label": "Counties", "singular": "County", "pick": ["map", "search"],
+ *         "list": "…", "cells": "… '{{ID}}'", "boundary": { … } },
+ *       …
+ *     ]
+ *   }
+ *
+ * The link keeps the chosen subject: `?subject=<id>` for a subject of one
+ * kind, `?subject=<kind>:<id>` for one of several, and nothing for the region.
  *
  * The export (glen-harness's) puts the chosen subject's sections and the
  * ranking before the chat's questions (app/report-export.js). An app with no
  * chat gets an Export report button of its own.
  */
 
-import { loadReport, subjectBounds } from '../app/report-config.js';
+import { loadReport, subjectBounds, REGION } from '../app/report-config.js';
 import { Report } from '../app/report.js';
 import { updateLink, linkParams } from '../app/link-state.js';
 import { ensurePanelActions } from '../app/panel-actions.js';
@@ -54,26 +67,45 @@ export function smallestSubject(subjects, ids) {
     return best;
 }
 
+/** The link's value for a subject: none for the region, `kind:id` among several kinds. */
+export function subjectLinkValue(report, row) {
+    if (!row || row.kind === REGION) return null;
+    const several = report.kinds.length > 1 || Boolean(report.spec.subject?.region);
+    return several ? `${row.kind}:${row.id}` : row.id;
+}
+
 /** The `choose_subject` tool. */
 export function createChooseSubjectTool(report) {
     const s = report.spec.subject;
     const label = s.label;
+    const kinds = report.kinds;
+    const several = kinds.length > 1 || Boolean(s.region);
+    const kindIds = [...(s.region ? [REGION] : []), ...kinds.map(k => k.id)];
+    const kindWords = [...(s.region ? [`${REGION} (${s.region.name})`] : []), ...kinds.map(k => `${k.id} (${k.plural})`)].join(', ');
     return {
         name: 'choose_subject',
         description: `Choose the ${label} the page reports on, by its name or id. ` +
+            (several ? `The kinds are ${kindWords}; without a kind every kind's list is searched. ` : '') +
+            (s.region ? `With no area chosen the page reports on ${s.region.name}. ` : '') +
             `Returns the ${label} and its numbers in each section, with percentiles among all ${s.plural} where the page ranks them. ` +
             `A name that matches several returns the candidates instead.`,
         inputSchema: {
             type: 'object',
-            properties: { subject: { type: 'string', description: `The ${label}'s name, part of its name, or its id.` } },
+            properties: {
+                subject: { type: 'string', description: `The ${label}'s name, part of its name, or its id.` },
+                ...(several && { kind: { type: 'string', enum: kindIds, description: `The kind of ${label} to search.` } }),
+            },
             required: ['subject'],
         },
-        async execute({ subject } = {}) {
-            const found = report.choose(subject, { source: 'agent' });
-            if (found.pending) return { success: false, error: `The list of ${s.plural} is still loading. Try again in a moment.` };
+        async execute({ subject, kind } = {}) {
+            if (kind && !kindIds.includes(kind)) return { success: false, error: `No kind "${kind}". Give one of ${kindIds.join(', ')}.` };
+            const found = report.choose(subject, { source: 'agent', kind: kind || null });
+            const words = kind && kind !== REGION ? report.kindOf(kind).plural : s.plural;
+            if (found.pending) return { success: false, error: `The list of ${words} is still loading. Try again in a moment.` };
             if (!found.row) {
                 if (!found.matches.length) return { success: false, error: `No ${label} matches "${subject}".` };
-                return { success: false, error: `"${subject}" matches several: ${found.matches.map(m => `${m.name} (${m.id})`).join('; ')}. Give one of these.` };
+                const kindOf = (m) => (several ? `, ${report.kindOf(m.kind)?.singular || m.kind}` : '');
+                return { success: false, error: `"${subject}" matches several: ${found.matches.map(m => `${m.name} (${m.id}${kindOf(m)})`).join('; ')}. Give one of these.` };
             }
             return { success: true, ...report.describe() };
         },
@@ -124,27 +156,37 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
 
     if (spec.subject) {
         ctx.tools.registerLocal(createChooseSubjectTool(report));
-        ctx.map?.addStateSection?.('subject', () => (report.current ? { id: report.current.id, name: report.current.name } : null));
-        let outline = null;
-        if (spec.subject.boundary && ctx.map?.map) {
+        ctx.map?.addStateSection?.('subject', () => (report.current ? { id: report.current.id, name: report.current.name, ...(report.current.kind && { kind: report.current.kind }) } : null));
+        // Each kind's outlines; only the kind on show is drawn and clickable.
+        const outlines = new Map();
+        const kinds = report.kinds.filter(k => k.boundary);
+        if (kinds.length && ctx.map?.map) {
             ctx.map.ready.then(async () => {
                 const { addSubjectBoundary } = await import('../app/subject-map.js');
-                outline = addSubjectBoundary(ctx.map.map, spec.subject.boundary, {
-                    onPick: (ids) => {
-                        const row = smallestSubject(report.subjects, ids);
-                        if (row) report.choose(row.id, { source: 'map' });
-                    },
-                });
-                outline.select(report.current?.id ?? null);
+                for (const k of kinds) {
+                    const o = addSubjectBoundary(ctx.map.map, k.boundary, {
+                        key: k === report.kinds[0] ? null : k.id,
+                        onPick: (ids) => {
+                            const row = smallestSubject(report.rowsOf(k.id), ids);
+                            if (row) report.choose(row.id, { kind: k.id, source: 'map' });
+                        },
+                    });
+                    o.show(report.kind === k.id);
+                    o.select(report.current?.kind === k.id ? report.current.id : null);
+                    outlines.set(k.id, o);
+                }
                 ctx.repaintTable?.();
             }).catch(err => console.error('[report] Subject outlines failed:', err));
         }
+        report.onKind((kind) => {
+            for (const [id, o] of outlines) o.show(id === kind);
+        });
         report.subscribe((row, { source }) => {
-            outline?.select(row?.id ?? null);
+            for (const [id, o] of outlines) o.select(row?.kind === id ? row.id : null);
             // A click on the map keeps the view; a link that gives one keeps it too.
             const keepView = source === 'map' || (source === 'start' && linkParams().has('map'));
             if (!keepView) fitMap(ctx.map?.map, row);
-            updateLink({ [SUBJECT_LINK_KEY]: row?.id ?? null });
+            updateLink({ [SUBJECT_LINK_KEY]: subjectLinkValue(report, row) });
         });
     }
     if (ctx.config.table && spec.sections.length) {

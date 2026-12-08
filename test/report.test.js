@@ -5,12 +5,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, subjectBounds,
+    loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, subjectBounds, parseSubjectRef,
 } from '../app/report-config.js';
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
-import { createChooseSubjectTool, smallestSubject, hasReportConfig } from '../core/report.js';
-import { boundaryLayers, selectedFilter } from '../app/subject-map.js';
+import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue } from '../core/report.js';
+import { boundaryLayers, selectedFilter, boundaryIds } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
 
 const files = {
@@ -280,5 +280,130 @@ describe('the subjects on the map', () => {
         expect(layers.map(l => l.type)).toEqual(['fill', 'line', 'line']);
         expect(layers.every(l => l['source-layer'] === 'ebsa')).toBe(true);
         expect(selectedFilter(boundary, 'WC_13')).toEqual(['==', ['to-string', ['get', 'GLOBAL_ID']], 'WC_13']);
+    });
+});
+
+describe('kinds of subject and the region', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+
+    const config = {
+        subject: {
+            label: 'Area',
+            region: { id: 'CA', label: 'California', cells: 'STATE CELLS' },
+            kinds: [
+                { id: 'county', label: 'Counties', singular: 'County', pick: ['map', 'search'], list: 'COUNTIES', cells: "COUNTY CELLS '{{ID}}'" },
+                { id: 'cd', label: 'Congressional', singular: 'Congressional district', list: 'CDS', cells: "CD CELLS '{{ID}}'" },
+            ],
+        },
+        sections: [{ id: 'land', queries: { land: 'LAND OF {{CELLS}} ({{KIND}})' }, cards: [{ type: 'number', query: 'land', field: 'n', label: 'Cells' }] }],
+    };
+    const rows = {
+        COUNTIES: [{ id: '06037', name: 'Los Angeles County' }, { id: '06019', name: 'Fresno County' }],
+        CDS: [{ id: '0601', name: 'Congressional District 1' }],
+    };
+    async function make() {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => rows[sql] || [{ n: 1 }]);
+        return { spec, query, report: new Report({ spec, query, pane }) };
+    }
+
+    it('reads the kinds and the region, and refuses a kind with no list or a region with no cells', async () => {
+        const { spec } = await make();
+        expect(spec.subject.kinds.map(k => [k.id, k.singular, k.plural])).toEqual([['county', 'County', 'Counties'], ['cd', 'Congressional district', 'Congressional']]);
+        expect(spec.subject.region).toMatchObject({ id: 'CA', name: 'California', cells: 'STATE CELLS' });
+        await expect(loadReport({ subject: { kinds: [{ id: 'x' }] } }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/kind "x" needs a list/);
+        await expect(loadReport({ subject: { region: { label: 'CA' }, kinds: [{ id: 'x', list: 'L' }] } }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/region needs a cells/);
+        await expect(loadReport({ subject: { kinds: [{ id: 'region', list: 'L' }] } }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/other than "region"/);
+    });
+
+    it('reads a subject of one kind as before', async () => {
+        const spec = await loadReport({ subject: { label: 'EBSA', plural: 'EBSAs', list: 'L', boundary: { url: 'u' } } }, { base: 'https://app.test/', fetchText });
+        expect(spec.subject).toMatchObject({ label: 'EBSA', plural: 'EBSAs', list: 'L', boundary: { url: 'u' }, region: null });
+        expect(spec.subject.kinds).toHaveLength(1);
+    });
+
+    it('opens on the region, with its cells, and loads no list until a kind is shown', async () => {
+        const { report, query } = await make();
+        await report.start();
+        expect(report.current).toEqual({ id: 'CA', name: 'California', kind: 'region' });
+        expect(query.mock.calls.map(c => c[0])).toEqual(['LAND OF STATE CELLS (region)']);
+        expect([...pane.querySelectorAll('.report-kind')].map(b => [b.textContent, b.getAttribute('aria-checked')]))
+            .toEqual([['California', 'true'], ['Counties', 'false'], ['Congressional', 'false']]);
+        expect(pane.querySelector('.report-picker-input').hidden).toBe(true);
+        expect(pane.querySelector('.report-subject').textContent).toBe('California');
+    });
+
+    it('shows a kind and keeps the region until an area of it is chosen', async () => {
+        const { report, query } = await make();
+        await report.start();
+        pane.querySelector('[data-kind=county]').click();
+        expect(report.kind).toBe('county');
+        expect(report.current.kind).toBe('region');
+        await vi.waitFor(() => expect(pane.querySelector('.report-picker-input').disabled).toBe(false));
+        const input = pane.querySelector('.report-picker-input');
+        expect(input.hidden).toBe(false);
+        expect(input.placeholder).toBe('Find a County');
+        expect([...pane.querySelectorAll('#report-picker-list option')].map(o => o.value)).toEqual(['Los Angeles County', 'Fresno County']);
+        input.value = 'Fresno County';
+        input.dispatchEvent(new Event('change'));
+        expect(report.current).toMatchObject({ id: '06019', kind: 'county' });
+        await vi.waitFor(() => expect(query).toHaveBeenCalledWith("LAND OF COUNTY CELLS '06019' (county)"));
+        input.value = '';
+        input.dispatchEvent(new Event('change'));
+        expect(report.current.kind).toBe('region');
+    });
+
+    it('chooses by kind:id, searches every kind without one, and goes back to the region by name', async () => {
+        const { report } = await make();
+        await report.start();
+        expect(report.choose('cd:0601').pending).toBe(true);
+        await vi.waitFor(() => expect(report.current).toMatchObject({ id: '0601', kind: 'cd' }));
+        expect(report.kind).toBe('cd');
+        expect(report.choose('fresno').row).toBeNull(); // the county list has not loaded
+        await vi.waitFor(() => expect(report.current).toMatchObject({ id: '06019', kind: 'county' }));
+        expect(report.choose('california').row.kind).toBe('region');
+        expect(report.kind).toBe('region');
+    });
+
+    it('starts on a subject from the link', async () => {
+        const { report } = await make();
+        await report.start({ initial: 'county:06037' });
+        expect(report.current).toMatchObject({ id: '06037', name: 'Los Angeles County', kind: 'county' });
+        expect(report.kind).toBe('county');
+    });
+
+    it('writes the link as kind:id, and nothing for the region or a subject of one kind', async () => {
+        const { report } = await make();
+        expect(subjectLinkValue(report, { id: '06037', kind: 'county' })).toBe('county:06037');
+        expect(subjectLinkValue(report, { id: 'CA', kind: 'region' })).toBeNull();
+        expect(parseSubjectRef('county:06037', report.kinds)).toEqual({ kind: 'county', text: '06037' });
+        expect(parseSubjectRef('Napa: the valley', report.kinds)).toEqual({ kind: null, text: 'Napa: the valley' });
+        expect(parseSubjectRef('region')).toEqual({ kind: 'region', text: '' });
+    });
+
+    it('lets the agent choose by kind, and names the kinds and the region', async () => {
+        const { report } = await make();
+        await report.start();
+        const tool = createChooseSubjectTool(report);
+        expect(tool.inputSchema.properties.kind.enum).toEqual(['region', 'county', 'cd']);
+        expect(tool.description).toMatch(/With no area chosen the page reports on California/);
+        expect((await tool.execute({ subject: 'Fresno', kind: 'county' })).pending).toBeUndefined();
+        await vi.waitFor(() => expect(report.current?.id).toBe('06019'));
+        const res = await tool.execute({ subject: 'Fresno', kind: 'county' });
+        expect(res).toMatchObject({ success: true, id: '06019', kind: 'County' });
+        expect((await tool.execute({ subject: 'x', kind: 'state' })).error).toMatch(/No kind "state"/);
+    });
+
+    it("draws each kind's outlines under ids of its own, keeping a boundary's filter", () => {
+        const b = { url: 'u', source_layer: 'county', id_prop: 'GEOID', filter: ['==', ['get', 'STATEFP'], '06'] };
+        expect(boundaryIds('cd').layers.fill).toBe('report-subjects-cd-fill');
+        expect(boundaryIds().layers.fill).toBe('report-subjects-fill');
+        const layers = boundaryLayers(b, 'county');
+        expect(layers[0]).toMatchObject({ id: 'report-subjects-county-fill', source: 'report-subjects-county', filter: b.filter });
+        expect(selectedFilter(b, '06037')).toEqual(['all', b.filter, ['==', ['to-string', ['get', 'GEOID']], '06037']]);
     });
 });

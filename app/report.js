@@ -3,6 +3,10 @@
  * docs/design/v5-blocks.md): a subject the reader chooses, and sections of
  * cards over the sections' queries.
  *
+ * A subject has kinds, each with its own list, and may have a region, which
+ * is the subject whenever no area is chosen (docs/design/v5-subjects.md).
+ * A kind's list loads when the reader or the agent first needs it.
+ *
  * A query marked `peers` returns every subject's rows with an `id` column. It
  * runs once, before a subject is chosen, and a subject's cards show the rows
  * whose id is the subject's, so choosing another subject re-runs nothing.
@@ -17,7 +21,7 @@
 
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand } from './params.js';
-import { resolveTokens, tokensUsed, subjectTokens, findSubject } from './report-config.js';
+import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, REGION } from './report-config.js';
 import { renderCard } from './report-cards.js';
 import { escapeHtml } from './chart-format.js';
 
@@ -33,17 +37,21 @@ export class Report {
      * @param {string} [opts.title] - the section's heading
      */
     constructor({ spec, query, params = null, pane, title }) {
-        this.spec = spec;
+        // A subject written as one kind, as loadReport() gave before kinds.
+        this.spec = spec.subject && !spec.subject.kinds
+            ? { ...spec, subject: { ...spec.subject, kinds: [{ id: 'subject', label: spec.subject.plural || spec.subject.label, singular: spec.subject.label, plural: spec.subject.plural || spec.subject.label, pick: [].concat(spec.subject.pick || ['list']), list: spec.subject.list, cells: spec.subject.cells || null, boundary: spec.subject.boundary || null, hint: spec.subject.hint || null }], region: null } }
+            : spec;
         this.query = query;
         this.params = params;
         this.pane = pane;
-        this.subjects = [];
+        this.lists = new Map();
         this.current = null;
-        this.listError = null;
+        this.kind = null;
         this.results = new Map();
         this._listeners = new Set();
+        this._kindListeners = new Set();
         this._resultListeners = new Set();
-        this._waitingFor = null;
+        this._pending = null;
         this.doc = pane.ownerDocument;
         this._build(title || spec.subject?.label || 'Report');
         params?.subscribe?.((changed) => this._onTokens(changed));
@@ -53,6 +61,44 @@ export class Report {
     subscribe(fn) {
         this._listeners.add(fn);
         return () => this._listeners.delete(fn);
+    }
+
+    /** onKind(fn) → unsubscribe; fn(kind id) when the reader picks a kind of subject. */
+    onKind(fn) {
+        this._kindListeners.add(fn);
+        return () => this._kindListeners.delete(fn);
+    }
+
+    /** The subject's kinds, or none. */
+    get kinds() {
+        return this.spec.subject?.kinds || [];
+    }
+
+    /** A kind by its id. */
+    kindOf(id) {
+        return this.kinds.find(k => k.id === id) || null;
+    }
+
+    /** The rows of a kind's list, each with its kind; empty until it loads. */
+    rowsOf(kind) {
+        return this.lists.get(kind)?.rows || [];
+    }
+
+    /** The first kind's rows: the subjects the Table tab ranks. */
+    get subjects() {
+        return this.kinds.length ? this.rowsOf(this.kinds[0].id) : [];
+    }
+
+    /** Why the first kind's list did not load, or null. */
+    get listError() {
+        return this.kinds.length ? (this.lists.get(this.kinds[0].id)?.error || null) : null;
+    }
+
+    /** The cells query of a subject: its kind's, or the region's. */
+    _cellsFor(row) {
+        if (!row) return null;
+        if (row.kind === REGION) return this.spec.subject?.region?.cells || null;
+        return this.kindOf(row.kind)?.cells || null;
     }
 
     /** onResults(fn) → unsubscribe; fn() when the list or a query's rows arrive. */
@@ -76,72 +122,161 @@ export class Report {
         return {
             ...this.spec.tokens,
             ...(this.params?.tokens?.() || {}),
-            ...subjectTokens(this.current, this.spec.subject?.cells),
+            ...subjectTokens(this.current, this._cellsFor(this.current)),
         };
     }
 
     /** Whether a query waits for a subject: it uses a token only a subject gives. */
     needsSubject(q) {
         const bound = { ...this.spec.tokens, ...(this.params?.tokens?.() || {}) };
-        const raw = { ...bound, ...(this.spec.subject?.cells && { CELLS: this.spec.subject.cells }) };
+        const cells = this.spec.subject?.cells || this.spec.subject?.region?.cells;
+        const raw = { ...bound, ...(cells && { CELLS: cells }) };
         return [...tokensUsed(q.sql, raw)].some(k => !(k in bound));
     }
 
     /**
-     * Load the subject list and run the queries that need no subject. Choose
-     * `initial` (an id or name) once the list is in, else the config's default.
+     * Load the list of the kind on show and run the queries that need no
+     * subject. Choose `initial` (`kind:id`, an id or a name) once its list is
+     * in, else the config's default; with a region and neither, the region.
      */
     async start({ initial = null } = {}) {
-        if (!this.spec.subject) {
+        const subj = this.spec.subject;
+        if (!subj) {
             this._runAll();
             return;
         }
-        this._setListBusy(true);
+        const ref = initial ? parseSubjectRef(initial, this.kinds) : null;
+        const region = regionRow(subj.region);
+        if (region) this.current = region;
+        const kind = ref?.kind || (region ? REGION : this.kinds[0].id);
         // The list is asked for first, so it is not queued behind the sections.
-        let listP;
-        try {
-            listP = this.query(expand(this.spec.subject.list, this.tokens(), 'the subject list'));
-        } catch (err) {
-            listP = Promise.reject(err);
-        }
+        this._selectKind(kind, { notify: false });
+        if (region) this._showSubject();
         this._runAll();
-        try {
-            const rows = await listP;
-            this.subjects = rows.map(r => ({ ...r, id: String(r.id), name: String(r.name ?? r.id) }));
-        } catch (err) {
-            this.listError = err.message;
-            console.error('[report] Subject list failed:', err);
-        }
-        this._setListBusy(false);
-        this._fillPicker();
-        this._resultsChanged();
-        const want = initial ?? this._waitingFor ?? this.spec.subject.default;
-        if (want != null) this.choose(want, { source: 'start' });
+        this._renderAll();
+        if (region) this._notify('start');
+        const want = ref && (ref.text || ref.kind === REGION) ? ref : (this._pending || (subj.default != null ? parseSubjectRef(subj.default, this.kinds) : null));
+        this._pending = null;
+        this._started = true;
+        if (kind !== REGION) await this._loadList(kind);
+        if (want && !(want.kind === REGION && region)) this.choose(want.text, { kind: want.kind, source: want.source || 'start' });
     }
 
     /**
-     * Choose a subject by id or name.
-     * @returns {{row: Object|null, matches: Object[]}}
+     * Show a kind of subject: its list in the picker and its outlines on the
+     * map. The region shows itself; another kind keeps the subject on show
+     * until the reader picks one of its own.
      */
-    choose(text, { source = 'reader' } = {}) {
-        if (!this.subjects.length && !this.listError) {
-            // the list is still loading: choose when it arrives
-            this._waitingFor = text;
-            return { row: null, matches: [], pending: true };
-        }
-        const found = findSubject(this.subjects, text);
-        if (!found.row) return found;
-        if (this.current?.id !== found.row.id) {
-            this.current = found.row;
-            this._showSubject();
-            this._runAll();
-            this._renderAll();
-            if (source !== 'start') noteViewNews(this.pane, 'report');
-            for (const fn of [...this._listeners]) {
-                try { fn(this.current, { source }); } catch (err) { console.error('[report] listener failed:', err); }
+    setKind(kind, { source = 'reader' } = {}) {
+        if (kind !== REGION && !this.kindOf(kind)) return false;
+        if (kind === REGION && !this.spec.subject?.region) return false;
+        this._selectKind(kind);
+        if (kind === REGION && this.current?.kind !== REGION) this._setCurrent(regionRow(this.spec.subject.region), source);
+        return true;
+    }
+
+    _selectKind(kind, { notify = true } = {}) {
+        this.kind = kind;
+        if (kind !== REGION) this._loadList(kind);
+        this._showKind();
+        if (notify) {
+            for (const fn of [...this._kindListeners]) {
+                try { fn(kind); } catch (err) { console.error('[report] kind listener failed:', err); }
             }
         }
+    }
+
+    /** Load a kind's list once; a choice waiting for it is made when it arrives. */
+    _loadList(kind) {
+        const have = this.lists.get(kind);
+        if (have) return have.promise;
+        const k = this.kindOf(kind);
+        const entry = { rows: [], error: null, done: false, promise: null };
+        this.lists.set(kind, entry);
+        let p;
+        try {
+            p = this.query(expand(k.list, this.tokens(), `the ${k.singular} list`));
+        } catch (err) {
+            p = Promise.reject(err);
+        }
+        this._showKind();
+        entry.promise = p.then(
+            rows => { entry.rows = rows.map(r => ({ ...r, id: String(r.id), name: String(r.name ?? r.id), kind })); },
+            err => { entry.error = err.message; console.error(`[report] The ${k.singular} list failed:`, err); },
+        ).then(() => {
+            entry.done = true;
+            this._showKind();
+            this._resultsChanged();
+            const w = this._pending;
+            if (w && this._listsFor(w.kind).every(x => this.lists.get(x.id)?.done)) {
+                this._pending = null;
+                this.choose(w.text, { kind: w.kind, source: w.source });
+            }
+        });
+        return entry.promise;
+    }
+
+    _listsFor(kind) {
+        return kind ? this.kinds.filter(k => k.id === kind) : this.kinds;
+    }
+
+    /**
+     * Choose a subject: by `kind:id`, or by id or name within `kind`, or in
+     * every kind's list when no kind is given. `region` (or the region's name)
+     * chooses the region.
+     * @returns {{row: Object|null, matches: Object[], pending?: boolean}}
+     */
+    choose(text, { source = 'reader', kind = null } = {}) {
+        const subj = this.spec.subject;
+        if (!subj) return { row: null, matches: [] };
+        if (!this._started) {
+            // before start(): chosen once the list is in, as the page's first subject
+            this._pending = { ...(kind ? { kind, text: String(text ?? '').trim() } : parseSubjectRef(text, this.kinds)), source: 'start' };
+            return { row: null, matches: [], pending: true };
+        }
+        const ref = kind ? { kind, text: String(text ?? '').trim() } : parseSubjectRef(text, this.kinds);
+        const region = regionRow(subj.region);
+        if (region && (ref.kind === REGION || (!ref.kind && ref.text && [region.id, region.name].some(v => v.toLowerCase() === ref.text.toLowerCase())))) {
+            if (this.kind !== REGION) this._selectKind(REGION);
+            this._setCurrent(region, source);
+            return { row: region, matches: [region] };
+        }
+        if (ref.kind && !this.kindOf(ref.kind)) return { row: null, matches: [] };
+        const kinds = this._listsFor(ref.kind);
+        const missing = kinds.filter(k => !this.lists.get(k.id)?.done);
+        if (missing.length) {
+            // a list is still loading: choose when it arrives
+            this._pending = { text: ref.text, kind: ref.kind, source };
+            for (const k of missing) this._loadList(k.id);
+            return { row: null, matches: [], pending: true };
+        }
+        const found = findSubject(kinds.flatMap(k => this.rowsOf(k.id)), ref.text);
+        if (!found.row) return found;
+        if (found.row.kind !== this.kind) this._selectKind(found.row.kind);
+        this._setCurrent(found.row, source);
         return found;
+    }
+
+    /** Back to the region, when there is one: what the page shows with no area chosen. */
+    clear({ source = 'reader' } = {}) {
+        const region = regionRow(this.spec.subject?.region);
+        if (region) this._setCurrent(region, source);
+    }
+
+    _setCurrent(row, source) {
+        if (this.current && this.current.kind === row.kind && this.current.id === row.id) return;
+        this.current = row;
+        this._showSubject();
+        this._runAll();
+        this._renderAll();
+        if (source !== 'start') noteViewNews(this.pane, 'report');
+        this._notify(source);
+    }
+
+    _notify(source) {
+        for (const fn of [...this._listeners]) {
+            try { fn(this.current, { source }); } catch (err) { console.error('[report] listener failed:', err); }
+        }
     }
 
     /**
@@ -150,7 +285,13 @@ export class Report {
      */
     describe() {
         if (!this.current) return null;
-        const out = { id: this.current.id, name: this.current.name, sections: [] };
+        const kind = this.current.kind === REGION ? null : this.kindOf(this.current.kind);
+        const out = {
+            id: this.current.id,
+            name: this.current.name,
+            ...(this.kinds.length > 1 || this.spec.subject?.region ? { kind: kind ? kind.singular : (this.spec.subject.region.kind_label || 'Region') } : {}),
+            sections: [],
+        };
         for (const section of this.spec.sections) {
             const values = [];
             let loading = false;
@@ -263,38 +404,64 @@ export class Report {
         this.body = body;
 
         if (this.spec.subject) {
-            const s = this.spec.subject;
+            const subj = this.spec.subject;
             const picker = doc.createElement('div');
             picker.className = 'report-picker';
-            const pick = new Set(s.pick);
-            if (pick.has('list') || pick.has('search')) {
+            // The kinds, and the region first, as buttons when there is a choice.
+            if (subj.region || this.kinds.length > 1) {
+                const row = doc.createElement('div');
+                row.className = 'seg report-kinds';
+                row.setAttribute('role', 'radiogroup');
+                row.setAttribute('aria-label', subj.label);
+                this.kindButtons = new Map();
+                const add = (id, text) => {
+                    const b = doc.createElement('button');
+                    b.type = 'button';
+                    b.className = 'report-kind';
+                    b.setAttribute('role', 'radio');
+                    b.dataset.kind = id;
+                    b.textContent = text;
+                    b.setAttribute('aria-checked', 'false');
+                    b.addEventListener('click', () => this.setKind(id));
+                    this.kindButtons.set(id, b);
+                    row.appendChild(b);
+                };
+                if (subj.region) add(REGION, subj.region.name);
+                for (const k of this.kinds) add(k.id, k.label);
+                picker.appendChild(row);
+            }
+            if (this.kinds.some(k => k.pick.includes('list') || k.pick.includes('search'))) {
                 const id = 'report-picker-input';
                 const label = doc.createElement('label');
                 label.className = 'report-picker-label visually-hidden';
                 label.htmlFor = id;
-                label.textContent = s.label;
                 const input = doc.createElement('input');
                 input.type = 'search';
                 input.id = id;
                 input.className = 'report-picker-input';
                 input.autocomplete = 'off';
-                input.placeholder = `Find ${article(s.label)} ${s.label}`;
                 input.setAttribute('list', 'report-picker-list');
                 const list = doc.createElement('datalist');
                 list.id = 'report-picker-list';
                 input.addEventListener('change', () => {
-                    const found = this.choose(input.value);
-                    input.setCustomValidity(found.row || found.pending || !input.value ? '' : `No ${s.label} is called that.`);
+                    if (!input.value.trim()) {
+                        this.clear();
+                        input.setCustomValidity('');
+                        return;
+                    }
+                    const k = this.kindOf(this.kind);
+                    const found = this.choose(input.value, { kind: k?.id || null });
+                    input.setCustomValidity(found.row || found.pending ? '' : `No ${k?.singular || subj.label} is called that.`);
                     input.reportValidity?.();
                 });
                 picker.append(label, input, list);
                 this.input = input;
+                this.inputLabel = label;
                 this.datalist = list;
             }
-            const hint = doc.createElement('p');
-            hint.className = 'report-hint';
-            hint.textContent = s.hint || (pick.has('map') ? `Or click ${article(s.label)} ${s.label} on the map.` : '');
-            if (hint.textContent) picker.appendChild(hint);
+            this.hint = doc.createElement('p');
+            this.hint.className = 'report-hint';
+            picker.appendChild(this.hint);
             body.appendChild(picker);
 
             this.heading = doc.createElement('h4');
@@ -389,31 +556,43 @@ export class Report {
         }
     }
 
-    _setListBusy(busy) {
+    /** The picker for the kind on show: its buttons, its list and its hint. */
+    _showKind() {
+        const subj = this.spec.subject;
+        if (!subj) return;
+        for (const [id, b] of this.kindButtons || []) b.setAttribute('aria-checked', String(id === this.kind));
+        const k = this.kindOf(this.kind);
+        const entry = k ? this.lists.get(k.id) : null;
+        const picker = this.section.querySelector('.report-picker');
+        picker?.setAttribute('aria-busy', String(Boolean(entry && !entry.done)));
         if (this.input) {
-            this.input.disabled = busy;
-            if (busy) this.input.placeholder = 'Loading the list…';
-            else this.input.placeholder = `Find ${article(this.spec.subject.label)} ${this.spec.subject.label}`;
+            const searchable = Boolean(k && (k.pick.includes('list') || k.pick.includes('search')));
+            this.input.hidden = !searchable;
+            this.inputLabel.textContent = k?.singular || subj.label;
+            if (searchable) {
+                if (entry?.error) {
+                    this.input.disabled = true;
+                    this.input.placeholder = 'The list did not load';
+                } else {
+                    this.input.disabled = !entry?.done;
+                    this.input.placeholder = entry?.done ? `Find ${article(k.singular)} ${k.singular}` : 'Loading the list…';
+                }
+                this.datalist.replaceChildren(...(entry?.rows || []).map(r => {
+                    const o = this.doc.createElement('option');
+                    o.value = r.name;
+                    return o;
+                }));
+                this.input.value = this.current?.kind === k.id ? this.current.name : '';
+            }
         }
-        this.section.querySelector('.report-picker')?.setAttribute('aria-busy', String(busy));
-    }
-
-    _fillPicker() {
-        if (this.datalist) {
-            this.datalist.replaceChildren(...this.subjects.map(r => {
-                const o = this.doc.createElement('option');
-                o.value = r.name;
-                return o;
-            }));
-        }
-        if (this.listError && this.input) {
-            this.input.disabled = true;
-            this.input.placeholder = 'The list did not load';
+        if (this.hint) {
+            this.hint.textContent = k ? (k.hint || subj.hint || (k.pick.includes('map') ? `Or click ${article(k.singular)} ${k.singular} on the map.` : '')) : '';
+            this.hint.hidden = !this.hint.textContent;
         }
     }
 
     _showSubject() {
-        if (this.input && this.current) this.input.value = this.current.name;
+        if (this.input && this.current && this.current.kind === this.kind) this.input.value = this.current.name;
         if (this.heading) {
             this.heading.hidden = !this.current;
             this.heading.textContent = this.current?.name || '';
