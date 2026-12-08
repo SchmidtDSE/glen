@@ -367,6 +367,7 @@ export class MapManager {
                 visible: defaultVisible || false,
                 filter: defaultFilter || null,
                 defaultFilter: defaultFilter || null,
+                paramFilters: config.paramFilters || null,
                 // The published style's own filter, if the starting paint came from one (#440).
                 styleFilter: config.styleFilter || null,
                 defaultOutlinePaint: outlinePaint || DEFAULT_OUTLINE,
@@ -466,6 +467,7 @@ export class MapManager {
             visible: defaultVisible || false,
             filter: defaultFilter || null,
             defaultFilter: defaultFilter || null,
+            paramFilters: config.paramFilters || null,
             // The published style's own filter, if the starting paint came from one (#440).
             styleFilter: config.styleFilter || null,
             defaultOutlinePaint: outlinePaint || DEFAULT_OUTLINE,
@@ -528,6 +530,7 @@ export class MapManager {
             visible: defaultVisible || false,
             filter: defaultFilter || null,
             defaultFilter: defaultFilter || null,
+            paramFilters: config.paramFilters || null,
             columns: [],
             defaultPaint: { ...(paint || {}) },
             tooltipFields: null,
@@ -1660,6 +1663,23 @@ export class MapManager {
     }
 
     /**
+     * Apply the filter the controls give a layer (its param_filters,
+     * app/param-filters.js), with the layer's own default filter. Light, as a
+     * control may change often: no feature count.
+     */
+    applyParamFilter(layerId, expr) {
+        const state = this.layers.get(layerId);
+        if (!state || state.type !== 'vector') return;
+        const base = state.defaultFilter || null;
+        const combined = expr ? (base ? ['all', base, expr] : expr) : base;
+        for (const id of [state.mapLayerId, state.outlineLayerId]) {
+            if (id && this.map?.getLayer(id)) this.map.setFilter(id, combined);
+        }
+        state.paramFilter = expr || null;
+        state.filter = combined;
+    }
+
+    /**
      * Clear filter from a layer (show all features).
      */
     clearFilter(layerId) {
@@ -1672,7 +1692,10 @@ export class MapManager {
     resetFilter(layerId) {
         const state = this.layers.get(layerId);
         if (!state) return { success: false, error: `Unknown layer: ${layerId}` };
-        return this.setFilter(layerId, state.defaultFilter);
+        // the controls' filter (param_filters) is part of the layer's default
+        const base = state.defaultFilter || null;
+        const p = state.paramFilter || null;
+        return this.setFilter(layerId, p ? (base ? ['all', base, p] : p) : base);
     }
 
     // ---- Tooltip ----

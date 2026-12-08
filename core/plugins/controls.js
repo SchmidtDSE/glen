@@ -183,6 +183,12 @@ const plugin = {
         for (const t of createControlTools({ bus, panel, map: ctx.map, charts: () => ctx.charts || null })) ctx.tools.registerLocal(t);
 
         ctx.map?.addStateSection?.('controls', () => (bus.params.length ? bus.describe() : null));
+        // Layers that follow the controls (param_filters in layers-input.json).
+        if (ctx.map?.applyParamFilter) {
+            Promise.resolve(ctx.map.ready).then(() => import('../../app/param-filters.js'))
+                .then(({ bindParamFilters }) => bindParamFilters(ctx.map, bus))
+                .catch(err => console.error('[controls] Layer filters failed:', err));
+        }
         const state = ctx.tools.tools?.get?.('get_map_state');
         if (state) state.description += ' It also lists the Settings section\'s controls, with their tokens and the values the reader chose.';
         ctx.addPrompt?.(controlsPrompt(bus));
