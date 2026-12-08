@@ -813,7 +813,7 @@ A query marked `"peers": true` returns every subject's rows, with an `id` column
 | Card | Shows | Fields |
 |---|---|---|
 | `number` | one value of one row | `query`, `field`, `label`, `format`, `row` (`{ column: value }` picks the row), `area_template` (`"of {}"`, the subject's name under the label), `detail_field`, `detail_format`, `detail_template` (`"{} in GAP 1–2"`) |
-| `bar` | a horizontal bar chart | `query`, `category`, `series` (`[{ field, label, color }]`), `format`, `domain_max`, `sort`, `limit`, `stacked`, `label_width` |
+| `bar` | a horizontal bar chart | `query`, `category`, `series` (`[{ field, label, color }]`), `format`, `domain_max`, `sort`, `limit`, `stacked`, `show_total` (`false` labels a stacked bar's first segment instead of its total), `label_width` |
 | `strip` | where the subject sits among all subjects, one row per variable | a peers `query`, `key`, `label`, `value`, `format` or `format_field`, `rank` (a 0–100 column; otherwise the mid-rank among all subjects) |
 | `table` | the rows, sortable by a heading | `query`, `columns` (`[{ field, label, format }]`) |
 | `text` | HTML, with `{field}` filled from the first row | `html`, `query` |

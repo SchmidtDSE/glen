@@ -94,7 +94,7 @@
    "assets": [
     {
      "id": "conserved-areas-terrestrial-2025-pmtiles",
-     "display_name": "Conserved Areas, Terrestrial (2025)",
+     "display_name": "2025 30x30 Conserved Areas",
      "group": "Progress Data",
      "visible": true,
      "tooltip_fields": [
@@ -135,6 +135,48 @@
        "param": "agency_other",
        "property": "MNG_AGENCY",
        "values": "agencies"
+      }
+     ],
+     "default_style": {
+      "fill-color": [
+       "case",
+       [
+        ">=",
+        [
+         "+",
+         [
+          "to-number",
+          [
+           "get",
+           "Final_g1_p"
+          ],
+          0
+         ],
+         [
+          "to-number",
+          [
+           "get",
+           "Final_g2_p"
+          ],
+          0
+         ]
+        ],
+        50
+       ],
+       "#1b6e3a",
+       "#7dbb63"
+      ],
+      "fill-opacity": 0.55
+     },
+     "legend_type": "categorical",
+     "legend_classes": [
+      {
+       "label": "Mostly GAP 1–2 (30x30)",
+       "color": "#1b6e3a"
+      },
+      {
+       "label": "Mostly GAP 3–4 (other conserved or public)",
+       "color": "#7dbb63"
       }
      ]
     }
@@ -11200,6 +11242,7 @@
   }
  ],
  "max_queries_in_flight": 8,
+ "default_basemap": "plain",
  "format": {
   "pct_decimals": 1
  },
@@ -11603,6 +11646,7 @@
      ],
      "stacked": true,
      "domain_max": 1,
+     "show_total": false,
      "references": {
       "state": true,
       "report": "land"
@@ -11638,6 +11682,7 @@
      ],
      "stacked": true,
      "domain_max": 1,
+     "show_total": false,
      "references": {
       "state": true
      }
@@ -11672,6 +11717,7 @@
      "stacked": true,
      "domain_max": 1,
      "label_width": 260,
+     "show_total": false,
      "references": false
     },
     {
@@ -11705,6 +11751,7 @@
      "stacked": true,
      "domain_max": 1,
      "label_width": 260,
+     "show_total": false,
      "references": false
     },
     {

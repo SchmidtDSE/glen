@@ -84,16 +84,17 @@ export function refValue(ref, card, field = card.field) {
 function drawNumber(body, card, { rows, references = [], subjectName = '' }) {
     const doc = body.ownerDocument;
     const row = pickRow(rows, card.row);
-    const value = doc.createElement('div');
-    value.className = 'report-number-value';
-    value.textContent = fmt(row ? row[card.field] : null, card.format || 'num');
-    body.appendChild(value);
+    // label first, as glen-charts' headline tiles read: what it is, then how much
     if (card.label) {
         const label = doc.createElement('div');
         label.className = 'report-number-label';
         label.textContent = card.label;
         body.appendChild(label);
     }
+    const value = doc.createElement('div');
+    value.className = 'report-number-value';
+    value.textContent = fmt(row ? row[card.field] : null, card.format || 'num');
+    body.appendChild(value);
     if (card.area_template && subjectName) {
         const area = doc.createElement('div');
         area.className = 'report-number-area';
@@ -135,6 +136,7 @@ function drawBar(body, card, { rows, references = [], subjectName = '' }) {
         title: card.title || '',
         ...(card.domain_max != null && { domain_max: Number(card.domain_max) }),
         ...(card.stacked && { stacked: true }),
+        ...(card.show_total === false && { show_total: false }),
         ...(card.label_width && { label_width: card.label_width }),
         ...(card.sort && { sort: card.sort }),
         ...(card.limit && { limit: card.limit }),

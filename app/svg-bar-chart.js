@@ -12,6 +12,8 @@
  *   category      row label field
  *   series        [{ field, label, color? }]
  *   stacked       stack series end to end (else grouped)
+ *   show_total    false labels a stacked bar's leading segment instead of
+ *                 its total, for shares that always sum to 100%
  *   format        value format (see chart-format.js)
  *   sort          'desc' to sort rows by total
  *   limit         keep the first N rows
@@ -142,9 +144,17 @@ export function renderBarChart(container, spec, rows, { width } = {}) {
                     `${d.cat} · ${series[s.k].label}: ${fmt(s.v, spec.format)}`));
                 acc += s.v;
             });
-            const vt = el(doc, 'text', { x: x(acc) + 5, y: y0 + rowH / 2 + 4, class: 'val' });
-            vt.textContent = fmt(acc, spec.format);
-            svg.appendChild(vt);
+            if (spec.show_total !== false) {
+                const vt = el(doc, 'text', { x: x(acc) + 5, y: y0 + rowH / 2 + 4, class: 'val' });
+                vt.textContent = fmt(acc, spec.format);
+                svg.appendChild(vt);
+            } else if (segs.length) {
+                // the leading segment's share, haloed where it sits over the next segment
+                const s0 = segs[0];
+                const vt = el(doc, 'text', { x: x(s0.v) + 5, y: y0 + rowH / 2 + 4, class: 'val seg', 'paint-order': 'stroke', 'stroke-width': 3 });
+                vt.textContent = fmt(s0.v, spec.format);
+                svg.appendChild(vt);
+            }
         } else {
             const bh = series.length === 1 ? rowH - 10 : 10;
             d.vals.forEach((v, k) => {
