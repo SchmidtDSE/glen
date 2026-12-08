@@ -29,7 +29,7 @@ import { mountDataPage, dataFooterLinks } from '../app/data-page.js';
 import { layerDetails } from '../app/layer-info.js';
 import { mountH3GridToggle } from '../app/h3-grid.js';
 import { chatEnabled, loadHarness } from './chat.js';
-import { createQuery } from './run-query.js';
+import { createQuery, queryLimit } from './run-query.js';
 import { PortolanCatalog, exportCatalogView } from './portolan-catalog.js';
 import { createCoreMapTools } from './map-tools.js';
 import { loadPrompts } from './prompt.js';
@@ -248,7 +248,7 @@ async function boot(extraPlugins, progress, given = {}) {
         /** Whether the app has a chat; with none, agent and ui stay null. */
         chat: hasChat,
         /** Run a SELECT outside the chat and get its rows (run-query.js). */
-        query: createQuery(tools),
+        query: createQuery(tools, { maxInFlight: queryLimit(appConfig) }),
         layout: layoutRefs,
         /** Add a section to the system prompt (keep it static per deployment). */
         addPrompt: (text) => { if (text) promptParts.push(String(text)); },

@@ -11199,6 +11199,7 @@
    }
   }
  ],
+ "max_queries_in_flight": 8,
  "format": {
   "pct_decimals": 1
  },

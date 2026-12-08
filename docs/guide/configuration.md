@@ -34,6 +34,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `geocoder` | Place-name search. See [Geocoding](#geocoding-optional). |
 | `chat` | `false` for an app with no chat: the map, its layers and plugins, with no agent and no LLM code loaded. Default: `true`. See [Apps with no chat](#apps-with-no-chat). |
 | `export` | The saved session report. Off by default, on for an app with a report. See [Chat export](#chat-export). |
+| `max_queries_in_flight` | Most of the page's own queries (report sections, a plugin's `ctx.query`) sent to the SQL server at once; the rest wait their turn. The agent's queries are not counted. From 1 to 16. Default: `3`. Raise it for a report of many slow queries, bearing in mind that a shared server runs 16 at once for every app. |
 | `s3_sources` | Extra https → `s3://` rules for the catalog tools. See [Dataset metadata tools](#dataset-metadata-tools). |
 
 ### Settings the v3 full app had
