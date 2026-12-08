@@ -2394,6 +2394,11 @@ body.theme-dark .app-header-logo--dark {
     margin: 2px 0 6px;
 }
 .report-actions:empty { display: none; }
+.report-number-area,
+.report-number-detail {
+    font-size: 12px;
+    color: var(--text-2);
+}
 .report-number-ref {
     font-size: 12px;
     color: var(--text-2);

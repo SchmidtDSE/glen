@@ -3,7 +3,9 @@
  * shows one query's rows for the chosen subject.
  *
  *   number  one field of one row, with a label, format and note
- *           { query, field, label, format?, note?, row?: { column: value } }
+ *           { query, field, label, format?, row?: { column: value },
+ *             area_template?: "of {}" (the subject's name under the label),
+ *             detail_field?, detail_format?, detail_template?: "{} in GAP 1–2" }
  *   bar     a horizontal bar chart (svg-bar-chart.js)
  *           { query, category, series: [{ field, label?, color? }], format?, domain_max?, sort?, limit? }
  *   strip   where the subject sits among all subjects, one row per variable;
@@ -79,7 +81,7 @@ export function refValue(ref, card, field = card.field) {
     return row ? row[field] : null;
 }
 
-function drawNumber(body, card, { rows, references = [] }) {
+function drawNumber(body, card, { rows, references = [], subjectName = '' }) {
     const doc = body.ownerDocument;
     const row = pickRow(rows, card.row);
     const value = doc.createElement('div');
@@ -91,6 +93,19 @@ function drawNumber(body, card, { rows, references = [] }) {
         label.className = 'report-number-label';
         label.textContent = card.label;
         body.appendChild(label);
+    }
+    if (card.area_template && subjectName) {
+        const area = doc.createElement('div');
+        area.className = 'report-number-area';
+        area.textContent = card.area_template.replace('{}', subjectName);
+        body.appendChild(area);
+    }
+    if (card.detail_field && row && !isMissing(row[card.detail_field])) {
+        const detail = doc.createElement('div');
+        detail.className = 'report-number-detail';
+        const text = fmt(row[card.detail_field], card.detail_format || 'num');
+        detail.textContent = (card.detail_template || '{}').replace('{}', text);
+        body.appendChild(detail);
     }
     for (const ref of references) {
         const v = refValue(ref, card);
@@ -119,6 +134,8 @@ function drawBar(body, card, { rows, references = [], subjectName = '' }) {
         label_lines: card.label_lines || 2,
         title: card.title || '',
         ...(card.domain_max != null && { domain_max: Number(card.domain_max) }),
+        ...(card.stacked && { stacked: true }),
+        ...(card.label_width && { label_width: card.label_width }),
         ...(card.sort && { sort: card.sort }),
         ...(card.limit && { limit: card.limit }),
     }, rows, { width: body.clientWidth || undefined });

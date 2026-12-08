@@ -147,6 +147,11 @@ export function createRankingTool(table, spec) {
  */
 export async function startReport(ctx, { base = document.baseURI, fetchText = defaultFetchText } = {}) {
     const spec = await loadReport(ctx.config, { base, fetchText });
+    // number formats for the whole app ({ "pct_decimals": 1 })
+    if (ctx.config.format && typeof ctx.config.format === 'object') {
+        const { setFormatOptions } = await import('../app/chart-format.js');
+        setFormatOptions(ctx.config.format);
+    }
     if (!spec.subject && !spec.sections.length) return null;
     const pane = document.getElementById(ctx.layout?.menuMountId || '');
     if (!pane) throw new Error('the page has no layer panel for the report');

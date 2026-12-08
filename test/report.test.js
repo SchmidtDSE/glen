@@ -121,6 +121,13 @@ describe('cards', () => {
         expect(pickRow([{ a: 1 }], null)).toEqual({ a: 1 });
     });
 
+    it('number: the subject under the label, and a detail line from another field', () => {
+        renderCard(body, { type: 'number', field: 'v', format: 'pct', label: 'In 30x30', area_template: 'of {}', detail_field: 'ac', detail_format: 'acres', detail_template: '{} in GAP 1–2' },
+            { rows: [{ v: 0.26, ac: 1200 }], subjectName: 'Mojave Desert' });
+        expect(body.querySelector('.report-number-area').textContent).toBe('of Mojave Desert');
+        expect(body.querySelector('.report-number-detail').textContent).toBe('1,200 ac in GAP 1–2');
+    });
+
     it('says so when the subject has no rows', () => {
         renderCard(body, { type: 'bar', category: 'c', series: [{ field: 'v' }] }, { rows: [] });
         expect(body.textContent).toMatch(/No data/);
