@@ -252,6 +252,17 @@ async function boot(extraPlugins, progress, given = {}) {
         }
     }
 
+    /* ── 4b. Report: subject and sections of cards (SchmidtDSE/glen#572) ── */
+    // Loaded only for an app whose config has them; their queries start now.
+    if (appConfig.subject || appConfig.sections?.length) {
+        try {
+            const { startReport } = await import('./report.js');
+            await startReport(ctx);
+        } catch (err) {
+            console.error('[core] Report failed; continuing without it:', err);
+        }
+    }
+
     /* ── 5. Agent and chat ─────────────────────────────────────────────── */
     if (!chat) {
         // No agent: the plugins' tools serve ctx.query and the page itself.
