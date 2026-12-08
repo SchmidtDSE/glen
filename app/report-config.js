@@ -158,6 +158,7 @@ async function loadSection(spec, base, fetchText) {
         color: spec.color || null,
         blurb: spec.blurb || null,
         method: spec.method || null,
+        when: spec.when || null,
         queries,
         cards,
     };

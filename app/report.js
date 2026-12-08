@@ -14,13 +14,18 @@
  * column) runs when a subject is chosen. Every query re-runs when a control
  * changes a token it uses.
  *
+ * A section, a card or a bar card's series may carry `when`, as controls do:
+ * `{ "manager": "all" }` shows it only at that setting, and `kind` names
+ * kinds of subject (`{ "kind": ["county", "region"] }`). What does not apply
+ * is hidden, its queries are not run, and the export leaves it out.
+ *
  * Queries run through `ctx.query` (core/run-query.js), at most three at once.
  * A card shows that it is loading with `aria-busy`, which the sidebar's tab
  * shows too (sidebar-tabs.js).
  */
 
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
-import { expand } from './params.js';
+import { expand, matchesWhen } from './params.js';
 import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, REGION } from './report-config.js';
 import { renderCard } from './report-cards.js';
 import { escapeHtml } from './chart-format.js';
@@ -54,7 +59,12 @@ export class Report {
         this._pending = null;
         this.doc = pane.ownerDocument;
         this._build(title || spec.subject?.label || 'Report');
-        params?.subscribe?.((changed) => this._onTokens(changed));
+        params?.subscribe?.((changed) => {
+            this._onTokens(changed);
+            // a control's value may show or hide sections and cards
+            this._runAll();
+            this._renderAll();
+        });
     }
 
     /** subscribe(fn) → unsubscribe; fn(row, { source }) when the subject changes. */
@@ -111,6 +121,27 @@ export class Report {
         for (const fn of [...this._resultListeners]) {
             try { fn(); } catch (err) { console.error('[report] results listener failed:', err); }
         }
+    }
+
+    /**
+     * Whether a section, card or series applies now: its `when` matches the
+     * controls' values, and its `kind` the subject's kind.
+     */
+    applies(item) {
+        const when = item?.when;
+        if (!when) return true;
+        const { kind, ...rest } = when;
+        if (kind !== undefined) {
+            const k = this.current?.kind ?? null;
+            if (!(Array.isArray(kind) ? kind : [kind]).map(String).includes(String(k))) return false;
+        }
+        if (!Object.keys(rest).length) return true;
+        return matchesWhen(rest, this.params?.params || [], this.params?.values || {});
+    }
+
+    /** The cards of a section that apply now. */
+    cardsOf(section) {
+        return this.applies(section) ? section.cards.filter(c => this.applies(c)) : [];
     }
 
     /** The tokens queries expand with now. */
@@ -295,7 +326,8 @@ export class Report {
         for (const section of this.spec.sections) {
             const values = [];
             let loading = false;
-            for (const card of section.cards) {
+            if (!this.applies(section)) continue;
+            for (const card of this.cardsOf(section)) {
                 const q = section.queries[card.query];
                 if (!q) continue;
                 const data = this._cardData(section, q);
@@ -329,6 +361,11 @@ export class Report {
 
     _run(section, q) {
         const key = `${section.id}/${q.name}`;
+        // a query whose cards are all hidden waits until one shows; one no
+        // card reads (the Table tab's) runs whenever its section applies
+        if (!this.applies(section)) return;
+        const readers = section.cards.filter(c => c.query === q.name);
+        if (readers.length && !readers.some(c => this.applies(c))) return;
         if (this.needsSubject(q) && !this.current) {
             this.results.delete(key);
             return;
@@ -607,7 +644,12 @@ export class Report {
         const g = this.groups.get(section.id);
         if (!g) return;
         const s = this.spec.subject;
-        for (const { card, fig, body } of g.cards) {
+        g.group.hidden = !this.applies(section);
+        if (g.group.hidden) return;
+        for (let { card, fig, body } of g.cards) {
+            fig.hidden = !this.applies(card);
+            if (fig.hidden) continue;
+            if (card.series) card = { ...card, series: card.series.filter(x => this.applies(x)) };
             const q = card.query ? section.queries[card.query] : null;
             if (!q) {
                 fig.setAttribute('aria-busy', 'false');

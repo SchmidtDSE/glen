@@ -90,9 +90,11 @@ export function reportTurns(report, { table = null, now = new Date() } = {}) {
     const startedAt = now.toISOString();
     const turns = [];
     for (const section of report.spec.sections) {
+        const cards = report.cardsOf ? report.cardsOf(section) : section.cards;
+        if (!cards.length) continue;
         const steps = [];
         let loading = false;
-        const used = [...new Set(section.cards.map(c => c.query).filter(Boolean))];
+        const used = [...new Set(cards.map(c => c.query).filter(Boolean))];
         for (const name of used) {
             const q = section.queries[name];
             const entry = report.results.get(`${section.id}/${name}`);
@@ -130,6 +132,8 @@ function sectionFigure(report, section) {
     // the card's own busy state and anything interactive stay on the page
     copy.querySelectorAll('[aria-busy]').forEach(el => el.removeAttribute('aria-busy'));
     copy.querySelectorAll('button, input, select').forEach(el => el.remove());
+    // cards that do not apply now
+    copy.querySelectorAll('[hidden]').forEach(el => el.remove());
     // the section's colour, which the page sets on the group left behind
     const color = section.color && /^[#\w(),.%\s-]+$/.test(section.color) ? section.color : null;
     return color ? `<div style="--report-c: ${color}">${copy.innerHTML.trim()}</div>` : copy.innerHTML.trim();

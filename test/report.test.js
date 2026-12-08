@@ -407,3 +407,49 @@ describe('kinds of subject and the region', () => {
         expect(selectedFilter(b, '06037')).toEqual(['all', b.filter, ['==', ['to-string', ['get', 'GEOID']], '06037']]);
     });
 });
+
+describe('when', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+
+    it('shows sections, cards and series by a control and by the kind of subject, and runs only what shows', async () => {
+        const spec = await loadReport({
+            subject: {
+                region: { id: 'CA', label: 'California', cells: 'STATE' },
+                kinds: [{ id: 'county', label: 'Counties', list: 'COUNTIES', cells: "C '{{ID}}'" }],
+            },
+            sections: [
+                { id: 'all', queries: { a: 'A {{CELLS}}', m: 'M {{CELLS}}' }, cards: [
+                    { type: 'number', query: 'a', field: 'n', label: 'All land', when: { manager: 'all' } },
+                    { type: 'number', query: 'm', field: 'n', label: "Manager's land", when: { manager: ['federal', 'state'] } },
+                    { type: 'bar', query: 'a', category: 'k', series: [{ field: 'n', label: 'Area' }, { field: 'n', label: 'California', when: { kind: 'county' } }] },
+                ] },
+                { id: 'statewide', when: { kind: 'region' }, queries: { s: 'S' }, cards: [{ type: 'number', query: 's', field: 'n', label: 'Statewide' }] },
+            ],
+        }, { base: 'https://app.test/', fetchText });
+        let listener;
+        const params = { params: [{ id: 'manager', options: ['all', 'federal', 'state'], default: 'all' }], values: { manager: 'all' }, tokens: () => ({}), subscribe: (fn) => { listener = fn; } };
+        const query = vi.fn(async (sql) => (sql === 'COUNTIES' ? [{ id: '1', name: 'Alpine County' }] : [{ n: 5, k: 'x' }]));
+        const report = new Report({ spec, query, params, pane });
+        await report.start();
+        await vi.waitFor(() => expect(query.mock.calls.map(c => c[0]).sort()).toEqual(['A STATE', 'S']));
+        const shown = () => [...pane.querySelectorAll('.report-card:not([hidden]) .report-number-label, .report-card:not([hidden]) .report-card-title')].map(e => e.textContent);
+        await vi.waitFor(() => expect(shown()).toEqual(['All land', 'Statewide']));
+        expect(pane.querySelector('[data-group=statewide]').hidden).toBe(false);
+        expect(pane.querySelector('[data-group=all] .report-card--bar').textContent).not.toMatch(/California/);
+
+        params.values.manager = 'federal';
+        listener(new Set(['MANAGER']));
+        await vi.waitFor(() => expect(query).toHaveBeenCalledWith('M STATE'));
+        await vi.waitFor(() => expect(shown()).toEqual(["Manager's land", 'Statewide']));
+
+        report.choose('county:1');
+        await vi.waitFor(() => expect(report.current?.kind).toBe('county'));
+        expect(pane.querySelector('[data-group=statewide]').hidden).toBe(true);
+        expect(report.describe().sections.map(x => x.id)).toEqual(['all']);
+        await vi.waitFor(() => expect(pane.querySelector('[data-group=all] .report-card--bar').textContent).toMatch(/California/));
+    });
+});
