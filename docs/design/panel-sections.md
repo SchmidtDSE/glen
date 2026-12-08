@@ -1,6 +1,6 @@
 # Design decision: the layer panel's sections
 
-**Status:** settled (2026-12-03). In v5 its Map and Analysis views become the sidebar's Layers and Report tabs, and the Map section is called Basemap (SchmidtDSE/glen#572; `v5-layout.md`, proposed in SchmidtDSE/glen#575).
+**Status:** settled (2026-12-03). In v5 its Map and Analysis views become the sidebar's Layers and Report tabs, and the Map section is called Basemap (SchmidtDSE/glen#572; see `v5-layout.md`).
 **Tracking issue:** SchmidtDSE/glen#559.
 
 ## The problem

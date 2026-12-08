@@ -1,8 +1,43 @@
-# Design proposal: v5 building blocks and their configuration
+# v5 building blocks and their configuration
 
-**Status:** proposal (2026-12-06). Not settled.
+**Status:** settled in part (2026-12-08). Proposed 2026-12-06 in
+SchmidtDSE/glen#575; built in SchmidtDSE/glen#581. What was built, and how it
+differs from the proposal, is under [What was built](#what-was-built). Three
+questions remain open (see [Open questions](#open-questions)).
 **Tracking issue:** SchmidtDSE/glen#572 (step 5).
-**Companion note:** the tabbed sidebar layout (to follow, `v5-layout.md`).
+**Companion note:** `v5-layout.md`, the sidebar of tabs.
+**Reference:** the keys as built are documented in
+`docs/guide/configuration.md` ("Report and table").
+
+## What was built
+
+The first app on it is bosl-high-seas: its map and chat app with its EBSA
+explorer in one page, the explorer's SQL read unchanged
+(`preview/variants/high-seas.json`).
+
+| Proposed | Built |
+|---|---|
+| Top-level `tokens`, `subject`, `sections`, `table` | Yes. glen loads the report's code (`core/report.js`) only when the config has `subject` or `sections`. |
+| v4's `controls` move to the top level | No. Controls stay in the controls plugin's options, and their tokens reach the report's queries as before. |
+| Tokens from text or files, expanded within each other | Yes |
+| Subject picked by `list`, `search`, `map`, `draw`, `upload` | `list`, `search` and `map`. Draw and upload wait for naturetrace (open question 3). |
+| `{{ID}}`, `{{NAME}}`, `{{CELLS}}` and the list row's columns as tokens | Yes |
+| Sections inline or in their own files | Yes |
+| Cards `number`, `table`, `strip`, `text` and v4's chart types | `number`, `bar`, `strip`, `table` and `text`. `line`, `scatter` and `histogram` cards wait for a page that needs them; v4's chart tool still draws them. |
+| A `map` card drawn as a live hex layer | Not yet (ca-ccca5). |
+| A `number` control with a minimum, maximum and step | Not yet (ca-ccca5). |
+| Peers queries, filtered by `id` in the browser | Yes. A subject's cards read the rows with its id, and choosing another subject re-runs nothing. |
+| The Table tab, with weights the reader changes | Yes, with `sections`, `weights` (by section, or `section.variable` with `reverse`), an optional `scope` that ranks a subset, `map` colours and `open`. Values are rounded to 6 significant digits before ranking, so precomputed and live rows give the same scores. |
+| One agent tool to choose a subject | `choose_subject`, and `get_ranking` for the Table tab. Both are defined once in `core/report.js`, and their wording comes from the config. |
+| Page tabs (`pages`) | No. An app's About, Methods and Data pages stay links in the header's menu (`links`, `header.nav`). |
+
+Also built: the session export opens with the chosen subject's sections and
+the ranking (glen-harness v0.12.0), and an app with no chat can export its
+report alone.
+
+The three pages below are written as proposed, before the build. The table
+keys differ from the build (`score` became `sections` and `weights`, and the
+top-level `open` became `table.open`), and `pages` was dropped.
 
 ## The problem
 
@@ -72,7 +107,7 @@ importing glen-charts' `app.json`. glen-charts' terms map onto it as follows:
 | `leaderboard` | the Table tab, made from the peers queries |
 | `map` query with `tracts` grid tiles | a card of type `map`, drawn as a live hex layer |
 | `overlays` | collections in `layers-input.json` (as now) |
-| `pages` | Page tabs |
+| `pages` | links in the header's menu (not built as tabs) |
 | `intro`, `labels` | text on the Report tab |
 
 ### Four blocks, and peers as a property of a query
@@ -343,29 +378,32 @@ precomputed files, or both. What glen must build for it:
    and ranked in the Table tab with adjustable weights.
 5. **A `number` control** with a minimum, maximum and step, in place of a list
    of every value.
-6. **The Report, Table and Page tabs** (the layout note).
+6. **The Report and Table tabs** (the layout note).
 
 ## Open questions
 
-1. **Top-level keys or plugin options?** Top level means content turns a
-   feature on, with nothing else to list. Plugin options keep v4's rule that
-   every feature is a plugin URL. The proposal is top level, since v5 already
-   breaks layouts.
-2. **Reference subjects.** datacenters' national baseline and glen-charts'
+Settled by the build:
+
+- **Top-level keys or plugin options?** Top level. Content turns a feature
+  on, with nothing else to list. Controls stay plugin options for now.
+- **Is "subject" the right word?** Yes. The config, the tools and the docs
+  use it.
+- **Acceptance.** Results are compared, not SQL text. The high-seas Table
+  tab's scores match the explorer's precomputed ones, since both round values
+  to 6 significant digits before ranking (glen's Table tab, and the
+  explorer's SQL in boettiger-lab/bosl-high-seas#141).
+
+Still open:
+
+1. **Reference subjects.** datacenters' national baseline and glen-charts'
    `statewide` rank a reference area among the peers. Should a subject list
    carry reference entries whose rows are added to the peers queries, or does
    the app write that into its SQL as now?
-3. **Cards that depend on how the subject was picked.** naturetrace needs a
+2. **Cards that depend on how the subject was picked.** naturetrace needs a
    faster query for listed areas and a cells query for drawn ones. Is that a
    `when` on the subject's kind, or should summary tables be an upstream
    product that every area, drawn or not, can read?
-4. **Is "subject" the right word?** Other candidates: "focus", "place" (wrong
-   for a species), "selection" (taken by the map).
-5. **Acceptance.** The issue asks for the same SQL text as glen-charts. A
-   subject's cards now read the peers query filtered in the browser, so the
-   text differs while the results do not. The test should compare results
-   (to 1e-9), not SQL text.
-6. **Features not tested here:** a card that reads another card's results
+3. **Features not tested here:** a card that reads another card's results
    (tpl-internal grants), a second subject from a map feature (tpl/projects),
    wallacea's compare roles, glam's uploaded items as tokens. They are tier-2
    cases until a page shows they are common.
