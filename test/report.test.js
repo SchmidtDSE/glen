@@ -683,6 +683,23 @@ describe('custom card types and code tokens', () => {
         expect(document.head.querySelector('style[data-report-card=representation]').textContent).toBe('.rep { color: red }');
     });
 
+    it('sends each SQL once, whether a section, a reference or a custom card asks, and none for a subject chosen again', async () => {
+        const { report, query } = await make();
+        await settle();
+        const counts = () => query.mock.calls.reduce((m, [sql]) => m.set(sql, (m.get(sql) || 0) + 1), new Map());
+        expect(Math.max(...counts().values())).toBe(1);
+        report.choose('06037', { kind: 'county' });
+        await settle();
+        expect(Math.max(...counts().values())).toBe(1);
+        const sent = query.mock.calls.length;
+        report.choose('CA', { kind: 'region' });
+        await settle();
+        report.choose('06037', { kind: 'county' });
+        await settle();
+        expect(query.mock.calls.length).toBe(sent);
+        expect(card(1).textContent).toMatch(/Los Angeles County: oak 20%/);
+    });
+
     it('gives a custom card with no load its query\'s rows', async () => {
         await make();
         await settle();

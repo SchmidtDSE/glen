@@ -62,7 +62,7 @@ export class Report {
         this._pending = null;
         this.ext = extensions || { cards: new Map(), tokens: new Map() };
         this._custom = new Map();   // a custom card's figure → its loaded data
-        this._runs = new Map();     // SQL → rows, for custom cards' run()
+        this._runs = new Map();     // SQL → its rows' promise, shared by every query the report runs
         this.doc = pane.ownerDocument;
         this._addCardCss();
         this._build(title || 'Report');
@@ -224,10 +224,20 @@ export class Report {
         } catch (err) {
             return Promise.reject(err);
         }
+        return this._sql(sql);
+    }
+
+    /**
+     * Run SQL once: a section's query, a reference's and a custom card's
+     * run() are often the same text, and each costs the server seconds, so
+     * all of them share one run, and a subject chosen again is drawn from its
+     * earlier rows. A failed run is forgotten, so the next asks again.
+     */
+    _sql(sql) {
         if (!this._runs.has(sql)) {
             if (this._runs.size > 200) this._runs.clear();
             const p = this.query(sql);
-            p.catch(() => this._runs.delete(sql));
+            p.catch(() => { if (this._runs.get(sql) === p) this._runs.delete(sql); });
             this._runs.set(sql, p);
         }
         return this._runs.get(sql);
@@ -339,7 +349,7 @@ export class Report {
             if (prev && prev.sql === sql) continue;
             const entry = { sql, rows: null, error: null };
             this.refResults.set(key, entry);
-            this.query(sql).then(rows => { entry.rows = rows; }, err => { entry.error = err.message; }).then(() => {
+            this._sql(sql).then(rows => { entry.rows = rows; }, err => { entry.error = err.message; }).then(() => {
                 if (this.refResults.get(key) === entry) this._renderSection(section);
             });
         }
@@ -607,7 +617,7 @@ export class Report {
         if (prev && prev.sql === sql) return;
         const entry = { sql, rows: null, error: null };
         this.results.set(key, entry);
-        this.query(sql).then(
+        this._sql(sql).then(
             rows => { entry.rows = rows; },
             err => { entry.error = err.message; },
         ).then(() => {
