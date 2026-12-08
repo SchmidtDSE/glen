@@ -18,9 +18,10 @@ export const SECTION = {
     CHARTS: 'charts',
     MAP: 'map',
     LAYERS: 'layers',
+    TABLE: 'table',
 };
 
-const ORDER = [SECTION.SETTINGS, SECTION.REPORT, SECTION.CHARTS, SECTION.MAP, SECTION.LAYERS];
+const ORDER = [SECTION.SETTINGS, SECTION.REPORT, SECTION.CHARTS, SECTION.MAP, SECTION.LAYERS, SECTION.TABLE];
 
 const FOLD_KEY = 'glen.panel.folded';
 
@@ -152,6 +153,7 @@ function place(pane, section, name) {
 export const VIEWS = {
     layers: [SECTION.MAP, SECTION.LAYERS],
     report: [SECTION.SETTINGS, SECTION.REPORT, SECTION.CHARTS],
+    table: [SECTION.TABLE],
 };
 
 const VIEW_KEY = 'glen.panel.view';
@@ -177,8 +179,14 @@ function writeView(win, view) {
 
 /** True when a section of the Report view is showing anything. */
 export function hasReport(pane) {
-    return VIEWS.report.some(name => {
-        const s = findSection(pane, name);
+    return hasView(pane, 'report');
+}
+
+/** True when a view has anything to show: Layers always does. */
+export function hasView(pane, name) {
+    if (name === 'layers') return true;
+    return (VIEWS[name] || []).some(section => {
+        const s = findSection(pane, section);
         return Boolean(s && !s.hidden);
     });
 }
@@ -215,9 +223,13 @@ export function panelViews(pane) {
         available: false,
         news: new Set(),
         chosen: Boolean(stored),
+        /** Whether a view has anything to show. */
+        has(name) {
+            return name === 'report' ? views.available : hasView(pane, name);
+        },
         setView(name, { chosen: byVisitor = false } = {}) {
             if (!(name in VIEWS)) return;
-            if (name === 'report' && !views.available) name = 'layers';
+            if (!views.has(name)) name = 'layers';
             views.view = name;
             if (byVisitor) { views.chosen = true; writeView(win, name); }
             seen();
@@ -255,6 +267,9 @@ export function panelViews(pane) {
 
     function render() {
         pane.dataset.view = views.view;
+        // the first section the view shows has no rule above it
+        const shown = VIEWS[views.view].map(n => findSection(pane, n)).filter(sec => sec && !sec.hidden);
+        for (const sec of pane.querySelectorAll(':scope > .panel-section')) sec.classList.toggle('view-first', sec === shown[0]);
         for (const fn of listeners) fn(views);
     }
 
@@ -269,7 +284,7 @@ export function panelViews(pane) {
             views.chosen = true;
             views.view = 'report';
         }
-        if (!views.available && views.view === 'report') views.view = 'layers';
+        if (views.view !== 'layers' && !views.has(views.view)) views.view = 'layers';
         render();
     }
     if (win?.MutationObserver) {

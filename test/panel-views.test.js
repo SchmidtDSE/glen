@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { panelSection, panelViews, noteViewNews, SECTION } from '../app/panel-sections.js';
+import { panelSection, panelViews, noteViewNews, findSection, SECTION } from '../app/panel-sections.js';
 import { mountSetting, setLayerSlotResolver, settingsList, SETTING } from '../app/settings-section.js';
 import { MapManager } from '../app/map-manager.js';
 import { sidebarTabs, openingTab } from '../app/sidebar-tabs.js';
@@ -26,11 +26,25 @@ describe('sidebar tabs', () => {
     it('puts Layers, Report and Chat after the header, and opens on Chat', () => {
         const tabs = build();
         expect(document.getElementById('sidebar-header').nextElementSibling.id).toBe('sidebar-tabs');
-        expect([...document.querySelectorAll('.sidebar-tab')].map(b => b.textContent)).toEqual(['Layers', 'Report', 'Chat']);
+        expect([...document.querySelectorAll('.sidebar-tab')].map(b => b.textContent)).toEqual(['Layers', 'Report', 'Table', 'Chat']);
+        // Report and Table show only with something in them
+        expect([...document.querySelectorAll('.sidebar-tab:not([hidden])')].map(b => b.textContent)).toEqual(['Layers', 'Chat']);
         expect(tabs.active).toBe('chat');
         expect(document.body.dataset.tab).toBe('chat');
         expect(tab('chat').getAttribute('aria-selected')).toBe('true');
         expect(pane._glenViews.covered).toBe(true);
+    });
+
+    it('offers Table only with a table in it', () => {
+        const tabs = build();
+        expect(tab('table').hidden).toBe(true);
+        tabs.setTab('table');
+        expect(tabs.active).toBe('layers');
+        panelSection(pane, SECTION.TABLE, { title: 'Ranks' });
+        tabs.setTab('table');
+        expect(tabs.active).toBe('table');
+        expect(pane.dataset.view).toBe('table');
+        expect(findSection(pane, SECTION.TABLE).classList.contains('view-first')).toBe(true);
     });
 
     it('offers Report only while it has something in it', async () => {

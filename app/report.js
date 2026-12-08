@@ -42,6 +42,7 @@ export class Report {
         this.listError = null;
         this.results = new Map();
         this._listeners = new Set();
+        this._resultListeners = new Set();
         this._waitingFor = null;
         this.doc = pane.ownerDocument;
         this._build(title || spec.subject?.label || 'Report');
@@ -52,6 +53,18 @@ export class Report {
     subscribe(fn) {
         this._listeners.add(fn);
         return () => this._listeners.delete(fn);
+    }
+
+    /** onResults(fn) → unsubscribe; fn() when the list or a query's rows arrive. */
+    onResults(fn) {
+        this._resultListeners.add(fn);
+        return () => this._resultListeners.delete(fn);
+    }
+
+    _resultsChanged() {
+        for (const fn of [...this._resultListeners]) {
+            try { fn(); } catch (err) { console.error('[report] results listener failed:', err); }
+        }
     }
 
     /** The tokens queries expand with now. */
@@ -101,6 +114,7 @@ export class Report {
         }
         this._setListBusy(false);
         this._fillPicker();
+        this._resultsChanged();
         const want = initial ?? this._waitingFor ?? this.spec.subject.default;
         if (want != null) this.choose(want, { source: 'start' });
     }
@@ -194,7 +208,9 @@ export class Report {
             rows => { entry.rows = rows; },
             err => { entry.error = err.message; },
         ).then(() => {
-            if (this.results.get(key) === entry) this._renderSection(section);
+            if (this.results.get(key) !== entry) return;
+            this._renderSection(section);
+            this._resultsChanged();
         });
         this._renderSection(section);
     }

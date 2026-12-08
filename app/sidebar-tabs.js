@@ -1,8 +1,9 @@
 /**
  * sidebar-tabs.js — the sidebar's tabs, at every width (SchmidtDSE/glen#572).
  *
- * Layers and Report are the layer panel's two views (panel-sections.js);
- * Chat is the agent. One tab shows at a time, and each has the sidebar's
+ * Layers, Report and Table are the layer panel's views (panel-sections.js);
+ * Chat is the agent. Report and Table show only when the app has something
+ * in them. One tab shows at a time, and each has the sidebar's
  * full height. On a phone the sidebar is the bottom sheet (mobile-sheet.js)
  * with these same tabs. See docs/design/v5-layout.md.
  *
@@ -19,6 +20,7 @@ import { findSection, panelViews, VIEWS } from './panel-sections.js';
 export const TABS = [
     ['layers', 'Layers'],
     ['report', 'Report'],
+    ['table', 'Table'],
     ['chat', 'Chat'],
 ];
 
@@ -26,6 +28,11 @@ export const TABS = [
 export const TAB_EVENT = 'glen:sidebar-tab';
 
 const TAB_KEY = 'glen.sidebar.tab';
+
+/** The tab the visitor last chose on this page, or null. */
+export function storedTab(win = globalThis.window) {
+    return readTab(win);
+}
 
 function readTab(win) {
     try {
@@ -100,7 +107,7 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
         bar,
         setTab(name, { chosen = false } = {}) {
             if (!(name in buttons)) return;
-            if (name === 'report' && !views.available) name = 'layers';
+            if (name in VIEWS && !views.has(name)) name = 'layers';
             active = name;
             if (chosen) writeTab(win, name);
             if (name in VIEWS) {
@@ -130,7 +137,7 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
             b.classList.toggle('is-busy', loading);
             if (loading) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
         }
-        if (buttons.report) buttons.report.hidden = !views.available;
+        for (const name of Object.keys(VIEWS)) if (buttons[name]) buttons[name].hidden = !views.has(name);
         // one tab is no choice: no bar
         bar.hidden = Object.values(buttons).filter(b => !b.hidden).length < 2;
     }

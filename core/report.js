@@ -24,6 +24,9 @@ import { updateLink, linkParams } from '../app/link-state.js';
 /** The link key that holds the chosen subject. */
 export const SUBJECT_LINK_KEY = 'subject';
 
+/** The link key that holds the table's scoring, when the reader changed it. */
+export const RANK_LINK_KEY = 'rank';
+
 /** Whether an app's config has a report. */
 export function hasReportConfig(config) {
     return Boolean(config?.subject || config?.sections?.length);
@@ -70,6 +73,32 @@ export function createChooseSubjectTool(report) {
     };
 }
 
+/** The `get_ranking` tool, over the Table tab's scores. */
+export function createRankingTool(table, spec) {
+    const plural = spec.subject?.plural || 'rows';
+    const sections = (table.spec.sections || spec.sections.map(s => s.id));
+    return {
+        name: 'get_ranking',
+        description: `Rank the ${plural} by their overall score, or by one section's score, with the weights the reader has set. ` +
+            `Scores are percentiles among the ${plural} ranked (0–100, higher is better). ` +
+            `Returns the top or bottom rows with each section's score.`,
+        inputSchema: {
+            type: 'object',
+            properties: {
+                section: { type: 'string', enum: sections, description: 'Rank by this section\'s score instead of the overall score.' },
+                order: { type: 'string', enum: ['top', 'bottom'], description: 'The highest scores first (top), or the lowest (bottom).' },
+                limit: { type: 'integer', minimum: 1, maximum: 50, description: 'How many rows to return; 10 when not given.' },
+                ...(table.spec.scope && { scope: { type: 'boolean', description: `true to rank only the ${table.spec.scope.label} ${plural}, false to rank all; the reader's choice when not given.` } }),
+            },
+        },
+        async execute(args = {}) {
+            const res = table.describe({ section: args.section || null, order: args.order || 'top', limit: args.limit, scope: args.scope ?? null });
+            if (res.loading && !res.rows) return { success: false, error: `The ${plural}' scores are still loading. Try again in a moment.` };
+            return { success: true, ...res };
+        },
+    };
+}
+
 /**
  * Build the report for an app that has one.
  * @param {Object} ctx - the plugin context
@@ -100,6 +129,7 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
                     },
                 });
                 outline.select(report.current?.id ?? null);
+                ctx.repaintTable?.();
             }).catch(err => console.error('[report] Subject outlines failed:', err));
         }
         report.subscribe((row, { source }) => {
@@ -110,8 +140,52 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
             updateLink({ [SUBJECT_LINK_KEY]: row?.id ?? null });
         });
     }
+    if (ctx.config.table && spec.sections.length) {
+        try {
+            await startTable(ctx, report, ctx.config.table, pane);
+        } catch (err) {
+            console.error('[report] Table failed; continuing without it:', err);
+        }
+    }
     report.start({ initial: linkParams().get(SUBJECT_LINK_KEY) });
     return report;
+}
+
+async function startTable(ctx, report, tableSpec, pane) {
+    const [{ PeersTable, scoreFill }, { BOUNDARY_LAYERS }, { sidebarHooks }, { storedTab }] = await Promise.all([
+        import('../app/peers-table.js'),
+        import('../app/subject-map.js'),
+        import('../app/layout-manager.js'),
+        import('../app/sidebar-tabs.js'),
+    ]);
+    const map = ctx.map?.map;
+    const boundary = report.spec.subject?.boundary;
+    let scores = [];
+    const views = pane._glenViews;
+    // The subjects are coloured by their score while the Table tab is on show.
+    const paint = () => {
+        if (!map || !boundary || !map.getLayer?.(BOUNDARY_LAYERS.fill)) return;
+        const on = views && views.view === 'table' && !views.covered;
+        map.setPaintProperty(BOUNDARY_LAYERS.fill, 'fill-color', on ? scoreFill(boundary.id_prop, scores, tableSpec.map?.ramp || undefined) : (boundary.style?.line || '#7cc4f0'));
+        map.setPaintProperty(BOUNDARY_LAYERS.fill, 'fill-opacity', on ? 0.6 : 0.01);
+    };
+    const table = new PeersTable({
+        spec: tableSpec,
+        report,
+        pane,
+        onState: (str) => updateLink({ [RANK_LINK_KEY]: str || null }),
+        onScores: (rows) => { scores = rows; paint(); },
+    });
+    ctx.table = table;
+    ctx.repaintTable = paint;
+    const given = linkParams().get(RANK_LINK_KEY);
+    if (given) table.setState(given);
+    report.onResults(() => table.refresh());
+    views?.subscribe(() => paint());
+    ctx.map?.ready?.then(() => setTimeout(paint, 0));
+    ctx.tools.registerLocal(createRankingTool(table, report.spec));
+    // An app may open on its table, unless the visitor chose a tab before.
+    if (tableSpec.open && !storedTab()) sidebarHooks.tabs?.setTab('table');
 }
 
 function fitMap(map, row) {

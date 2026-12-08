@@ -81,6 +81,6 @@ describe('the layout with no chat', () => {
 
     it('offers no Chat tab', () => {
         buildLayout({ header: { enabled: false } }, { chat: false });
-        expect([...document.querySelectorAll('.sidebar-tab')].map(b => b.dataset.tab)).toEqual(['layers', 'report']);
+        expect([...document.querySelectorAll('.sidebar-tab')].map(b => b.dataset.tab)).toEqual(['layers', 'report', 'table']);
     });
 });

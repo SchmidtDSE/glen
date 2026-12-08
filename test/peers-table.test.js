@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+/**
+ * The Table tab (SchmidtDSE/glen#572): every subject ranked by a score the
+ * reader can re-weight, from the report's peers queries.
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import {
+    midRank, SIG, clampW, defaultState, stateString, parseState, tableData, score, rampColor, scoreFill, PeersTable,
+} from '../app/peers-table.js';
+import { createRankingTool } from '../core/report.js';
+
+const subjects = [
+    { id: 'a', name: 'Alpha' },
+    { id: 'b', name: 'Beta' },
+    { id: 'c', name: 'Gamma' },
+];
+const row = (id, variable, value, dir = 1) => ({ id, variable, label: variable, value, dir });
+const results = () => ({
+    'bio/bio': {
+        section: { id: 'bio', label: 'Biodiversity', color: '#4caf6a' },
+        query: { id: 'id' },
+        rows: [row('a', 'rich', 1), row('b', 'rich', 2), row('c', 'rich', 3), row('a', 'area', 0.5), row('b', 'area', 0.5), row('c', 'area', null)],
+    },
+    'press/press': {
+        section: { id: 'press', label: 'Pressures' },
+        query: { id: 'id' },
+        rows: [row('a', 'fishing', 10, -1), row('b', 'fishing', 20, -1), row('c', 'fishing', 30, -1)],
+    },
+    'zone/zone': {
+        section: { id: 'zone', label: 'Jurisdiction' },
+        query: { id: 'id' },
+        rows: [{ id: 'a', zone: 'High seas', share_hs: 0.9 }, { id: 'a', zone: 'X', share_hs: 0.9 }, { id: 'b', share_hs: 0.2 }, { id: 'c', share_hs: 0.6 }],
+    },
+});
+const spec = { sections: ['bio', 'press'], scope: { section: 'zone', field: 'share_hs', min: 0.5, label: 'High seas' } };
+
+describe('scoring', () => {
+    it('gives tied values the midpoint of their ranks, as the SQL does', () => {
+        const pcts = midRank([{ id: 'a', x: 1 }, { id: 'b', x: 1 }, { id: 'c', x: 3 }]);
+        expect([...pcts]).toEqual([['a', 25], ['b', 25], ['c', 100]]);
+    });
+
+    it("rounds values to 6 digits so DuckDB's last-digit noise does not break ties", () => {
+        expect(SIG(0.9999999999999998)).toBe(SIG(1.0000000000000002));
+        const noisy = { ...results() };
+        noisy['bio/bio'].rows[0].value = 0.9999999999999998;
+        noisy['bio/bio'].rows[1].value = 1.0000000000000002;
+        const d = tableData({ sections: ['bio'] }, subjects, noisy);
+        const s = score(d, defaultState({}, d));
+        expect(s.rows.find(r => r.id === 'a').pct['bio.rich']).toBe(s.rows.find(r => r.id === 'b').pct['bio.rich']);
+    });
+
+    it('scores sections and the overall, with direction, weights and scope', () => {
+        const d = tableData(spec, subjects, results());
+        expect(d.pillars.map(p => p.id)).toEqual(['bio', 'press']);
+        expect(d.rows.find(r => r.id === 'a')).toMatchObject({ share: 0.9, inScope: true });
+        const state = defaultState(spec, d);
+        let s = score(d, state);
+        const by = id => s.rows.find(r => r.id === id);
+        // fishing is lower-is-better, so Alpha leads on pressures
+        expect(by('a').pillars.press).toBe(100);
+        expect(by('c').pillars.bio).toBe(100);
+        // Alpha: (25 + 100) / 2; Beta and Gamma tie at 50 and share a rank
+        expect(by('a').overall).toBe(62.5);
+        expect([by('a').rank, by('b').rank, by('c').rank]).toEqual([1, 2, 2]);
+
+        state.sections.bio = 0;
+        s = score(d, state);
+        expect(by('a').rank).toBe(1);
+        expect(by('a').overall).toBe(100);
+
+        state.vars['press.fishing'].rev = true;
+        s = score(d, state);
+        expect(by('c').rank).toBe(1);
+
+        state.scope = true;
+        s = score(d, state);
+        expect(s.inView).toBe(2);
+        expect(by('b').inView).toBe(false);
+    });
+
+    it('keeps the scoring in a link string, and reads it back', () => {
+        const d = tableData({ ...spec, weights: { press: 2 } }, subjects, results());
+        const state = defaultState({ ...spec, weights: { press: 2 } }, d);
+        expect(stateString(state, { ...spec, weights: { press: 2 } }, d)).toBe('');
+        state.scope = true;
+        state.sections.bio = 0.5;
+        state.vars['press.fishing'] = { w: 1, rev: true };
+        const str = stateString(state, spec, d);
+        expect(str).toBe('scope;bio=0.5;press=2;press.fishing=-1');
+        expect(parseState(str, spec, d)).toEqual(state);
+        expect(parseState('nope=2;bio=9', spec, d).sections.bio).toBe(3);
+        expect(clampW(1.1)).toBe(1);
+    });
+
+    it('colours each subject by its score on the ramp', () => {
+        expect(rampColor(['#000000', '#ffffff'], 50)).toBe('#808080');
+        expect(rampColor(['#000000', '#ffffff'], null)).toBeNull();
+        const fill = scoreFill('GID', [{ id: 'a', inView: true, overall: 0 }, { id: 'b', inView: false, overall: 90 }], ['#000000', '#ffffff']);
+        expect(fill).toEqual(['match', ['to-string', ['get', 'GID']], 'a', '#000000', 'rgba(0,0,0,0)']);
+    });
+});
+
+describe('the table', () => {
+    let pane, report;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+        const listeners = new Set();
+        report = {
+            spec: { subject: { label: 'Site', plural: 'Sites' }, sections: [{ id: 'bio' }, { id: 'press' }] },
+            subjects,
+            current: null,
+            peersResults: () => results(),
+            choose: vi.fn(),
+            subscribe: (fn) => listeners.add(fn),
+        };
+    });
+
+    it('ranks every subject, and chooses one from its name', () => {
+        const onState = vi.fn();
+        const table = new PeersTable({ spec, report, pane, onState });
+        table.refresh();
+        const rows = [...pane.querySelectorAll('.peers-table tbody tr')];
+        expect(rows.map(tr => tr.dataset.id)).toEqual(['a', 'b', 'c']);
+        expect(rows.map(tr => tr.cells[0].textContent)).toEqual(['1', '2', '2']);
+        expect(pane.querySelector('.peers-count').textContent).toBe('3 Sites ranked');
+        rows[2].querySelector('.peers-name').click();
+        expect(report.choose).toHaveBeenCalledWith('c', { source: 'table' });
+
+        pane.querySelector('.peers-scope-btn[data-scope="true"]').click();
+        expect([...pane.querySelectorAll('.peers-table tbody tr')].map(tr => tr.dataset.id)).toEqual(['a', 'c']);
+        expect(onState).toHaveBeenLastCalledWith('scope');
+    });
+
+    it('sorts by a column heading', () => {
+        const table = new PeersTable({ spec, report, pane });
+        table.refresh();
+        pane.querySelector('th[data-sort="name"]').click();
+        expect([...pane.querySelectorAll('.peers-table tbody tr')].map(tr => tr.dataset.id)).toEqual(['a', 'b', 'c']);
+    });
+
+    it('gives the agent the ranking, by section and scope, and says nothing of the layout', async () => {
+        const table = new PeersTable({ spec, report, pane });
+        table.refresh();
+        const tool = createRankingTool(table, report.spec);
+        expect(tool.description).not.toMatch(/tab|sidebar|panel/i);
+        const res = await tool.execute({ section: 'press', limit: 1 });
+        expect(res).toMatchObject({ success: true, ranked_by: 'Pressures score', of: 3, rows: [{ id: 'a', press: 100 }] });
+        const high = await tool.execute({ scope: true, order: 'bottom' });
+        expect(high.of).toBe(2);
+        expect(high.scope).toBe('High seas');
+    });
+});
