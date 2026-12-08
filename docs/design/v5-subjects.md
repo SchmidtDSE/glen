@@ -274,6 +274,24 @@ glen keeps no precompute option until an app shows it cannot do without one.
 - **The high-seas app:** one kind, no region, peers and a Table tab. Its
   config keeps working unchanged.
 
+## As built
+
+Steps 1 to 9 are on the `v5-kinds` branch, and `preview/variants/ca-30x30.json`
+runs the explorer in the Report tab. Where the build differs from the above:
+
+- Plugins start before the report, so a plugin registers card types and code
+  tokens on `ctx` (`ctx.cardType`, `ctx.reportToken`), not on `ctx.report`.
+- The report's title is a template or a list of `{ when, text }`, the first
+  that applies, so "30x30 in …", "Federal land in …" and "BLM land in …"
+  need no code.
+- ca-30x30's `{{LAND}}` is the plugin's only token; each kind's `cells` is the
+  app's `land_cells` around that kind's own cells, so it is plain config.
+- Live, with no precomputed files and at most three queries at once, the
+  whole report takes about 70 seconds for California and 55 to 90 for an
+  ecoregion on the preview, against an instant California in the live app,
+  which serves precomputed files. Every card loads, but this is the cost the
+  precompute question below has to weigh.
+
 ## Open questions
 
 Settled: **the region is the subject when no area is chosen** (2026-12-08).

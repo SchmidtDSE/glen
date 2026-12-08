@@ -30,7 +30,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `theme` | Chrome colour scheme: a mode string, or an object that also sets brand colours. See below. |
 | `sidebar` | The sidebar's width and title. See [Sidebar layout](#sidebar-layout). |
 | `tabs` | The sidebar's tab labels, by tab: `{ "report": "Profile", "table": "Ranking" }`. See [Sidebar layout](#sidebar-layout). |
-| `subject`, `sections`, `tokens`, `table` | A report on one subject the reader chooses, and every subject ranked. See [Report and table](#report-and-table). |
+| `subject`, `sections`, `tokens`, `references`, `report`, `table` | A report on one subject the reader chooses, and every subject ranked. See [Report and table](#report-and-table). |
 | `geocoder` | Place-name search. See [Geocoding](#geocoding-optional). |
 | `chat` | `false` for an app with no chat: the map, its layers and plugins, with no agent and no LLM code loaded. Default: `true`. See [Apps with no chat](#apps-with-no-chat). |
 | `export` | The saved session report. Off by default, on for an app with a report. See [Chat export](#chat-export). |
@@ -653,7 +653,7 @@ Since v5 every app has one layout ([#572](https://github.com/SchmidtDSE/glen/iss
 | Tab | Holds | Shown when |
 |---|---|---|
 | Layers | Basemap (the basemap buttons, Globe, Hex grid and the panel's actions), then the layer list, with each layer's controls and legend under its row | always |
-| Report | Settings, the subject and its sections of cards, then charts | the app or the agent has put something there |
+| Report | the subject picker, Settings, the report's sections of cards and Save report, then charts | the app or the agent has put something there |
 | Table | every subject ranked | the app has a `table` (see [Report and table](#report-and-table)) |
 | Chat | the agent | the app has chat (see [No chat](#no-chat)) |
 
@@ -720,6 +720,78 @@ Anywhere a block takes SQL or text, it also takes `{ "file": "…" }`, a path re
 
 Choosing a subject gives every query `{{ID}}`, `{{NAME}}` and `{{CELLS}}`, and the list row's other columns upper-cased (`{{REGION}}` for a `region` column). The link keeps the chosen subject (`?subject=`), and the agent can choose one with `choose_subject`.
 
+**Kinds of subject.** A subject can be one of several kinds, each with its own list, cells and outlines, and a `region` that is the subject when no area is chosen ([#572](https://github.com/SchmidtDSE/glen/issues/572), `docs/design/v5-subjects.md`). The Report tab then opens with a row of buttons, the region first, and a picker for the kind on show. A kind's list loads the first time it is shown.
+
+```json
+"subject": {
+    "label": "Area",
+    "region": { "id": "CA", "label": "California", "cells": "SELECT DISTINCT h0, h8, h9, h10 FROM …" },
+    "kinds": [
+        { "id": "county", "label": "Counties", "singular": "County", "pick": ["list", "map"],
+          "list": "SELECT GEOID AS id, NAMELSAD AS name, … FROM …",
+          "cells": "… WHERE GEOID = '{{ID}}'",
+          "boundary": { "url": "https://…/county.pmtiles", "source_layer": "county", "id_prop": "GEOID",
+                        "filter": ["==", ["get", "STATEFP"], "06"] } }
+    ]
+}
+```
+
+A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's id, or `region`). The link keeps `?subject=county:06037`, and the region needs no key. `choose_subject` takes a `kind`.
+
+**What shows when.** A section, a card or a bar series may carry `when`: control values (`{ "manager": "all" }`, as for charts) and `kind`, a kind id or `region` or a list of them. What does not apply is hidden, its queries wait until it shows, and the saved report and `choose_subject` leave it out.
+
+### References
+
+A reference is what the subject's numbers are shown beside:
+
+```json
+"references": [
+    { "id": "state", "label": "California", "subject": "region" },
+    { "id": "report", "label": "Report", "chart_label": "Report (2025)", "values": "data/report.json",
+      "when": { "manager": "all" }, "citation": "…", "url": "https://…" }
+]
+```
+
+A **subject reference** runs a card's query over the region as well, with the same controls. A **values reference** reads published numbers from a JSON file. A card shows every subject reference by default, and none with `"references": false`. A card names a values reference with a path into its file: `"references": { "state": true, "report": "land.frac_gap12" }`, where `{field}` in a path is filled from the subject's row (`"features.{feature}.pct"`). A number card adds a line per reference ("California: 26.1%"), a bar card whose `category` is `"__label"` a row per reference beside the subject's, and a strip card a diamond. `when` keeps a reference off a view it does not describe. A reference is never shown beside itself.
+
+### The saved report
+
+The Report tab's **Save report** saves the chosen subject's report as one HTML file: the map, the report's sections as shown, each query's SQL with its rows, and the data sources. Printed from a browser, it is the PDF. The chat's export is the same document with the questions after it. `"export": false` turns both off. The `report` block gives its opening:
+
+```json
+"report": {
+    "title": [ { "when": { "manager": "all" }, "text": "30x30 in {subject}" },
+               { "text": "{manager} land in {subject}" } ],
+    "byline": "Boettiger Lab",
+    "citation": "Boettiger Lab. {app}: {title}. Report generated {date}. {url}"
+}
+```
+
+`title` is a template or a list of `{ when, text }`, of which the first that applies is used. The placeholders are `{subject}`, `{kind}`, `{app}` (the header's title), `{date}`, `{url}`, `{title}` in the citation, and each control's value by its id. The controls away from their defaults are listed under the title. `format` (`{ "pct_decimals": 1 }`) sets how numbers are written throughout.
+
+### Custom cards
+
+What a config cannot say, an app adds as a card type from a plugin of its own, listed with its other plugins. glen draws the card's frame, title, busy state and errors:
+
+```js
+export default {
+  name: 'my-app',
+  setup(ctx) {
+    ctx.cardType('representation', {
+      async load({ card, run, subject, references, settings }) {       // optional
+        return Promise.all([run(card.query), run('overview/protection', { subject: 'region' })]);
+      },
+      render(el, card, data, { subject, references, settings, format, escapeHtml }) { … },
+      describe(card, data) { return [{ label, value }]; },            // optional, for choose_subject
+      css: '…',                                                        // in the page and the saved report
+    });
+    ctx.reportToken('LAND', ({ subject, settings, params }) => '…{{CELLS}}…');
+  },
+};
+```
+
+Without `load`, `render` gets the card's query rows. `run(name, { subject })` runs a query of the card's section, or `"section/query"`, for the subject or the region (`'region'`) at the current settings. `reportToken` adds a token built in code from the subject and the controls; it may use other tokens. `preview/ca-30x30.js` is a worked example.
+
 ### Sections
 
 ```json
@@ -739,8 +811,8 @@ A query marked `"peers": true` returns every subject's rows, with an `id` column
 
 | Card | Shows | Fields |
 |---|---|---|
-| `number` | one value of one row | `query`, `field`, `label`, `format`, `note`, `row` (`{ column: value }` picks the row) |
-| `bar` | a horizontal bar chart | `query`, `category`, `series` (`[{ field, label, color }]`), `format`, `domain_max`, `sort`, `limit` |
+| `number` | one value of one row | `query`, `field`, `label`, `format`, `row` (`{ column: value }` picks the row), `area_template` (`"of {}"`, the subject's name under the label), `detail_field`, `detail_format`, `detail_template` (`"{} in GAP 1–2"`) |
+| `bar` | a horizontal bar chart | `query`, `category`, `series` (`[{ field, label, color }]`), `format`, `domain_max`, `sort`, `limit`, `stacked`, `label_width` |
 | `strip` | where the subject sits among all subjects, one row per variable | a peers `query`, `key`, `label`, `value`, `format` or `format_field`, `rank` (a 0–100 column; otherwise the mid-rank among all subjects) |
 | `table` | the rows, sortable by a heading | `query`, `columns` (`[{ field, label, format }]`) |
 | `text` | HTML, with `{field}` filled from the first row | `html`, `query` |
@@ -1183,7 +1255,7 @@ The plugin's `charts` option lists charts to draw when the app opens. Each is a 
 
 `plugins/controls.js` adds a Settings section to the sidebar's Report tab, with controls whose values enter SQL as `{{TOKEN}}`s ([#426](https://github.com/SchmidtDSE/glen/issues/426)). The controls are glen-charts' settings controls: pill buttons, a menu, a slider over clickable stops, and a two-handle range. A slider or range sets its value when the handle is released. A chart whose SQL uses a token re-runs when the reader changes that control, as does a [live hex layer](#hex-tile-layers), after the controls have been still for a moment. While it re-runs the chart is dimmed and says it is updating, and a failed run is reported on the chart. A change re-runs only the charts that use a token it changed, and a chart hidden by its `when` runs only once it is shown.
 
-A control is written in the form of a glen-charts param: an id, a label, a token, its options and how it is drawn. glen's controls were ported from glen-charts and now change on their own, so a param from glen-charts may need changes here (multi-select params, for one, are not supported):
+A control is written in the form of a glen-charts param: an id, a label, a token, its options and how it is drawn. glen's controls were ported from glen-charts and now change on their own, so a param from glen-charts may need changes here:
 
 ```json
 { "url": "https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/core/plugins/controls.js",
@@ -1219,6 +1291,24 @@ A control is written in the form of a glen-charts param: an id, a label, a token
 **Filter sliders.** A control with `"bind": "filter"` is the layer slider described under [reactive-parameter controls](#reactive-parameter-controls-sliders): it filters one vector layer by a feature property, with no query. Give `layer_id`, `field`, `min` and `max`, and optionally `step`, `mode`, `label` and `animate`.
 
 **The agent's tools.** With this plugin the agent has `create_control`, which takes the same objects (and `bind: "filter"` for a filter slider, in place of `create_slider`), and `remove_widget`, which removes a control, a chart or a layer's filter slider. Calling `create_control` with the id of a control that exists changes it, and `value` alone sets what it shows. `get_map_state` lists the controls with their tokens and the values the reader chose, and the open charts with the tokens each re-runs on. The system prompt names the configured controls and their tokens, but not their values, so it stays the same while the reader moves them.
+
+
+**Several picks.** With `"multiple": true` the reader may choose several options, as in ca-30x30's menus of managing agencies ([#572](https://github.com/SchmidtDSE/glen/issues/572)). The value is a list in option order, and the token a SQL list (`'blm', 'usfs'`, or bare numbers when every option is a number), for `x IN ({{AGENCY}})`. `any` names an option that stands for all of them: choosing it clears the others, and clearing the last other falls back to it. An option's `group` puts it under a heading that picks the whole group. Up to eight options are pills and more are a menu with a checklist, with a filter box past twelve; `"control": "pills"` or `"menu"` chooses. The link and the agent give the picks separated by commas, so no option value may contain one. A `when` naming such a control matches only when every pick is one it names.
+
+```json
+{ "id": "agency", "label": "Federal manager", "token": "AGENCY", "multiple": true, "any": "all",
+  "default": "all", "when": { "manager": "federal" },
+  "options": [ { "value": "all", "label": "All federal" },
+               { "value": "blm", "label": "BLM", "agencies": ["Bureau of Land Management"] } ] }
+```
+
+**Layers that follow the controls.** A vector asset's `param_filters` keeps the features whose property is among the chosen options' values, so a map of conserved land can show only the manager the reader chose. Each entry names a control, a feature `property` and, optionally, `values`, a field of each option holding the property's values (a value or a list); without it, the option's own value is used. An entry does nothing while its control does not apply or is at its `any` option, or when a chosen option has no such field (an "All" option). The layer's `default_filter` still applies.
+
+```json
+{ "id": "conserved-areas-pmtiles", "param_filters": [
+    { "param": "manager", "property": "MNG_AG_LEV", "values": "levels" },
+    { "param": "agency", "property": "MNG_AGENCY", "values": "agencies" } ] }
+```
 
 ### Draw tool
 
