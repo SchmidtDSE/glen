@@ -2430,7 +2430,8 @@ body.theme-dark .app-header-logo--dark {
     gap: 8px;
 }
 .report-numbers .report-card { margin-top: 8px; }
-.report-section .visually-hidden {
+.report-section .visually-hidden,
+.report-subject-section .visually-hidden {
     position: absolute;
     width: 1px;
     height: 1px;
