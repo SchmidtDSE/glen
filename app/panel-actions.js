@@ -1,5 +1,5 @@
 /**
- * panel-actions.js — the row of panel-level buttons in the Map section.
+ * panel-actions.js — the row of panel-level buttons in the Basemap section.
  *
  * Shared by three features that each may or may not be present: the map-wide
  * actions built with the menu (globe, send-to-back), the optional upload
@@ -19,7 +19,7 @@ export const PANEL_ACTIONS_ID = 'panel-actions';
 /**
  * Get the actions row, creating it on first use: at the end of the panel's
  * Map section (under the basemap buttons), or directly before `controls`
- * when the panel has no Map section.
+ * when the panel has no Basemap section.
  *
  * Above the layer list, not below it: under the basemap buttons the row stays
  * in view, where below a long layer list it scrolled out of sight and people

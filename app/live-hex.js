@@ -88,7 +88,12 @@ export class LiveHexLayers {
             return { success: true, layer_id: id, deferred: true, note: 'Not drawn at the current settings, because of the layer\'s `when`; it is built when they match.' };
         }
         this._applyWhen(id);
+        // A first build has no row to mark busy: a placeholder stands in the
+        // layer list until the layer is drawn, so the reader sees it coming.
+        const first = !entry.added;
+        if (first) this.map.showPendingLayer?.(id, spec.display_name || spec.layer_id);
         const res = await this.build(id);
+        if (first) this.map.clearPendingLayer?.(id, res.success ? null : res.error);
         if (!res.success && !entry.added) this.layers.delete(id);
         return { ...res, ...(used.size && res.success && { live: true, tokens: [...used] }) };
     }

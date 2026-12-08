@@ -1,0 +1,172 @@
+/**
+ * sidebar-tabs.js — the sidebar's tabs, at every width (SchmidtDSE/glen#572).
+ *
+ * Layers and Report are the layer panel's two views (panel-sections.js);
+ * Chat is the agent. One tab shows at a time, and each has the sidebar's
+ * full height. On a phone the sidebar is the bottom sheet (mobile-sheet.js)
+ * with these same tabs. See docs/design/v5-layout.md.
+ *
+ * The agent never switches tabs. A tab that gains something while another is
+ * open gets a dot, and what arrived is brought into view when the visitor
+ * opens it. A tab with something still loading in it (an element marked
+ * `aria-busy="true"`: a chart re-running, a live hex layer building, the
+ * agent starting) shows a spinner.
+ */
+
+import { findSection, panelViews, VIEWS } from './panel-sections.js';
+
+/** The tabs, in order. */
+export const TABS = [
+    ['layers', 'Layers'],
+    ['report', 'Report'],
+    ['chat', 'Chat'],
+];
+
+/** Fired on the document when the tab changes, `detail.tab`. */
+export const TAB_EVENT = 'glen:sidebar-tab';
+
+const TAB_KEY = 'glen.sidebar.tab';
+
+function readTab(win) {
+    try {
+        return JSON.parse(win.localStorage.getItem(TAB_KEY) || '{}')[win.location?.pathname || ''] || null;
+    } catch {
+        return null;
+    }
+}
+
+function writeTab(win, tab) {
+    try {
+        const all = JSON.parse(win.localStorage.getItem(TAB_KEY) || '{}');
+        all[win.location?.pathname || ''] = tab;
+        win.localStorage.setItem(TAB_KEY, JSON.stringify(all));
+    } catch {
+        // storage blocked: the choice lasts for this page only
+    }
+}
+
+/**
+ * The tab a page opens on: the visitor's last choice on this page, else Chat
+ * when the app has chat, else the panel's own view (Report when the app has
+ * settings or charts, Layers otherwise).
+ * @param {{stored: string|null, chat: boolean, view: string}} state
+ * @returns {string}
+ */
+export function openingTab({ stored, chat, view }) {
+    if (stored === 'chat' && chat) return 'chat';
+    if (stored && stored in VIEWS) return stored;
+    return chat ? 'chat' : view;
+}
+
+/**
+ * Build the tab bar after the sidebar's header and keep the tabs, the
+ * panel's views and `body[data-tab]` in step.
+ *
+ * @param {HTMLElement} sidebar - `#sidebar`, holding `#sidebar-layers-pane`
+ * @param {Object} [opts]
+ * @param {boolean} [opts.chat] - false for an app with no chat: no Chat tab
+ * @returns {{ readonly active: string, setTab: (name: string, opts?: {chosen?: boolean}) => void, bar: HTMLElement }}
+ */
+export function sidebarTabs(sidebar, { chat = true } = {}) {
+    const doc = sidebar.ownerDocument;
+    const win = doc.defaultView;
+    const pane = doc.getElementById('sidebar-layers-pane');
+    const views = panelViews(pane);
+
+    const bar = doc.createElement('div');
+    bar.id = 'sidebar-tabs';
+    bar.setAttribute('role', 'tablist');
+    bar.setAttribute('aria-label', 'Sidebar');
+    const buttons = {};
+    for (const [name, label] of TABS) {
+        if (name === 'chat' && !chat) continue;
+        const b = doc.createElement('button');
+        b.type = 'button';
+        b.className = 'sidebar-tab';
+        b.dataset.tab = name;
+        b.setAttribute('role', 'tab');
+        b.textContent = label;
+        b.addEventListener('click', () => tabs.setTab(name, { chosen: true }));
+        buttons[name] = b;
+        bar.appendChild(b);
+    }
+    const header = sidebar.querySelector(':scope > #sidebar-header');
+    if (header) header.after(bar); else sidebar.prepend(bar);
+
+    let active = openingTab({ stored: readTab(win), chat, view: views.view });
+
+    const tabs = {
+        get active() { return active; },
+        bar,
+        setTab(name, { chosen = false } = {}) {
+            if (!(name in buttons)) return;
+            if (name === 'report' && !views.available) name = 'layers';
+            active = name;
+            if (chosen) writeTab(win, name);
+            if (name in VIEWS) {
+                views.setCovered(false);
+                views.setView(name, { chosen });
+            } else {
+                views.setCovered(true);
+            }
+            render();
+            doc.dispatchEvent(new win.CustomEvent(TAB_EVENT, { detail: { tab: name } }));
+        },
+    };
+
+    // Whether a tab has something still loading in it.
+    function busy(name) {
+        if (name === 'chat') return doc.getElementById('chat-messages')?.getAttribute('aria-busy') === 'true';
+        return VIEWS[name].some(s => findSection(pane, s)?.querySelector('[aria-busy="true"]'));
+    }
+
+    function render() {
+        doc.body.dataset.tab = active;
+        for (const [name, b] of Object.entries(buttons)) {
+            b.setAttribute('aria-selected', String(name === active));
+            b.tabIndex = name === active ? 0 : -1;
+            b.classList.toggle('has-news', name in VIEWS && views.news.has(name));
+            const loading = busy(name);
+            b.classList.toggle('is-busy', loading);
+            if (loading) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
+        }
+        if (buttons.report) buttons.report.hidden = !views.available;
+        // one tab is no choice: no bar
+        bar.hidden = Object.values(buttons).filter(b => !b.hidden).length < 2;
+    }
+
+    // Follow the views: Report comes and goes with its content, and when the
+    // pane changes view by itself (Report for the app's own settings, Layers
+    // when Report empties) the tab follows, unless Chat is open.
+    views.subscribe(v => {
+        if (active !== 'chat' && active !== v.view) active = v.view;
+        render();
+    });
+
+    // Follow what is loading in each tab.
+    if (win?.MutationObserver) {
+        // the tab bar's own changes are not news: rendering marks the tabs
+        // busy, and reacting to that would render for ever
+        new win.MutationObserver(records => {
+            if (records.some(r => !bar.contains(r.target))) render();
+        }).observe(sidebar, {
+            subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy'],
+        });
+    }
+
+    // Arrow keys move between tabs, as in any tab list.
+    bar.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        const shown = Object.values(buttons).filter(b => !b.hidden);
+        const i = shown.findIndex(b => b.dataset.tab === active);
+        const next = shown[(i + (e.key === 'ArrowRight' ? 1 : shown.length - 1)) % shown.length];
+        if (!next) return;
+        e.preventDefault();
+        tabs.setTab(next.dataset.tab, { chosen: true });
+        next.focus();
+    });
+
+    if (active in VIEWS) views.setView(active); else views.setCovered(true);
+    render();
+    return tabs;
+}

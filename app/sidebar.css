@@ -1,4 +1,4 @@
-/* sidebar.css — layout + chrome for the opt-in full-height sidebar.
+/* sidebar.css — layout + chrome for the sidebar, glen's one layout since v5.
  *
  * Safe to load unconditionally: every rule is either scoped to
  * body.sidebar-mode, or targets IDs that only exist in sidebar mode.
@@ -94,138 +94,128 @@ body.sidebar-mode #sidebar-hide:hover {
     background: var(--chrome-hover);
 }
 
-/* ----- Layers pane ------------------------------------------------------- */
+/* ----- Tabs (SchmidtDSE/glen#572) -------------------------------------
+   Layers, Report and Chat, one on show at a time, each with the sidebar's
+   full height (sidebar-tabs.js, docs/design/v5-layout.md). The same bar is
+   the bottom sheet's tabs on a phone. */
 
-body.sidebar-mode:not(.sheet-mode) #sidebar-layers-pane {
-    flex: 0 0 auto;
-    max-height: 40%;
-    overflow-y: auto;
-    padding: 8px 12px 16px;
-    /* Divider line lives on .sidebar-splitter when the splitter is visible. */
-}
-
-/* Once the user drags the splitter, switch to fixed-pixel sizing.
- * Skipped when either pane is collapsed (other rules below take over). */
-body.sidebar-mode.layers-pane-resized:not(.sheet-mode):not(.chat-collapsed)
-    #sidebar-layers-pane:not(.collapsed) {
-    flex: 0 0 var(--layers-pane-height, 200px);
-    max-height: none;
-}
-
-/* When chat is collapsed, layers pane fills the available height. */
-body.sidebar-mode.chat-collapsed:not(.sheet-mode) #sidebar-layers-pane {
-    flex: 1 1 auto;
-    max-height: none;
-    border-bottom: 1px solid var(--chrome-line);
-}
-
-/* With no chat (SchmidtDSE/glen#572) the layer panel is the sidebar. */
-body.sidebar-mode.no-chat:not(.sheet-mode) #sidebar-layers-pane {
-    flex: 1 1 auto;
-    max-height: none;
-}
-
-/* Layers pane keeps a visible divider when its own splitter is hidden
- * (which happens when the layers pane itself is collapsed). */
-body.sidebar-mode #sidebar-layers-pane.collapsed {
-    border-bottom: 1px solid var(--chrome-line);
-}
-
-/* Collapse behavior — mirror the floating-mode #menu rules in style.css
- * (#menu only matches in floating mode, so sidebar needs its own copies). */
-body.sidebar-mode #sidebar-layers-pane.collapsed > .panel-section {
-    display: none;
-}
-
-body.sidebar-mode #sidebar-layers-pane:not(.collapsed) .menu-header .section-title {
-    display: none;
-}
-
-body.sidebar-mode #sidebar-layers-pane:not(.collapsed) .menu-header {
-    justify-content: space-between;
-    margin-bottom: 4px;
-}
-
-/* ----- Splitter between layers pane and chat ---------------------------- */
-
-body.sidebar-mode .sidebar-splitter {
-    flex: 0 0 5px;
-    background: transparent;
-    border-bottom: 1px solid var(--chrome-line);
-    cursor: row-resize;
-    transition: background 120ms ease, border-color 120ms ease;
-    z-index: 1;
-}
-
-body.sidebar-mode .sidebar-splitter:hover {
-    background: var(--chrome-accent-wash);
-    border-bottom-color: var(--chrome-accent);
-}
-
-/* Hide the splitter when either side is fully collapsed — nothing to drag. */
-body.sidebar-mode.chat-collapsed .sidebar-splitter,
-body.sidebar-mode #sidebar-layers-pane.collapsed + .sidebar-splitter {
-    display: none;
-}
-
-/* ----- Chat section header (collapse toggle bar) ------------------------ */
-
-body.sidebar-mode #chat-section-header {
+body.sidebar-mode #sidebar-tabs {
     flex: 0 0 auto;
     display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    padding: 4px 8px;
-    font-size: 11px;
-    color: var(--chrome-fg-muted);
-    letter-spacing: 0.4px;
-    text-transform: uppercase;
-}
-
-body.sidebar-mode #chat-section-header .section-title {
-    margin: 0;
-    font-weight: 600;
-    /* Mirror layers menu-header: only show the title while collapsed. */
-    display: none;
-}
-
-body.sidebar-mode.chat-collapsed #chat-section-header {
-    justify-content: space-between;
+    gap: 6px;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--chrome-line);
 }
 
-body.sidebar-mode.chat-collapsed #chat-section-header .section-title {
-    display: inline;
+body.sidebar-mode #sidebar-tabs[hidden] {
+    display: none;
 }
 
-/* Opt-in via sidebar.chat_title: show the heading persistently (not just
- * while collapsed), mirroring the always-visible layers "Overlays" label. */
-body.sidebar-mode #chat-section-header.has-chat-title {
-    justify-content: space-between;
-}
-
-body.sidebar-mode #chat-section-header.has-chat-title .section-title {
-    display: inline;
-}
-
-body.sidebar-mode #chat-section-toggle {
-    background: transparent;
-    border: none;
-    color: inherit;
-    font-size: 14px;
-    line-height: 1;
-    cursor: pointer;
-    padding: 0 6px;
-    border-radius: 3px;
-}
-
-body.sidebar-mode #chat-section-toggle:hover {
+.sidebar-tab {
+    position: relative;
+    flex: 1;
+    padding: 6px 10px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--chrome-fg-muted);
     background: var(--chrome-hover);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    cursor: pointer;
 }
 
-/* Hide chat content when collapsed; layers pane fills the gap. */
-body.sidebar-mode.chat-collapsed #chat-messages,
-body.sidebar-mode.chat-collapsed #chat-input-container {
+.sidebar-tab:hover {
+    color: var(--chrome-fg);
+}
+
+.sidebar-tab[aria-selected="true"] {
+    background: var(--control-bg);
+    color: var(--control-fg);
+}
+
+.sidebar-tab[hidden] {
+    display: none;
+}
+
+/* Something new in a tab the visitor is not looking at: a chart the agent
+   drew, or a slider it made, while another tab was open. */
+.sidebar-tab.has-news::after {
+    content: '';
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--control-accent, var(--control-bg));
+}
+
+/* Something still loading in a tab (sidebar-tabs.js): a small spinner
+   before its name, whichever tab is open. */
+.sidebar-tab.is-busy::before {
+    content: '';
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 6px;
+    vertical-align: -1px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: sidebar-tab-spin 0.8s linear infinite;
+}
+
+@keyframes sidebar-tab-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sidebar-tab.is-busy::before {
+        animation: none;
+        border-right-color: currentColor;
+        opacity: 0.6;
+    }
+}
+
+/* The chat's line while the agent starts. */
+body.sidebar-mode .chat-starting {
+    color: var(--chrome-fg-muted);
+    font-size: 13px;
+    padding: 4px 2px;
+}
+
+/* ----- The panes: one at a time ------------------------------------------ */
+
+body.sidebar-mode #sidebar-layers-pane {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 12px 16px;
+}
+
+body.sidebar-mode[data-tab="chat"] #sidebar-layers-pane,
+body.sidebar-mode:not([data-tab="chat"]) #chat-messages,
+body.sidebar-mode:not([data-tab="chat"]) #chat-input-container,
+body.sidebar-mode:not(.no-chat):not([data-tab="chat"]) #sidebar-footer,
+body.sidebar-mode:not([data-tab="chat"]) #api-settings-panel {
+    display: none;
+}
+
+/* The tabs do what the panel's own fold button did, so it and its row go,
+   and a panel folded under v4 opens again. */
+body.sidebar-mode #sidebar-layers-pane > .menu-header {
+    display: none;
+}
+
+body.sidebar-mode #sidebar-layers-pane.collapsed > .panel-section:not([hidden]) {
+    display: block;
+}
+
+/* The tab is called Layers, so the layer list needs no heading of its own:
+   its groups sit under Basemap. */
+body.sidebar-mode #sidebar-layers-pane > .panel-section[data-section="layers"] > .section-title {
     display: none;
 }
 
@@ -366,25 +356,8 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
 
     /* Desktop chrome that the sheet replaces. */
     body.sidebar-mode.sheet-mode .sidebar-resize-handle,
-    body.sidebar-mode.sheet-mode .sidebar-splitter,
     body.sidebar-mode.sheet-mode #sidebar-header,
-    body.sidebar-mode.sheet-mode #sidebar-show-btn,
-    body.sidebar-mode.sheet-mode #chat-section-header {
-        display: none;
-    }
-
-    /* The panel's fold button too: the sheet's tabs and detents do its job,
-       and on its own row it read as part of Settings (SchmidtDSE/glen#559).
-       A panel folded at desktop width opens again here. */
-    body.sidebar-mode.sheet-mode #sidebar-layers-pane > .menu-header {
-        display: none;
-    }
-
-    body.sidebar-mode.sheet-mode #sidebar-layers-pane.collapsed > .panel-section {
-        display: block;
-    }
-
-    body.sidebar-mode.sheet-mode #sidebar-layers-pane.collapsed > .panel-section[hidden] {
+    body.sidebar-mode.sheet-mode #sidebar-show-btn {
         display: none;
     }
 
@@ -412,50 +385,19 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
         background: var(--chrome-fg-muted);
     }
 
-    /* ----- Tabs ----- */
-    #sheet-tabs {
-        flex: 0 0 auto;
-        display: flex;
-        gap: 6px;
+    /* ----- Tabs: the sidebar's, under the handle ----- */
+    body.sidebar-mode.sheet-mode #sidebar-tabs {
         padding: 0 12px 10px;
+        border-bottom: 0;
     }
 
-    /* One tab is no choice: an app with no chat and nothing in Analysis
-       shows the Map view under the handle alone (SchmidtDSE/glen#572). */
-    #sheet-tabs:not(:has(.sheet-tab:not([hidden]) ~ .sheet-tab:not([hidden]))) {
-        display: none;
-    }
-
-    .sheet-tab {
-        flex: 1;
+    body.sheet-mode .sidebar-tab {
         padding: 9px 10px;
-        font: inherit;
-        font-size: 14px;
-        color: var(--chrome-fg);
-        background: var(--chrome-hover);
-        border: 1px solid transparent;
-        border-radius: 6px;
-        cursor: pointer;
-    }
-
-    .sheet-tab[aria-selected="true"] {
-        background: var(--control-bg);
-        color: var(--control-fg);
-    }
-
-    /* ----- Panes: one at a time ----- */
-    body.sheet-mode[data-sheet-tab="chat"] #sidebar-layers-pane,
-    body.sheet-mode:not([data-sheet-tab="chat"]) #chat-messages,
-    body.sheet-mode:not([data-sheet-tab="chat"]) #chat-input-container,
-    body.sheet-mode:not([data-sheet-tab="chat"]) #sidebar-footer,
-    body.sheet-mode:not([data-sheet-tab="chat"]) #api-settings-panel {
-        display: none;
     }
 
     /* The one pane on show fills the sheet and scrolls inside it. Without
        this the layers list keeps its natural height, overflows a short
        sheet, and its bottom — and the chat below it — cannot be reached. */
-    body.sidebar-mode.sheet-mode #sidebar-layers-pane,
     body.sidebar-mode.sheet-mode #chat-messages {
         flex: 1 1 auto;
         min-height: 0;
@@ -464,9 +406,7 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
         overscroll-behavior: contain;
     }
 
-    /* The desktop pane's padding is scoped out of sheet mode along with its
-       splitter sizing, so restore the gutter here — without it the layer
-       list and action buttons sit flush against the screen edge. */
+    /* A wider gutter on a phone, where the list meets the screen edge. */
     body.sidebar-mode.sheet-mode #sidebar-layers-pane {
         padding: 8px 16px 16px;
     }
@@ -478,7 +418,7 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
     }
 
     /* ----- What stays on the map ---------------------------------------
-       A layer's legend moves under its row in the Map tab (map-manager.js,
+       A layer's legend moves under its row in the Layers tab (map-manager.js,
        SchmidtDSE/glen#562). The rail keeps the rest (the H3 badge, the
        legend of a layer with no row) and floats above the sheet's top edge. */
     body.sidebar-mode.sheet-mode #map-overlay-rail {
@@ -496,7 +436,7 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
 
     /* Inputs below 16px make iOS Safari zoom the whole page on focus. */
     body.sheet-mode #chat-input,
-    body.sheet-mode .sheet-tab {
+    body.sheet-mode .sidebar-tab {
         font-size: 16px;
     }
 }

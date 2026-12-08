@@ -214,7 +214,7 @@ Note: some layers have a config default filter applied at startup. This tool rem
 
         {
             name: 'create_slider',
-            description: `Add a slider that filters a vector layer by a numeric feature property, such as a year. The reader drags it and the map shows only the matching features, with no query. It goes under the layer's name in the Layers list, and the result's "placement" says where; tell the reader that.
+            description: `Add a slider that filters a vector layer by a numeric feature property, such as a year. The reader drags it and the map shows only the matching features, with no query.
 
 mode "range" (default): two handles, showing features whose field lies between them, e.g. fires from 2000 to 2025.
 mode ">=" or "<=": one handle, showing features at or above, or at or below, its value.

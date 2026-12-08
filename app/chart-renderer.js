@@ -315,7 +315,7 @@ export class ChartRenderer {
         // if the visitor had folded it; an app's own charts open in place
         if (removable) {
             unfoldSection(this.mount || d.body, SECTION.CHARTS);
-            noteViewNews(this.mount || d.body, 'analysis');
+            noteViewNews(this.mount || d.body, 'report');
             card.scrollIntoView?.({ block: 'nearest' });
         }
         return { id };
@@ -346,8 +346,11 @@ export class ChartRenderer {
     /** (Re)draw an entry's figure at its card's current width. */
     _drawFigure(entry) {
         if (!entry || !entry.body) return;
-        const width = Math.max(220, entry.body.clientWidth || 400);
         entry.width = entry.body.clientWidth || 0;
+        // a chart loading for the first time shows that, not an empty chart,
+        // even when a change of width (its tab opening) asks for a redraw
+        if (!entry.rows.length && entry.card.getAttribute('aria-busy') === 'true') return;
+        const width = Math.max(220, entry.body.clientWidth || 400);
         const figure = this._figure(entry.spec, entry.rows, { width, height: Math.round(Math.min(320, Math.max(200, width * 0.62))) });
         if (figure) entry.body.replaceChildren(figure);
     }
@@ -444,10 +447,13 @@ export class ChartRenderer {
         if (!entry) return;
         entry.card.classList.toggle('chart-card--loading', !!loading);
         entry.card.setAttribute('aria-busy', loading ? 'true' : 'false');
-        entry.status.textContent = loading ? 'Updating…' : (error || '');
+        // a chart with no rows yet is loading for the first time, not updating
+        const first = !entry.rows.length;
+        entry.status.textContent = loading ? (first ? 'Loading…' : 'Updating…') : (error || '');
         entry.status.classList.toggle('chart-card-status--error', !loading && !!error);
-        // a chart that never drew shows its error alone
-        if (error && !entry.rows.length) entry.body.replaceChildren();
+        // a chart that never drew shows its error, or that it is loading, alone,
+        // not an empty chart's "No rows to chart."
+        if ((error || loading) && first) entry.body.replaceChildren();
     }
 
     /** Hide or show a chart's card, as a chart's `when` does. */

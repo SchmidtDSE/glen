@@ -3,83 +3,140 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { panelSection, panelViews, noteViewNews, SECTION } from '../app/panel-sections.js';
 import { mountSetting, setLayerSlotResolver, settingsList, SETTING } from '../app/settings-section.js';
 import { MapManager } from '../app/map-manager.js';
+import { sidebarTabs, openingTab } from '../app/sidebar-tabs.js';
+import { buildLayout, chatStarted } from '../app/layout-manager.js';
 
 const tick = () => new Promise(r => setTimeout(r, 0));
 
-/** The panel's Map and Analysis views (SchmidtDSE/glen#562). */
-describe('panel views', () => {
-    let pane;
-    beforeEach(() => {
-        localStorage.clear();
-        document.body.innerHTML = '<div id="sidebar-layers-pane"><div class="menu-header"><button id="menu-toggle"></button></div></div>';
+/** The sidebar's tabs and the panel's two views (SchmidtDSE/glen#562, SchmidtDSE/glen#572). */
+describe('sidebar tabs', () => {
+    let pane, sidebar;
+    function build({ chat = true } = {}) {
+        document.body.innerHTML = '<aside id="sidebar"><div id="sidebar-header"></div>'
+            + '<div id="sidebar-layers-pane"><div class="menu-header"></div></div></aside>';
+        sidebar = document.getElementById('sidebar');
         pane = document.getElementById('sidebar-layers-pane');
-        panelSection(pane, SECTION.MAP, { title: 'Map' });
+        panelSection(pane, SECTION.MAP, { title: 'Basemap' });
         panelSection(pane, SECTION.LAYERS, { title: 'Layers' });
+        return sidebarTabs(sidebar, { chat });
+    }
+    const tab = name => document.querySelector(`.sidebar-tab[data-tab="${name}"]`);
+    beforeEach(() => localStorage.clear());
+
+    it('puts Layers, Report and Chat after the header, and opens on Chat', () => {
+        const tabs = build();
+        expect(document.getElementById('sidebar-header').nextElementSibling.id).toBe('sidebar-tabs');
+        expect([...document.querySelectorAll('.sidebar-tab')].map(b => b.textContent)).toEqual(['Layers', 'Report', 'Chat']);
+        expect(tabs.active).toBe('chat');
+        expect(document.body.dataset.tab).toBe('chat');
+        expect(tab('chat').getAttribute('aria-selected')).toBe('true');
+        expect(pane._glenViews.covered).toBe(true);
     });
 
-    const bar = () => pane.querySelector('.panel-views');
-
-    it('shows Map, with no switch, while Analysis is empty', () => {
-        const views = panelViews(pane);
-        expect(views.view).toBe('map');
-        expect(views.available).toBe(false);
-        expect(bar().hidden).toBe(true);
-        expect(bar().parentElement.className).toBe('menu-header');
-        expect(pane.dataset.view).toBe('map');
-        views.setView('analysis');
-        expect(views.view).toBe('map');
-    });
-
-    it("opens on Analysis when the app itself puts something there", async () => {
-        const views = panelViews(pane);
+    it('offers Report only while it has something in it', async () => {
+        const tabs = build();
+        expect(tab('report').hidden).toBe(true);
+        tabs.setTab('report');
+        expect(tabs.active).toBe('layers');
         const { section } = panelSection(pane, SECTION.SETTINGS, { title: 'Settings' });
         section.hidden = false;
         await tick();
-        expect(views.available).toBe(true);
-        expect(views.view).toBe('analysis');
-        expect(bar().hidden).toBe(false);
-        section.hidden = true;
-        await tick();
-        expect(views.view).toBe('map');
+        expect(tab('report').hidden).toBe(false);
+        // the app's own settings open Report, as the visitor has chosen nothing
+        expect(tabs.active).toBe('report');
     });
 
-    it('marks a chart the agent drew instead of switching to it', async () => {
-        const views = panelViews(pane);
-        const { section } = panelSection(pane, SECTION.CHARTS, { title: 'Charts' });
-        section.hidden = false;
-        noteViewNews(pane, 'analysis');
-        await tick();
-        expect(views.view).toBe('map');
-        expect(pane.querySelector('.panel-view[data-view="analysis"]').classList.contains('has-news')).toBe(true);
-        pane.querySelector('.panel-view[data-view="analysis"]').click();
-        expect(views.view).toBe('analysis');
-        expect(views.news.size).toBe(0);
-    });
-
-    it("remembers the visitor's choice for the page", async () => {
-        let views = panelViews(pane);
+    it('opens on Report, with no chat, when the app itself puts something there', async () => {
+        const tabs = build({ chat: false });
+        expect(tab('chat')).toBeNull();
+        expect(tabs.active).toBe('layers');
         panelSection(pane, SECTION.SETTINGS, { title: 'Settings' }).section.hidden = false;
         await tick();
-        pane.querySelector('.panel-view[data-view="map"]').click();
-        // a fresh page: the remembered choice wins over the app's content
-        document.body.innerHTML = '<div id="p"></div>';
-        pane = document.getElementById('p');
-        panelSection(pane, SECTION.SETTINGS, { title: 'Settings' }).section.hidden = false;
-        views = panelViews(pane);
-        await tick();
-        expect(views.view).toBe('map');
+        expect(tabs.active).toBe('report');
+        expect(document.body.dataset.tab).toBe('report');
+        expect(pane.dataset.view).toBe('report');
     });
 
-    it('moves the switch into a header row made after it', () => {
-        document.body.innerHTML = '<div id="p"></div>';
-        pane = document.getElementById('p');
+    it('hides the bar when there is only one tab', () => {
+        build({ chat: false });
+        expect(document.getElementById('sidebar-tabs').hidden).toBe(true);
+    });
+
+    it('marks a chart the agent drew instead of switching to it, and clears the dot when opened', async () => {
+        const tabs = build();
+        panelSection(pane, SECTION.CHARTS, { title: 'Charts' }).section.hidden = false;
+        noteViewNews(pane, 'report');
+        await tick();
+        expect(tabs.active).toBe('chat');
+        expect(tab('report').classList.contains('has-news')).toBe(true);
+        tab('report').click();
+        expect(tabs.active).toBe('report');
+        expect(tab('report').classList.contains('has-news')).toBe(false);
+    });
+
+    it('marks the open view too while Chat covers it', () => {
+        build();
         const views = panelViews(pane);
-        expect(bar().parentElement).toBe(pane);
-        const header = document.createElement('div');
-        header.className = 'menu-header';
-        pane.prepend(header);
-        views.setView('map');
-        expect(bar().parentElement).toBe(header);
+        expect(views.view).toBe('layers');
+        views.noteNews('layers');
+        expect(tab('layers').classList.contains('has-news')).toBe(true);
+    });
+
+    it("remembers the visitor's tab for the page", () => {
+        build().setTab('layers', { chosen: true });
+        const tabs = build();
+        expect(tabs.active).toBe('layers');
+        expect(document.body.dataset.tab).toBe('layers');
+    });
+
+    it('moves between tabs with the arrow keys', () => {
+        const tabs = build();
+        tabs.setTab('layers');
+        document.getElementById('sidebar-tabs').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+        expect(tabs.active).toBe('chat');   // Report is hidden, so skipped
+        document.getElementById('sidebar-tabs').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+        expect(tabs.active).toBe('layers');
+    });
+});
+
+describe('loading in a tab', () => {
+    beforeEach(() => {
+        localStorage.clear();
+        window.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    });
+
+    it('shows a spinner on a tab while something in it is busy, and on Chat while the agent starts', async () => {
+        document.body.innerHTML = '<div id="map"></div>';
+        const refs = buildLayout({ header: { enabled: false } });
+        const pane = document.getElementById('sidebar-layers-pane');
+        const tab = name => document.querySelector(`.sidebar-tab[data-tab="${name}"]`);
+        expect(tab('chat').classList.contains('is-busy')).toBe(true);
+        expect(refs.chatMount.messages.textContent).toBe('Starting the assistant…');
+
+        const { body } = panelSection(pane, SECTION.CHARTS, { title: 'Charts' });
+        const card = document.createElement('div');
+        card.setAttribute('aria-busy', 'true');
+        body.appendChild(card);
+        await tick();
+        expect(tab('report').classList.contains('is-busy')).toBe(true);
+        expect(tab('layers').classList.contains('is-busy')).toBe(false);
+        card.setAttribute('aria-busy', 'false');
+        await tick();
+        expect(tab('report').classList.contains('is-busy')).toBe(false);
+
+        chatStarted(refs.chatMount);
+        await tick();
+        expect(tab('chat').classList.contains('is-busy')).toBe(false);
+        expect(refs.chatMount.messages.textContent).toBe('');
+    });
+});
+
+describe('the opening tab', () => {
+    it("is the visitor's choice, else Chat, else the panel's view", () => {
+        expect(openingTab({ stored: null, chat: true, view: 'layers' })).toBe('chat');
+        expect(openingTab({ stored: 'report', chat: true, view: 'layers' })).toBe('report');
+        expect(openingTab({ stored: 'chat', chat: false, view: 'layers' })).toBe('layers');
+        expect(openingTab({ stored: 'nonsense', chat: false, view: 'report' })).toBe('report');
     });
 });
 

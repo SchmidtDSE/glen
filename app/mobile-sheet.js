@@ -20,12 +20,12 @@
  * Nothing is bound to the map surface. Horizontal drag there is pan, pinch is
  * zoom, and MapLibre keeps all of it — a swipe-to-switch gesture over the map
  * would misfire constantly. The sheet moves only from its own handle, and the
- * Map/Analysis/Chat switch is a tap. The handle is a real <button>, so the same
- * moves work from a keyboard.
+ * sidebar's tabs (sidebar-tabs.js) are taps. The handle is a real <button>, so
+ * the same moves work from a keyboard.
  */
 
+import { TAB_EVENT } from './sidebar-tabs.js';
 
-import { panelViews, VIEWS } from './panel-sections.js';
 /** Matches the narrow-viewport rules in sidebar.css. */
 export const SHEET_QUERY = '(max-width: 700px)';
 
@@ -34,18 +34,6 @@ export const SHEET_EVENT = 'glen:sheet-mode';
 
 /** Detent order, lowest first. `peek` is tall enough for handle + tabs. */
 export const PEEK_PX = 96;
-
-/**
- * Tabs, in order. Map and Analysis are the layer panel's two views
- * (panel-sections.js, SchmidtDSE/glen#562); Analysis appears only while it
- * has something in it. A layer's legend sits under its row in the Map view,
- * so there is no Legend tab.
- */
-export const TABS = [
-    ['map', 'Map'],
-    ['analysis', 'Analysis'],
-    ['chat', 'Chat'],
-];
 
 /**
  * The three detent heights in pixels, given the space available.
@@ -102,20 +90,15 @@ export function stepDetent(current, direction) {
  * @param {HTMLElement} sidebar
  * @param {Object} [opts]
  * @param {Window} [opts.win]
- * @param {boolean} [opts.chat] - false for an app with no chat: no Chat tab
  * @returns {{ destroy: () => void, setDetent: (d: string) => void }}
  */
-export function initMobileSheet(sidebar, { win = window, chat = true } = {}) {
+export function initMobileSheet(sidebar, { win = window } = {}) {
     const doc = sidebar.ownerDocument;
     const body = doc.body;
     const mq = win.matchMedia(SHEET_QUERY);
 
-    const { grabber, tabs, tabButtons } = buildControls(doc, chat ? TABS : TABS.filter(([name]) => name !== 'chat'));
+    const grabber = buildGrabber(doc);
     let detent = 'peek';
-    let active = 'map';
-    const pane = doc.getElementById('sidebar-layers-pane');
-    const views = pane ? panelViews(pane) : null;
-    const analysisTab = tabButtons.find(b => b.dataset.tab === 'analysis');
 
     function currentDetents() {
         const headerH = parseFloat(
@@ -136,18 +119,10 @@ export function initMobileSheet(sidebar, { win = window, chat = true } = {}) {
         body.dataset.sheetDetent = next;
     }
 
-    function setTab(name) {
-        if (name === 'analysis' && views && !views.available) name = 'map';
-        active = name;
-        if (views && name in VIEWS && views.view !== name) views.setView(name);
-        body.dataset.sheetTab = name;
-        for (const btn of tabButtons) {
-            btn.setAttribute('aria-selected', String(btn.dataset.tab === name));
-        }
-        // Choosing a tab from the collapsed state should show what was asked
-        // for, not just relabel a closed panel.
-        if (detent === 'peek') setDetent('half');
-    }
+    // Choosing a tab from the collapsed sheet shows what was asked for, not
+    // just a relabelled closed panel.
+    const onTab = () => { if (mq.matches && detent === 'peek') setDetent('half'); };
+    doc.addEventListener(TAB_EVENT, onTab);
 
     /* ----- Drag: handle only, never the map ----- */
     let dragFrom = null;
@@ -186,55 +161,21 @@ export function initMobileSheet(sidebar, { win = window, chat = true } = {}) {
         if (e.key === 'ArrowDown') { e.preventDefault(); setDetent(stepDetent(detent, -1)); }
     });
 
-    for (const btn of tabButtons) {
-        btn.addEventListener('click', () => {
-            const name = btn.dataset.tab;
-            if (views && name in VIEWS) views.setView(name, { chosen: true });
-            setTab(name);
-        });
-    }
-
-    /* ----- Follow the panel's views -----
-       The Analysis tab shows while Analysis has something in it, with a dot
-       for something new there. A view change made elsewhere (the panel
-       switching to Analysis for an app's own params, or back to Map when
-       Analysis empties) moves the tab too, unless Chat is on show. */
-    function syncViews(v) {
-        analysisTab.hidden = !v.available;
-        analysisTab.classList.toggle('has-news', v.news.has('analysis'));
-        if (!mq.matches || active === 'chat' || active === v.view) return;
-        active = v.view;
-        body.dataset.sheetTab = active;
-        for (const btn of tabButtons) {
-            btn.setAttribute('aria-selected', String(btn.dataset.tab === active));
-        }
-    }
-    if (views) {
-        views.subscribe(syncViews);
-        active = views.view;
-        syncViews(views);
-    } else {
-        analysisTab.hidden = true;
-    }
-
     // Map-manager moves each layer's legend into its row while the sheet is
     // up, and back to the map's legend panel when it goes (core/main.js).
     const announce = on => doc.dispatchEvent(new win.CustomEvent(SHEET_EVENT, { detail: { on } }));
 
     function enable() {
         body.classList.add('sheet-mode');
-        if (!grabber.isConnected) sidebar.prepend(grabber, tabs);
-        setTab(active);
+        if (!grabber.isConnected) sidebar.prepend(grabber);
         setDetent(detent);
         announce(true);
     }
     function disable() {
         body.classList.remove('sheet-mode');
         delete body.dataset.sheetDetent;
-        delete body.dataset.sheetTab;
         doc.documentElement.style.removeProperty('--sheet-h');
         grabber.remove();
-        tabs.remove();
         announce(false);
     }
     const onChange = () => (mq.matches ? enable() : disable());
@@ -247,34 +188,17 @@ export function initMobileSheet(sidebar, { win = window, chat = true } = {}) {
         setDetent,
         destroy() {
             mq.removeEventListener?.('change', onChange);
+            doc.removeEventListener(TAB_EVENT, onTab);
             disable();
         },
     };
 }
 
-function buildControls(doc, tabList = TABS) {
+function buildGrabber(doc) {
     const grabber = doc.createElement('button');
     grabber.id = 'sheet-grabber';
     grabber.type = 'button';
     grabber.setAttribute('aria-label', 'Panel peek — activate to expand');
     grabber.innerHTML = '<span></span>';
-
-    const tabs = doc.createElement('div');
-    tabs.id = 'sheet-tabs';
-    tabs.setAttribute('role', 'tablist');
-    tabs.setAttribute('aria-label', 'Panel');
-
-    const tabButtons = [];
-    for (const [name, label] of tabList) {
-        const btn = doc.createElement('button');
-        btn.type = 'button';
-        btn.className = 'sheet-tab';
-        btn.dataset.tab = name;
-        btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', String(name === 'map'));
-        btn.textContent = label;
-        tabs.appendChild(btn);
-        tabButtons.push(btn);
-    }
-    return { grabber, tabs, tabButtons };
+    return grabber;
 }

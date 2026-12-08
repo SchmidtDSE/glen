@@ -22,7 +22,7 @@
  */
 
 import { MapManager } from '../app/map-manager.js';
-import { buildLayout, sidebarHooks } from '../app/layout-manager.js';
+import { buildLayout, sidebarHooks, chatStarted } from '../app/layout-manager.js';
 import { SHEET_EVENT } from '../app/mobile-sheet.js';
 import { createGeocoder } from '../app/geocoder.js';
 import { mountDataPage, dataFooterLinks } from '../app/data-page.js';
@@ -34,7 +34,7 @@ import { PortolanCatalog, exportCatalogView } from './portolan-catalog.js';
 import { createCoreMapTools } from './map-tools.js';
 import { loadPrompts } from './prompt.js';
 import { ensurePanelActions } from '../app/panel-actions.js';
-import { initialView, loadHighlighter, loadStylesheets, addScripts, addStylesheets, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, resolveModels } from './boot.js';
+import { initialView, loadHighlighter, loadStylesheets, addScripts, addStylesheets, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, resolveModels, runReadyHooks } from './boot.js';
 import { createBootProgress } from '../app/boot-progress.js';
 import { bindMapLink, linkParams, parseMapView } from '../app/link-state.js';
 
@@ -274,6 +274,7 @@ async function boot(extraPlugins, progress, given = {}) {
     await chatScripts;
     const GlenChatUI = glenChatUI(chat.ChatUI);
     const ui = new GlenChatUI(agent, appConfig, layoutRefs.chatMount, mapManager, ctx.charts || null);
+    chatStarted(layoutRefs.chatMount);
     ui.catalog = exportCatalogView(catalog);
     ctx.agent = agent;
     ctx.ui = ui;
@@ -284,12 +285,6 @@ async function boot(extraPlugins, progress, given = {}) {
 }
 
 /* ── Helpers ──────────────────────────────────────────────────────────── */
-
-async function runReadyHooks(hooks, args) {
-    for (const fn of hooks) {
-        try { await fn(args); } catch (err) { console.error('[core] onReady hook failed:', err); }
-    }
-}
 
 async function loadPluginModules(specs) {
     const out = [];

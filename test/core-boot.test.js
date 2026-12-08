@@ -232,3 +232,19 @@ describe('resolveModels', () => {
         expect(await resolveModels({}, h)).toEqual({ source: 'none', notice: NO_MODEL_SERVICE });
     });
 });
+
+describe('runReadyHooks', () => {
+    it('starts every hook at once, so a slow one holds back none of the others', async () => {
+        const { runReadyHooks } = await import('../core/boot.js');
+        const started = [];
+        let releaseSlow;
+        const slow = () => { started.push('hex'); return new Promise(r => { releaseSlow = r; }); };
+        const fast = async () => { started.push('charts'); };
+        const failing = async () => { started.push('bad'); throw new Error('boom'); };
+        const done = runReadyHooks([slow, failing, fast], {});
+        await Promise.resolve();
+        expect(started).toEqual(['hex', 'bad', 'charts']);
+        releaseSlow();
+        await expect(done).resolves.toBeUndefined();
+    });
+});
