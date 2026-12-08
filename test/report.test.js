@@ -580,3 +580,121 @@ describe('references', () => {
         expect(v).toEqual({ label: 'In 30x30', value: 0.1, references: [{ label: 'California', value: 0.26 }, { label: 'Report', value: 0.261 }] });
     });
 });
+
+describe('custom card types and code tokens', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        document.head.innerHTML = '';
+        pane = document.getElementById('pane');
+    });
+    const manager = { id: 'manager', token: 'MANAGER', options: ['all', 'federal'] };
+    const config = {
+        subject: {
+            label: 'Area',
+            region: { id: 'CA', label: 'California', cells: 'STATE' },
+            kinds: [{ id: 'county', label: 'Counties', singular: 'County', list: 'COUNTIES', cells: "COUNTY '{{ID}}'" }],
+        },
+        references: [{ id: 'state', label: 'California', subject: 'region' }],
+        sections: [
+            { id: 'overview', queries: { protection: 'PROTECTION {{LAND}}' }, cards: [{ type: 'number', query: 'protection', field: 'v' }] },
+            {
+                id: 'habitat',
+                queries: { features: 'FEATURES {{LAND}}' },
+                cards: [
+                    { type: 'representation', query: 'features', title: 'Habitats' },
+                    { type: 'plain', query: 'features' },
+                ],
+            },
+        ],
+    };
+    const answers = {
+        COUNTIES: [{ id: '06037', name: 'Los Angeles County' }],
+        'PROTECTION LAND(STATE)': [{ v: 0.26 }],
+        "PROTECTION LAND(COUNTY '06037')": [{ v: 0.1 }],
+        "PROTECTION LAND(COUNTY '06037') federal": [{ v: 0.05 }],
+        'FEATURES LAND(STATE)': [{ f: 'oak', pct: 0.3 }],
+        "FEATURES LAND(COUNTY '06037')": [{ f: 'oak', pct: 0.2 }],
+    };
+    async function make({ load = true } = {}) {
+        const extensions = { cards: new Map(), tokens: new Map() };
+        // a token built in code, as ca-30x30's {{LAND}} with its manager filter
+        extensions.tokens.set('LAND', ({ subject, settings }) => (subject ? `LAND({{CELLS}})${settings.manager === 'federal' ? ' federal' : ''}` : null));
+        const seen = [];
+        extensions.cards.set('representation', {
+            ...(load && {
+                async load({ card, run, subject, references }) {
+                    const state = references.find(r => r.id === 'state');
+                    const [rows, level, stateRows] = await Promise.all([
+                        run(card.query),
+                        run('overview/protection', { subject: 'region' }),
+                        state.isSubject ? null : run(card.query, { subject: 'region' }),
+                    ]);
+                    return { rows, level: level[0].v, stateRows, name: subject.name };
+                },
+            }),
+            render(el, card, data, { format }) {
+                seen.push(data);
+                el.innerHTML = load
+                    ? `<p class="rep">${data.name}: ${data.rows[0].f} ${format(data.rows[0].pct, 'pct')}, state level ${format(data.level, 'pct')}${data.stateRows ? `, state ${format(data.stateRows[0].pct, 'pct')}` : ''}</p>`
+                    : `<p class="rep">${data.length} rows</p>`;
+            },
+            describe: (card, data) => [{ label: card.title, value: data.rows[0].pct }],
+            css: '.rep { color: red }',
+        });
+        extensions.cards.set('plain', { render(el, card, rows) { el.textContent = `plain ${rows.length}`; } });
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const params = new ParamBus([manager]);
+        const query = vi.fn(async (sql) => answers[sql] || []);
+        const report = new Report({ spec, query, params, pane, extensions });
+        await report.start();
+        return { report, query, params, seen };
+    }
+    const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setTimeout(r, 0)); };
+    const card = (i) => pane.querySelectorAll('.report-card')[i];
+
+    it('fills a code token from the subject and the controls', async () => {
+        const { report, query, params } = await make();
+        await settle();
+        expect(query.mock.calls.map(c => c[0])).toContain('PROTECTION LAND(STATE)');
+        report.choose('06037', { kind: 'county' });
+        await settle();
+        expect(query.mock.calls.map(c => c[0])).toContain("PROTECTION LAND(COUNTY '06037')");
+        params.set('manager', 'federal');
+        await settle();
+        expect(query.mock.calls.map(c => c[0])).toContain("PROTECTION LAND(COUNTY '06037') federal");
+    });
+
+    it('loads a custom card\'s rows for the subject and the region, and draws it in a frame like the others', async () => {
+        const { report } = await make();
+        await settle();
+        expect(card(1).textContent).toMatch(/California: oak 30%, state level 26%$/);
+        report.choose('06037', { kind: 'county' });
+        await settle();
+        expect(card(1).textContent).toMatch(/Los Angeles County: oak 20%, state level 26%, state 30%/);
+        expect(card(1).getAttribute('aria-busy')).toBe('false');
+        expect(document.head.querySelector('style[data-report-card=representation]').textContent).toBe('.rep { color: red }');
+    });
+
+    it('gives a custom card with no load its query\'s rows', async () => {
+        await make();
+        await settle();
+        expect(card(2).textContent).toBe('plain 1');
+    });
+
+    it('lets a custom card say what it shows to the agent', async () => {
+        const { report } = await make();
+        await settle();
+        const habitat = report.describe().sections.find(s => s.id === 'habitat');
+        expect(habitat.values).toEqual([{ label: 'Habitats', value: 0.3 }]);
+    });
+
+    it('shows a custom card\'s error in its frame', async () => {
+        const { report } = await make();
+        await settle();
+        report.ext.cards.get('representation').render = () => { throw new Error('bad data'); };
+        report.choose('06037', { kind: 'county' });
+        await settle();
+        expect(card(1).textContent).toMatch(/This did not draw: bad data/);
+    });
+});

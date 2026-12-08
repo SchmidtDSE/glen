@@ -151,7 +151,7 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     if (!spec.subject && !spec.sections.length) return null;
     const pane = document.getElementById(ctx.layout?.menuMountId || '');
     if (!pane) throw new Error('the page has no layer panel for the report');
-    const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane });
+    const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane, extensions: ctx.reportExtensions || null });
     ctx.report = report;
 
     if (spec.subject) {
@@ -235,7 +235,9 @@ export function createReportExport(ctx, report, {
             const { reportTurns, figureCss } = await load();
             const turns = reportTurns(report, { table: ctx.table || null });
             cssText ??= await fetchCss(cssUrl).catch(() => '');
-            css = figureCss(turns, cssText);
+            // custom cards' own styles go in whole, as their classes are theirs
+            const own = [...(ctx.reportExtensions?.cards.values() || [])].map(d => d.css || '').filter(Boolean).join('\n');
+            css = [figureCss(turns, cssText), own].filter(Boolean).join('\n');
             return turns;
         },
         css: () => css,

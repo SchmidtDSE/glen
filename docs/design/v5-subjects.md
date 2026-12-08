@@ -180,16 +180,20 @@ module the app lists like any other plugin:
 ```js
 export default {
   name: 'ca-30x30',
-  async register(ctx) {
-    ctx.report.cardType('representation', {
+  setup(ctx) {
+    ctx.cardType('representation', {
       // which rows the card needs; default: its query's rows
       async load({ card, run, subject, references, settings }) { … },
       render(el, card, data, { subject, references, settings, format }) { … },
+      describe(card, data) { … },   // optional: what choose_subject reports
       css: '…',
     });
   },
 };
 ```
+
+Plugins start before the report, so the registry is on `ctx` itself
+(`ctx.cardType`, `ctx.reportToken`), not on `ctx.report`.
 
 - `run(query, { subject })` runs a section query for the subject or for a
   reference subject, with the current filters, through `ctx.query`.
@@ -198,7 +202,7 @@ export default {
 - The export takes the card's HTML as drawn, and its `css`, as it does for
   glen's own cards.
 - A token that needs code, such as ca-30x30's `{{LAND}}` with its manager
-  weights, comes from `ctx.report.token('LAND', ({ subject, settings }) => sql)`.
+  weights, comes from `ctx.reportToken('LAND', ({ subject, settings }) => sql)`.
 
 ca-30x30's `represent.js` and `tokens.js` would move into such a plugin with
 small changes; its overlay becomes a layer with `param_filters` and its

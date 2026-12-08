@@ -28,7 +28,7 @@ import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen } from './params.js';
 import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, valueAt, REGION } from './report-config.js';
 import { renderCard, pickRow } from './report-cards.js';
-import { escapeHtml } from './chart-format.js';
+import { escapeHtml, fmt } from './chart-format.js';
 
 const RESIZE_MS = 150;
 
@@ -40,8 +40,10 @@ export class Report {
      * @param {Object|null} [opts.params] - the controls' ParamBus
      * @param {Element} opts.pane - the layer panel
      * @param {string} [opts.title] - the section's heading
+     * @param {Object} [opts.extensions] - { cards, tokens }: card types and
+     *   tokens an app's plugin adds (ctx.cardType, ctx.reportToken)
      */
-    constructor({ spec, query, params = null, pane, title }) {
+    constructor({ spec, query, params = null, pane, title, extensions = null }) {
         // A subject written as one kind, as loadReport() gave before kinds.
         this.spec = spec.subject && !spec.subject.kinds
             ? { ...spec, subject: { ...spec.subject, kinds: [{ id: 'subject', label: spec.subject.plural || spec.subject.label, singular: spec.subject.label, plural: spec.subject.plural || spec.subject.label, pick: [].concat(spec.subject.pick || ['list']), list: spec.subject.list, cells: spec.subject.cells || null, boundary: spec.subject.boundary || null, hint: spec.subject.hint || null }], region: null } }
@@ -58,7 +60,11 @@ export class Report {
         this._kindListeners = new Set();
         this._resultListeners = new Set();
         this._pending = null;
+        this.ext = extensions || { cards: new Map(), tokens: new Map() };
+        this._custom = new Map();   // a custom card's figure → its loaded data
+        this._runs = new Map();     // SQL → rows, for custom cards' run()
         this.doc = pane.ownerDocument;
+        this._addCardCss();
         this._build(title || 'Report');
         params?.subscribe?.((changed) => {
             this._onTokens(changed);
@@ -151,11 +157,126 @@ export class Report {
     }
 
     _rawTokens(row = this.current) {
-        return {
+        const out = {
             ...this.spec.tokens,
             ...(this.params?.tokens?.() || {}),
             ...subjectTokens(row, this._cellsFor(row)),
         };
+        // tokens an app builds in code, from the subject and the controls
+        for (const [name, fn] of this.ext.tokens) {
+            try {
+                const v = fn({ subject: row, settings: this.params?.values || {}, params: this.params?.params || [], tokens: { ...out } });
+                if (v !== undefined && v !== null) out[name] = String(v);
+            } catch (err) {
+                console.error(`[report] Token ${name} failed:`, err);
+            }
+        }
+        return out;
+    }
+
+    // ── Custom cards ───────────────────────────────────────────────────
+
+    /** Each custom card type's styles, once, in the page's head. */
+    _addCardCss() {
+        const head = this.doc.head;
+        if (!head) return;
+        for (const [name, def] of this.ext.cards) {
+            if (!def?.css || head.querySelector(`style[data-report-card="${name.replace(/["\\]/g, "")}"]`)) continue;
+            const style = this.doc.createElement('style');
+            style.dataset.reportCard = name;
+            style.textContent = def.css;
+            head.appendChild(style);
+        }
+    }
+
+    /** The references a custom card is given: every one that applies now. */
+    _customRefs() {
+        return this.references.filter(r => this.applies(r)).map(r => ({
+            id: r.id,
+            label: r.label,
+            chart_label: r.chart_label || r.label,
+            kind: r.kind,
+            title: r.title,
+            citation: r.citation,
+            url: r.url,
+            ...(r.kind === 'values' ? { values: r.values } : { subject: this._refRow(r), isSubject: this.current?.kind === r.subject }),
+        }));
+    }
+
+    /**
+     * Run a section's query for the subject, or with `{ subject: 'region' }`
+     * or a list row for another, with the controls' current values. `name` is
+     * a query of the card's section or "section/query".
+     */
+    run(section, name, { subject = null } = {}) {
+        let sec = section, qname = String(name);
+        if (qname.includes('/')) {
+            const [sid, n] = qname.split('/');
+            sec = this.spec.sections.find(x => x.id === sid);
+            qname = n;
+        }
+        const q = sec?.queries[qname];
+        if (!q) return Promise.reject(new Error(`No query "${name}".`));
+        const row = subject === REGION ? regionRow(this.spec.subject?.region) : (subject || this.current);
+        let sql;
+        try {
+            sql = expand(q.sql, this.tokens(row), `query "${name}"`);
+        } catch (err) {
+            return Promise.reject(err);
+        }
+        if (!this._runs.has(sql)) {
+            if (this._runs.size > 200) this._runs.clear();
+            const p = this.query(sql);
+            p.catch(() => this._runs.delete(sql));
+            this._runs.set(sql, p);
+        }
+        return this._runs.get(sql);
+    }
+
+    /** Draw a card of a type an app added. */
+    _renderCustom(section, card, fig, body, def) {
+        const helpers = {
+            subject: this.current,
+            references: this._customRefs(),
+            settings: this.params?.values || {},
+            format: fmt,
+            escapeHtml,
+        };
+        const draw = (data) => {
+            fig.setAttribute('aria-busy', 'false');
+            try {
+                body.replaceChildren();
+                def.render(body, card, data, helpers);
+            } catch (err) {
+                body.innerHTML = `<p class="report-card-empty">${escapeHtml(`This did not draw: ${err.message}`)}</p>`;
+            }
+        };
+        const q = card.query ? section.queries[card.query] : null;
+        if (!def.load) {
+            if (!q) return draw([]);
+            const data = this._cardData(section, q);
+            fig.setAttribute('aria-busy', String(data.state === 'loading'));
+            if (data.state === 'ready') return draw(data.rows);
+            body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(data, this.spec.subject))}</p>`;
+            return;
+        }
+        if (!this.current) {
+            body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage({ state: 'none' }, this.spec.subject))}</p>`;
+            return;
+        }
+        const key = JSON.stringify([this.current.kind, this.current.id, this.params?.values || {}]);
+        let st = this._custom.get(fig);
+        if (!st || st.key !== key) {
+            st = { key, state: 'loading', data: null, error: null };
+            this._custom.set(fig, st);
+            Promise.resolve()
+                .then(() => def.load({ card, run: (name, opts) => this.run(section, name, opts), ...helpers }))
+                .then(d => { st.state = 'ready'; st.data = d; }, err => { st.state = 'error'; st.error = err?.message || String(err); })
+                .then(() => { if (this._custom.get(fig) === st) { this._renderSection(section); this._resultsChanged(); } });
+        }
+        if (st.state === 'ready') return draw(st.data);
+        fig.setAttribute('aria-busy', String(st.state === 'loading'));
+        body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(st, this.spec.subject))}</p>`;
     }
 
     // ── References ─────────────────────────────────────────────────────
@@ -416,6 +537,17 @@ export class Report {
             let loading = false;
             if (!this.applies(section)) continue;
             for (const card of this.cardsOf(section)) {
+                const def = this.ext.cards.get(card.type);
+                if (def) {
+                    // a custom card says what it shows, if it can
+                    const fig = this.groups.get(section.id)?.cards.find(c => c.card === card)?.fig;
+                    const st = fig && this._custom.get(fig);
+                    if (st?.state === 'loading') loading = true;
+                    if (def.describe && st?.state === 'ready') {
+                        try { values.push(...[].concat(def.describe(card, st.data) || [])); } catch { /* not described */ }
+                    }
+                    continue;
+                }
                 const q = section.queries[card.query];
                 if (!q) continue;
                 const data = this._cardData(section, q);
@@ -746,6 +878,11 @@ export class Report {
             fig.hidden = !this.applies(card);
             if (fig.hidden) continue;
             if (card.series) card = { ...card, series: card.series.filter(x => this.applies(x)) };
+            const def = this.ext.cards.get(card.type);
+            if (def) {
+                this._renderCustom(section, card, fig, body, def);
+                continue;
+            }
             const q = card.query ? section.queries[card.query] : null;
             if (!q) {
                 fig.setAttribute('aria-busy', 'false');

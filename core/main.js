@@ -237,6 +237,7 @@ async function boot(extraPlugins, progress, given = {}) {
     /* ── 4. Plugins ────────────────────────────────────────────────────── */
     const promptParts = [];
     const readyHooks = [];
+    const reportExt = { cards: new Map(), tokens: new Map() };
     const ctx = {
         version: CORE_VERSION,
         config: appConfig,
@@ -253,6 +254,15 @@ async function boot(extraPlugins, progress, given = {}) {
         addPrompt: (text) => { if (text) promptParts.push(String(text)); },
         /** Run once start-up is done: fn({ agent, ui }), both null with no chat. */
         onReady: (fn) => readyHooks.push(fn),
+        /**
+         * The report's extensions (SchmidtDSE/glen#572): a card type an app
+         * draws itself, cardType(name, { load?, render, css? }), and a token
+         * built by code, reportToken(name, ({ subject, settings }) => text).
+         * See app/report.js.
+         */
+        reportExtensions: reportExt,
+        cardType: (name, def) => { reportExt.cards.set(String(name), def); },
+        reportToken: (name, fn) => { reportExt.tokens.set(String(name), fn); },
         agent: null,
         ui: null,
     };
