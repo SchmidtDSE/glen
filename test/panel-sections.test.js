@@ -9,20 +9,20 @@ describe('panel sections', () => {
     let pane;
     beforeEach(() => {
         localStorage.clear();
-        document.body.innerHTML = '<div id="sidebar-layers-pane"><div class="menu-header"></div></div>';
+        document.body.innerHTML = '<div id="sidebar-layers-pane"></div>';
         pane = document.getElementById('sidebar-layers-pane');
     });
 
     const order = () => [...pane.querySelectorAll(':scope > .panel-section')].map(s => s.dataset.section);
     const fold = name => findSection(pane, name).querySelector('.section-fold');
 
-    it('keeps the fixed order whichever section is made first, after the header row', () => {
+    it('keeps the fixed order whichever section is made first', () => {
         panelSection(pane, SECTION.LAYERS, { title: 'Layers' });
         panelSection(pane, SECTION.CHARTS, { title: 'Charts' });
         panelSection(pane, SECTION.MAP, { title: 'Map' });
         panelSection(pane, SECTION.SETTINGS, { title: 'Settings' });
         expect(order()).toEqual(['settings', 'charts', 'map', 'layers']);
-        expect(pane.firstElementChild.className).toBe('menu-header');
+        expect(pane.firstElementChild.dataset.section).toBe('settings');
     });
 
     it('returns the same section and body on every call', () => {

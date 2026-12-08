@@ -1,0 +1,286 @@
+/**
+ * report.js — glen core's report (SchmidtDSE/glen#572): an app with a
+ * `subject` or `sections` in its config gets them on the Report tab, the
+ * subjects' outlines on the map and the `choose_subject` tool. The code loads
+ * only for such an app (core/main.js). See docs/design/v5-blocks.md.
+ *
+ *   "subject": {
+ *     "label": "EBSA", "plural": "EBSAs", "pick": ["map", "search"],
+ *     "list": { "file": "sql/list.sql" },      id, name and a box (xmin, ymin, xmax, ymax)
+ *     "cells": "SELECT h0, h8 FROM … WHERE id = '{{ID}}'",
+ *     "boundary": { "url": "https://…/ebsa.pmtiles", "source_layer": "ebsa", "id_prop": "GLOBAL_ID" },
+ *     "default": "WC_13"
+ *   },
+ *   "sections": ["sections/protection.json", …],
+ *   "tokens": { "SOURCE": "s3://…" }
+ *
+ * The link keeps the chosen subject (`?subject=<id>`).
+ *
+ * The export (glen-harness's) puts the chosen subject's sections and the
+ * ranking before the chat's questions (app/report-export.js). An app with no
+ * chat gets an Export report button of its own.
+ */
+
+import { loadReport, subjectBounds } from '../app/report-config.js';
+import { Report } from '../app/report.js';
+import { updateLink, linkParams } from '../app/link-state.js';
+import { ensurePanelActions } from '../app/panel-actions.js';
+import { glenStylesheets } from './boot.js';
+import { loadExportBuilder } from './chat.js';
+
+/** The link key that holds the chosen subject. */
+export const SUBJECT_LINK_KEY = 'subject';
+
+/** The link key that holds the table's scoring, when the reader changed it. */
+export const RANK_LINK_KEY = 'rank';
+
+/** Whether an app's config has a report. */
+export function hasReportConfig(config) {
+    return Boolean(config?.subject || config?.sections?.length);
+}
+
+/**
+ * Of the subjects under a click, the one with the smallest box: where
+ * outlines overlap, the reader most likely means the small one inside.
+ */
+export function smallestSubject(subjects, ids) {
+    let best = null, area = Infinity;
+    for (const id of ids) {
+        const row = subjects.find(r => r.id === String(id));
+        const b = subjectBounds(row);
+        const a = b ? (b[1][0] - b[0][0]) * (b[1][1] - b[0][1]) : Infinity;
+        if (row && (best === null || a < area)) { best = row; area = a; }
+    }
+    return best;
+}
+
+/** The `choose_subject` tool. */
+export function createChooseSubjectTool(report) {
+    const s = report.spec.subject;
+    const label = s.label;
+    return {
+        name: 'choose_subject',
+        description: `Choose the ${label} the page reports on, by its name or id. ` +
+            `Returns the ${label} and its numbers in each section, with percentiles among all ${s.plural} where the page ranks them. ` +
+            `A name that matches several returns the candidates instead.`,
+        inputSchema: {
+            type: 'object',
+            properties: { subject: { type: 'string', description: `The ${label}'s name, part of its name, or its id.` } },
+            required: ['subject'],
+        },
+        async execute({ subject } = {}) {
+            const found = report.choose(subject, { source: 'agent' });
+            if (found.pending) return { success: false, error: `The list of ${s.plural} is still loading. Try again in a moment.` };
+            if (!found.row) {
+                if (!found.matches.length) return { success: false, error: `No ${label} matches "${subject}".` };
+                return { success: false, error: `"${subject}" matches several: ${found.matches.map(m => `${m.name} (${m.id})`).join('; ')}. Give one of these.` };
+            }
+            return { success: true, ...report.describe() };
+        },
+    };
+}
+
+/** The `get_ranking` tool, over the Table tab's scores. */
+export function createRankingTool(table, spec) {
+    const plural = spec.subject?.plural || 'rows';
+    const sections = (table.spec.sections || spec.sections.map(s => s.id));
+    return {
+        name: 'get_ranking',
+        description: `Rank the ${plural} by their overall score, or by one section's score, with the weights the reader has set. ` +
+            `Scores are percentiles among the ${plural} ranked (0–100, higher is better). ` +
+            `Returns the top or bottom rows with each section's score.`,
+        inputSchema: {
+            type: 'object',
+            properties: {
+                section: { type: 'string', enum: sections, description: 'Rank by this section\'s score instead of the overall score.' },
+                order: { type: 'string', enum: ['top', 'bottom'], description: 'The highest scores first (top), or the lowest (bottom).' },
+                limit: { type: 'integer', minimum: 1, maximum: 50, description: 'How many rows to return; 10 when not given.' },
+                ...(table.spec.scope && { scope: { type: 'boolean', description: `true to rank only the ${table.spec.scope.label} ${plural}, false to rank all; the reader's choice when not given.` } }),
+            },
+        },
+        async execute(args = {}) {
+            const res = table.describe({ section: args.section || null, order: args.order || 'top', limit: args.limit, scope: args.scope ?? null });
+            if (res.loading && !res.rows) return { success: false, error: `The ${plural}' scores are still loading. Try again in a moment.` };
+            return { success: true, ...res };
+        },
+    };
+}
+
+/**
+ * Build the report for an app that has one.
+ * @param {Object} ctx - the plugin context
+ * @param {Object} [opts]
+ * @param {string} [opts.base] - the config's URL, for its files
+ * @param {(url: string) => Promise<string>} [opts.fetchText]
+ * @returns {Promise<Report|null>}
+ */
+export async function startReport(ctx, { base = document.baseURI, fetchText = defaultFetchText } = {}) {
+    const spec = await loadReport(ctx.config, { base, fetchText });
+    if (!spec.subject && !spec.sections.length) return null;
+    const pane = document.getElementById(ctx.layout?.menuMountId || '');
+    if (!pane) throw new Error('the page has no layer panel for the report');
+    const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane });
+    ctx.report = report;
+
+    if (spec.subject) {
+        ctx.tools.registerLocal(createChooseSubjectTool(report));
+        ctx.map?.addStateSection?.('subject', () => (report.current ? { id: report.current.id, name: report.current.name } : null));
+        let outline = null;
+        if (spec.subject.boundary && ctx.map?.map) {
+            ctx.map.ready.then(async () => {
+                const { addSubjectBoundary } = await import('../app/subject-map.js');
+                outline = addSubjectBoundary(ctx.map.map, spec.subject.boundary, {
+                    onPick: (ids) => {
+                        const row = smallestSubject(report.subjects, ids);
+                        if (row) report.choose(row.id, { source: 'map' });
+                    },
+                });
+                outline.select(report.current?.id ?? null);
+                ctx.repaintTable?.();
+            }).catch(err => console.error('[report] Subject outlines failed:', err));
+        }
+        report.subscribe((row, { source }) => {
+            outline?.select(row?.id ?? null);
+            // A click on the map keeps the view; a link that gives one keeps it too.
+            const keepView = source === 'map' || (source === 'start' && linkParams().has('map'));
+            if (!keepView) fitMap(ctx.map?.map, row);
+            updateLink({ [SUBJECT_LINK_KEY]: row?.id ?? null });
+        });
+    }
+    if (ctx.config.table && spec.sections.length) {
+        try {
+            await startTable(ctx, report, ctx.config.table, pane);
+        } catch (err) {
+            console.error('[report] Table failed; continuing without it:', err);
+        }
+    }
+    ctx.reportExport = createReportExport(ctx, report);
+    if (!ctx.chat && exportOn(ctx.config)) mountReportExport(ctx, report);
+    report.start({ initial: linkParams().get(SUBJECT_LINK_KEY) });
+    return report;
+}
+
+/** Whether the app's export is on: `true`, or a block not turned off. */
+export function exportOn(config) {
+    const e = config?.export;
+    if (e === true || e === 'true') return true;
+    return Boolean(e && typeof e === 'object' && e.enabled !== false && e.enabled !== 'false');
+}
+
+/** Whether the report has something to export: a chosen subject, or no subject to choose. */
+export function reportReady(report) {
+    return Boolean(report && (report.current || !report.spec.subject));
+}
+
+/**
+ * The report's part of the export: its sections (app/report-export.js) and
+ * the styles for their figures, from glen's own stylesheet.
+ *
+ * @param {Object} ctx
+ * @param {Report} report
+ * @param {Object} [opts]
+ * @returns {{sections: () => Promise<Object[]>, css: () => string}}
+ */
+export function createReportExport(ctx, report, {
+    fetchCss = defaultFetchText,
+    cssUrl = glenStylesheets(import.meta.url)[0].href,
+    load = () => import('../app/report-export.js'),
+} = {}) {
+    let css = '';
+    let cssText = null;
+    return {
+        async sections() {
+            const { reportTurns, figureCss } = await load();
+            const turns = reportTurns(report, { table: ctx.table || null });
+            cssText ??= await fetchCss(cssUrl).catch(() => '');
+            css = figureCss(turns, cssText);
+            return turns;
+        },
+        css: () => css,
+    };
+}
+
+/** Export report, in the panel's action row, for an app with no chat. */
+function mountReportExport(ctx, report) {
+    const controls = document.getElementById('layer-controls-container');
+    if (!controls) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'export-btn';
+    btn.className = 'panel-btn';
+    btn.title = 'Save the report as a self-contained HTML document you can share or print, with the code behind it.';
+    btn.textContent = '\u{1F4BE} Export report';
+    const refresh = () => { btn.disabled = !reportReady(report); };
+    refresh();
+    report.subscribe(refresh);
+    btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+            const [builder, turns] = await Promise.all([loadExportBuilder(), ctx.reportExport.sections()]);
+            const { html, filename } = builder.buildExport({ turns }, {
+                config: ctx.config,
+                mapManager: ctx.map,
+                catalog: ctx.catalog,
+                appTitle: document.title || 'GLEN',
+                appUrl: window.location.href,
+                version: ctx.version,
+                extraCss: ctx.reportExport.css(),
+            });
+            builder.downloadHtml(html, filename);
+        } catch (err) {
+            console.error('[report] Export failed:', err);
+        } finally {
+            refresh();
+        }
+    });
+    ensurePanelActions(controls).appendChild(btn);
+}
+
+async function startTable(ctx, report, tableSpec, pane) {
+    const [{ PeersTable, scoreFill }, { BOUNDARY_LAYERS }, { sidebarHooks }, { storedTab }] = await Promise.all([
+        import('../app/peers-table.js'),
+        import('../app/subject-map.js'),
+        import('../app/layout-manager.js'),
+        import('../app/sidebar-tabs.js'),
+    ]);
+    const map = ctx.map?.map;
+    const boundary = report.spec.subject?.boundary;
+    let scores = [];
+    const views = pane._glenViews;
+    // The subjects are coloured by their score while the Table tab is on show.
+    const paint = () => {
+        if (!map || !boundary || !map.getLayer?.(BOUNDARY_LAYERS.fill)) return;
+        const on = views && views.view === 'table' && !views.covered;
+        map.setPaintProperty(BOUNDARY_LAYERS.fill, 'fill-color', on ? scoreFill(boundary.id_prop, scores, tableSpec.map?.ramp || undefined) : (boundary.style?.line || '#7cc4f0'));
+        map.setPaintProperty(BOUNDARY_LAYERS.fill, 'fill-opacity', on ? 0.6 : 0.01);
+    };
+    const table = new PeersTable({
+        spec: tableSpec,
+        report,
+        pane,
+        onState: (str) => updateLink({ [RANK_LINK_KEY]: str || null }),
+        onScores: (rows) => { scores = rows; paint(); },
+    });
+    ctx.table = table;
+    ctx.repaintTable = paint;
+    const given = linkParams().get(RANK_LINK_KEY);
+    if (given) table.setState(given);
+    report.onResults(() => table.refresh());
+    views?.subscribe(() => paint());
+    ctx.map?.ready?.then(() => setTimeout(paint, 0));
+    ctx.tools.registerLocal(createRankingTool(table, report.spec));
+    // An app may open on its table, unless the visitor chose a tab before.
+    if (tableSpec.open && !storedTab()) sidebarHooks.tabs?.setTab('table');
+}
+
+function fitMap(map, row) {
+    const b = subjectBounds(row);
+    if (map && b) map.fitBounds(b, { padding: 40, maxZoom: 9, duration: 800 });
+}
+
+async function defaultFetchText(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+    return res.text();
+}

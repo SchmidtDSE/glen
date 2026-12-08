@@ -2,7 +2,8 @@
  * panel-sections.js — The sections of the layer panel, and the one rule for
  * how they sit together (SchmidtDSE/glen#559).
  *
- * The panel holds four kinds of thing: inputs (Settings), outputs (Charts),
+ * The panel holds five kinds of thing: inputs (Settings), the app's report
+ * (Report: its subject and cards, app/report.js), outputs (Charts),
  * the basemap and the panel's actions (Basemap), and the layer list
  * (Layers). Each is a section made here, in that fixed order whichever
  * plugin asks first, with a heading that folds it and a rule above it. A
@@ -13,12 +14,14 @@
 /** The sections, in the order they appear. */
 export const SECTION = {
     SETTINGS: 'settings',
+    REPORT: 'report',
     CHARTS: 'charts',
     MAP: 'map',
     LAYERS: 'layers',
+    TABLE: 'table',
 };
 
-const ORDER = [SECTION.SETTINGS, SECTION.CHARTS, SECTION.MAP, SECTION.LAYERS];
+const ORDER = [SECTION.SETTINGS, SECTION.REPORT, SECTION.CHARTS, SECTION.MAP, SECTION.LAYERS, SECTION.TABLE];
 
 const FOLD_KEY = 'glen.panel.folded';
 
@@ -53,7 +56,7 @@ export function findSection(pane, name) {
 
 /**
  * The named section of `pane`, made on first use and put in its place.
- * @param {Element} pane - the layer panel (`#sidebar-layers-pane` or `#menu`)
+ * @param {Element} pane - the layer panel (`#sidebar-layers-pane`)
  * @param {string} name - a SECTION value
  * @param {Object} opts
  * @param {string} opts.title - the heading
@@ -119,8 +122,7 @@ export function unfoldSection(pane, name) {
 
 /**
  * Put a section in order: before the first section that comes after it,
- * else after the last that comes before it, else after the panel's header
- * row (its title and fold button), else first.
+ * else after the last that comes before it, else first.
  */
 function place(pane, section, name) {
     const rank = ORDER.indexOf(name);
@@ -130,8 +132,7 @@ function place(pane, section, name) {
         if (section.nextElementSibling !== later) later.before(section);
         return;
     }
-    const earlier = others.filter(s => ORDER.indexOf(s.dataset.section) < rank).pop()
-        || pane.querySelector(':scope > .menu-header');
+    const earlier = others.filter(s => ORDER.indexOf(s.dataset.section) < rank).pop();
     if (earlier) {
         if (earlier.nextElementSibling !== section) earlier.after(section);
     } else if (pane.firstElementChild !== section) {
@@ -149,7 +150,8 @@ function place(pane, section, name) {
 /** Which sections each view shows. */
 export const VIEWS = {
     layers: [SECTION.MAP, SECTION.LAYERS],
-    report: [SECTION.SETTINGS, SECTION.CHARTS],
+    report: [SECTION.SETTINGS, SECTION.REPORT, SECTION.CHARTS],
+    table: [SECTION.TABLE],
 };
 
 const VIEW_KEY = 'glen.panel.view';
@@ -175,8 +177,14 @@ function writeView(win, view) {
 
 /** True when a section of the Report view is showing anything. */
 export function hasReport(pane) {
-    return VIEWS.report.some(name => {
-        const s = findSection(pane, name);
+    return hasView(pane, 'report');
+}
+
+/** True when a view has anything to show: Layers always does. */
+export function hasView(pane, name) {
+    if (name === 'layers') return true;
+    return (VIEWS[name] || []).some(section => {
+        const s = findSection(pane, section);
         return Boolean(s && !s.hidden);
     });
 }
@@ -213,9 +221,13 @@ export function panelViews(pane) {
         available: false,
         news: new Set(),
         chosen: Boolean(stored),
+        /** Whether a view has anything to show. */
+        has(name) {
+            return name === 'report' ? views.available : hasView(pane, name);
+        },
         setView(name, { chosen: byVisitor = false } = {}) {
             if (!(name in VIEWS)) return;
-            if (name === 'report' && !views.available) name = 'layers';
+            if (!views.has(name)) name = 'layers';
             views.view = name;
             if (byVisitor) { views.chosen = true; writeView(win, name); }
             seen();
@@ -253,6 +265,9 @@ export function panelViews(pane) {
 
     function render() {
         pane.dataset.view = views.view;
+        // the first section the view shows has no rule above it
+        const shown = VIEWS[views.view].map(n => findSection(pane, n)).filter(sec => sec && !sec.hidden);
+        for (const sec of pane.querySelectorAll(':scope > .panel-section')) sec.classList.toggle('view-first', sec === shown[0]);
         for (const fn of listeners) fn(views);
     }
 
@@ -267,7 +282,7 @@ export function panelViews(pane) {
             views.chosen = true;
             views.view = 'report';
         }
-        if (!views.available && views.view === 'report') views.view = 'layers';
+        if (views.view !== 'layers' && !views.has(views.view)) views.view = 'layers';
         render();
     }
     if (win?.MutationObserver) {

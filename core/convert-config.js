@@ -106,10 +106,15 @@ const urlOf = (tag) => tag.match(/\b(?:src|href)\s*=\s*["']([^"']+)["']/i)?.[1] 
  * which work with every release.
  */
 export function loadsOwnLibraries(ref) {
+    return atLeast(ref, 4, 5);
+}
+
+/** Whether `ref` is a release tag at or after major.minor; false for a commit. */
+function atLeast(ref, major, minor = 0) {
     const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(String(ref || ''));
     if (!m) return false;
     const [maj, min] = [Number(m[1]), Number(m[2])];
-    return maj > 4 || (maj === 4 && min >= 5);
+    return maj > major || (maj === major && min >= minor);
 }
 
 /**
@@ -120,8 +125,9 @@ export function loadsOwnLibraries(ref) {
  * (MapLibre, PMTiles, h3-js, marked, DOMPurify, highlight.js) and for glen's
  * three stylesheets are removed, with the comment just before each, when
  * `ref` is v4.5.0 or later (docs/design/page-dependencies.md). A page that needs another version of a
- * library can list it again; glen core leaves it alone. The element ids stay
- * as they are; glen core uses the same ones.
+ * library can list it again; glen core leaves it alone. From v5 the empty
+ * `<div id="menu">` of the floating layout goes too. The other element ids
+ * stay as they are; glen core uses the same ones.
  *
  * @param {string} html
  * @param {string} ref - the glen release to pin, e.g. "v4.5.0"
@@ -146,6 +152,14 @@ export function convertIndexHtml(html, ref) {
         removed.push('importmap (@modelcontextprotocol/sdk)');
         return '';
     });
+    // v5 builds the layer panel in the sidebar, so the floating layout's empty
+    // #menu goes, with a comment just before it that names it.
+    if (atLeast(ref, 5)) {
+        out = out.replace(/(?:[ \t]*<!--(?:(?!-->)[\s\S])*?(?:menu|layer controls)(?:(?!-->)[\s\S])*?-->[ \t]*\r?\n)?[ \t]*<div\s+id=["']menu["']\s*>\s*<\/div>[ \t]*\r?\n?/i, () => {
+            removed.push('<div id="menu">');
+            return '';
+        });
+    }
     // Where tags were removed, leave at most one blank line.
     if (removed.length) out = out.replace(/\n(?:[ \t]*\r?\n){2,}/g, '\n\n');
     let changed = 0;

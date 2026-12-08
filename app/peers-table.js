@@ -1,0 +1,529 @@
+/**
+ * peers-table.js — The Table tab (SchmidtDSE/glen#572): every subject ranked
+ * by an overall score the reader can re-weight, from the report's peers
+ * queries (app/report.js). Nothing re-runs to re-weight: scoring happens
+ * here, from each variable's value and direction.
+ *
+ * Each scored section's peers query returns one row per subject and variable
+ * with the columns id, variable, label, value and dir (+1 when higher is
+ * better, −1 when lower is).
+ *
+ *   variable percentile  mid-rank of dir × value among the subjects in view,
+ *                        0–100, ties sharing the midpoint of their rank
+ *                        range. Reversing a variable negates dir. With every
+ *                        subject in view and nothing changed this is the
+ *                        SQL's own `pct`.
+ *   section score        weighted mean of its variables' percentiles
+ *   overall              weighted mean of the section scores
+ *
+ * config.table:
+ *   "title", "intro" (HTML),
+ *   "sections": ["biodiversity", …]     the sections scored (default: every
+ *                                      section whose peers query has dir rows)
+ *   "weights": { "protection": 2, "protection.vme_share": { "weight": 0, "reverse": true } }
+ *   "overall": { "label": "Overall", "note": "…" },
+ *   "scope": { "section": "jurisdiction", "field": "abnj_share", "min": 0.5,
+ *              "label": "High seas", "all_label": "All EBSAs", "column": "High seas share", "note": "…" },
+ *   "map": { "label": "Overall score", "ramp": [colours, low to high] },
+ *   "open": true                       the page opens on this tab
+ *
+ * The scoring and its port follow glen-charts' core/leaderboard.js; the two
+ * now change separately.
+ */
+
+import { panelSection, SECTION } from './panel-sections.js';
+import { fmt, escapeHtml, isMissing } from './chart-format.js';
+
+/** The most a weight can be. */
+export const MAX_W = 3;
+
+/** A weight held to 0–MAX_W in quarters. */
+export const clampW = w => Math.max(0, Math.min(MAX_W, Math.round(Number(w) * 4) / 4)) || 0;
+
+/**
+ * A value rounded to 6 significant digits before it is ranked. DuckDB's
+ * parallel sums move the last digits from run to run, so a share of exactly 1
+ * comes back as 0.9999999999999998 one time and 1.0000000000000002 the next;
+ * unrounded, those break ties at random and the ranks change between page
+ * loads. glen-charts' compare scoring (core/score.js) rounds the same way.
+ */
+export const SIG = x => +Number(x).toPrecision(6);
+
+/** Mid-rank percentiles, 0–100, rounded to 0.1 like the SQL: Map id → pct. */
+export function midRank(pts) {
+    const out = new Map();
+    const n = pts.length;
+    if (!n) return out;
+    pts.sort((a, b) => a.x - b.x);
+    for (let i = 0; i < n;) {
+        let j = i;
+        while (j + 1 < n && pts[j + 1].x === pts[i].x) j++;
+        const pct = n > 1 ? Math.round(1000 * (i + j) / 2 / (n - 1)) / 10 : null;
+        for (let k = i; k <= j; k++) out.set(pts[k].id, pct);
+        i = j + 1;
+    }
+    return out;
+}
+
+/** The scoring the config starts from: { scope: false, sections: {id: w}, vars: {key: {w, rev}} }. */
+export function defaultState(spec, data) {
+    const sections = {}, vars = {};
+    const given = spec.weights || {};
+    for (const p of data.pillars) {
+        sections[p.id] = clampW(typeof given[p.id] === 'number' ? given[p.id] : 1);
+        for (const v of p.variables) {
+            const g = given[v.key];
+            vars[v.key] = typeof g === 'number'
+                ? { w: clampW(g), rev: false }
+                : { w: clampW(g?.weight ?? 1), rev: Boolean(g?.reverse) };
+        }
+    }
+    return { scope: false, sections, vars };
+}
+
+/** Non-default settings as "scope;biodiversity=2;protection.vme_share=-1" ('' when default). */
+export function stateString(state, spec, data) {
+    const d = defaultState(spec, data);
+    const parts = [];
+    if (state.scope) parts.push('scope');
+    for (const [k, w] of Object.entries(state.sections)) if (w !== d.sections[k]) parts.push(`${k}=${w}`);
+    for (const [k, v] of Object.entries(state.vars)) {
+        const dv = d.vars[k] || { w: 1, rev: false };
+        if (v.w !== dv.w || v.rev !== dv.rev) parts.push(`${k}=${v.rev ? '-' : ''}${v.w}`);
+    }
+    return parts.join(';');
+}
+
+/** A state from its link string; names the data does not have are skipped. */
+export function parseState(str, spec, data) {
+    const state = defaultState(spec, data);
+    for (const part of String(str || '').split(';').filter(Boolean)) {
+        if (part === 'scope') { state.scope = Boolean(spec.scope); continue; }
+        const [k, v] = part.split('=');
+        const n = Number(v);
+        if (!Number.isFinite(n)) continue;
+        if (k in state.vars) state.vars[k] = { w: clampW(Math.abs(n)), rev: String(v).startsWith('-') };
+        else if (k in state.sections) state.sections[k] = clampW(n);
+    }
+    return state;
+}
+
+/**
+ * The table's data from the peers rows: { pillars, rows }. `pillars` are the
+ * scored sections with their variables; `rows` one per subject with its
+ * values by `section.variable` and its scope value.
+ *
+ * @param {Object} spec - config.table
+ * @param {Object[]} subjects - the subject list (id, name)
+ * @param {Object<string, {section, query, rows}>} results - Report.peersResults()
+ */
+export function tableData(spec, subjects, results) {
+    const entries = Object.values(results);
+    const wanted = spec.sections ? new Set(spec.sections) : null;
+    const pillars = [];
+    for (const { section, query, rows } of entries) {
+        if (wanted ? !wanted.has(section.id) : !(rows || []).some(r => Number(r.dir))) continue;
+        if (pillars.some(p => p.id === section.id)) continue;
+        const vars = new Map();
+        for (const r of rows || []) {
+            if (r.variable == null || vars.has(r.variable)) continue;
+            vars.set(r.variable, { variable: r.variable, key: `${section.id}.${r.variable}`, label: r.label || r.variable, dir: Number(r.dir) || 1 });
+        }
+        pillars.push({ id: section.id, label: section.label || section.id, color: section.color || null, idField: query.id, rows, variables: [...vars.values()] });
+    }
+    if (wanted) pillars.sort((a, b) => spec.sections.indexOf(a.id) - spec.sections.indexOf(b.id));
+
+    let scopeBy = null;
+    if (spec.scope) {
+        const e = entries.find(x => x.section.id === spec.scope.section);
+        scopeBy = new Map();
+        for (const r of e?.rows || []) {
+            const id = String(r[e.query.id]);
+            if (!scopeBy.has(id) && !isMissing(r[spec.scope.field])) scopeBy.set(id, Number(r[spec.scope.field]));
+        }
+    }
+
+    const vals = new Map(subjects.map(s => [String(s.id), {}]));
+    for (const p of pillars) {
+        for (const r of p.rows || []) {
+            const v = vals.get(String(r[p.idField]));
+            if (v) v[`${p.id}.${r.variable}`] = isMissing(r.value) ? null : SIG(r.value);
+        }
+    }
+    const rows = subjects.map(s => {
+        const id = String(s.id);
+        const share = scopeBy?.get(id) ?? null;
+        return { id, name: s.name, vals: vals.get(id), share, inScope: share !== null && share >= (spec.scope?.min ?? 0.5) };
+    }).filter(r => Object.values(r.vals).some(v => v !== null));
+    return { pillars, rows, loading: entries.some(e => !e.rows && !e.error) };
+}
+
+/**
+ * Score every row under `state`: { rows, inView, ranked }, each row with its
+ * section scores, overall and rank (ties share a rank).
+ */
+export function score(data, state) {
+    const inView = r => !state.scope || r.inScope;
+    const view = data.rows.filter(inView);
+    const out = data.rows.map(r => ({ ...r, inView: inView(r), pillars: {}, pct: {}, overall: null, rank: null, partial: false }));
+    const byId = new Map(out.map(r => [r.id, r]));
+    for (const p of data.pillars) {
+        for (const v of p.variables) {
+            const vs = state.vars[v.key] || { w: 1, rev: false };
+            const d = vs.rev ? -v.dir : v.dir;
+            const pts = view.filter(r => r.vals[v.key] != null).map(r => ({ id: r.id, x: d * r.vals[v.key] }));
+            for (const [id, pct] of midRank(pts)) byId.get(id).pct[v.key] = pct;
+        }
+    }
+    for (const r of out) {
+        if (!r.inView) continue;
+        let sum = 0, w = 0, want = 0, have = 0;
+        for (const p of data.pillars) {
+            let ps = 0, pw = 0;
+            for (const v of p.variables) {
+                const vw = state.vars[v.key]?.w ?? 1;
+                const x = r.pct[v.key];
+                if (!vw || x == null) continue;
+                ps += x * vw;
+                pw += vw;
+            }
+            const s = pw ? ps / pw : null;
+            r.pillars[p.id] = s;
+            const W = state.sections[p.id] ?? 1;
+            if (!W) continue;
+            want++;
+            if (s === null) continue;
+            sum += s * W;
+            w += W;
+            have++;
+        }
+        r.overall = w ? sum / w : null;
+        r.partial = have < want;
+    }
+    const ranked = out.filter(r => r.inView && r.overall !== null).sort((a, b) => b.overall - a.overall);
+    ranked.forEach((r, i) => { r.rank = i && r.overall === ranked[i - 1].overall ? ranked[i - 1].rank : i + 1; });
+    return { rows: out, inView: view.length, ranked: ranked.length };
+}
+
+/** A colour on the ramp for a score of 0–100. */
+export function rampColor(ramp, x) {
+    if (!ramp?.length || x == null) return null;
+    const t = Math.max(0, Math.min(1, x / 100)) * (ramp.length - 1);
+    const i = Math.min(ramp.length - 2, Math.floor(t));
+    if (ramp.length === 1) return ramp[0];
+    return mix(ramp[i], ramp[i + 1], t - i);
+}
+
+function mix(a, b, t) {
+    const pa = hex(a), pb = hex(b);
+    if (!pa || !pb) return t < 0.5 ? a : b;
+    return '#' + pa.map((c, k) => Math.round(c + (pb[k] - c) * t).toString(16).padStart(2, '0')).join('');
+}
+
+function hex(c) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(c).trim());
+    return m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16)) : null;
+}
+
+/** The fill colour expression that colours each subject by its overall score. */
+export function scoreFill(idProp, rows, ramp) {
+    const pairs = [];
+    for (const r of rows) {
+        const c = r.inView ? rampColor(ramp, r.overall) : null;
+        if (c) pairs.push(r.id, c);
+    }
+    if (!pairs.length) return 'rgba(0,0,0,0)';
+    return ['match', ['to-string', ['get', idProp]], ...pairs, 'rgba(0,0,0,0)'];
+}
+
+const DEFAULT_RAMP = ['#f0f921', '#fca636', '#e16462', '#b12a90', '#6a00a8'];
+
+export class PeersTable {
+    /**
+     * @param {Object} opts
+     * @param {Object} opts.spec - config.table
+     * @param {Object} opts.report - the Report
+     * @param {Element} opts.pane - the layer panel
+     * @param {(state: string) => void} [opts.onState] - the reader changed the scoring
+     * @param {(rows: Object[]) => void} [opts.onScores] - new scores, for the map
+     */
+    constructor({ spec, report, pane, onState = () => {}, onScores = () => {} }) {
+        this.spec = spec;
+        this.report = report;
+        this.pane = pane;
+        this.onState = onState;
+        this.onScores = onScores;
+        this.doc = pane.ownerDocument;
+        this.data = null;
+        this.state = null;
+        this.result = null;
+        this.sort = { key: 'rank', dir: 1 };
+        this.pendingState = null;
+        this._build();
+    }
+
+    get plural() {
+        return this.report.spec.subject?.plural || 'rows';
+    }
+
+    /** Rebuild from the report's latest results. */
+    refresh() {
+        const data = tableData(this.spec, this.report.subjects, this.report.peersResults());
+        const first = !this.data || this.data.pillars.length !== data.pillars.length
+            || this.data.pillars.some((p, i) => p.variables.length !== data.pillars[i].variables.length);
+        this.data = data;
+        if (first || !this.state) {
+            this.state = parseState(this.pendingState ?? (this.state ? stateString(this.state, this.spec, this.data) : ''), this.spec, this.data);
+            this._renderScoring();
+        }
+        this._rescore();
+    }
+
+    /** Set the scoring from a link string. */
+    setState(str) {
+        this.pendingState = str;
+        if (this.data) {
+            this.state = parseState(str, this.spec, this.data);
+            this._renderScoring();
+            this._rescore();
+        }
+    }
+
+    /** The ranking for the agent: the top (or bottom) rows and what they are ranked by. */
+    describe({ section = null, limit = 10, order = 'top', scope = null } = {}) {
+        if (!this.data || !this.data.pillars.length) return { loading: true };
+        const state = { ...this.state, ...(scope !== null && { scope: Boolean(scope) && Boolean(this.spec.scope) }) };
+        const res = score(this.data, state);
+        const key = section && this.data.pillars.some(p => p.id === section) ? section : null;
+        const val = r => (key ? r.pillars[key] : r.overall);
+        const list = res.rows.filter(r => r.inView && val(r) != null).sort((a, b) => val(b) - val(a));
+        if (order === 'bottom') list.reverse();
+        const round = x => (x == null ? null : Math.round(x * 10) / 10);
+        return {
+            ranked_by: key ? `${this.data.pillars.find(p => p.id === key).label} score` : (this.spec.overall?.label || 'Overall'),
+            ...(this.spec.scope && { scope: state.scope ? this.spec.scope.label : (this.spec.scope.all_label || 'All') }),
+            of: list.length,
+            weights: Object.fromEntries(this.data.pillars.map(p => [p.id, state.sections[p.id]])),
+            rows: list.slice(0, Math.max(1, Math.min(50, Number(limit) || 10))).map(r => ({
+                id: r.id,
+                name: r.name,
+                rank: r.rank,
+                overall: round(r.overall),
+                ...Object.fromEntries(this.data.pillars.map(p => [p.id, round(r.pillars[p.id])])),
+            })),
+            ...(this.data.loading && { loading: true }),
+        };
+    }
+
+    // ── The page ───────────────────────────────────────────────────────
+
+    _build() {
+        const doc = this.doc;
+        const spec = this.spec;
+        const { section, body } = panelSection(this.pane, SECTION.TABLE, { title: spec.title || `Ranks by ${this.report.spec.subject?.label || 'row'}`, className: 'report-section peers-section' });
+        this.section = section;
+        if (spec.intro) {
+            const intro = doc.createElement('div');
+            intro.className = 'report-text peers-intro';
+            intro.innerHTML = spec.intro;   // the app's own config
+            body.appendChild(intro);
+        }
+        const bar = doc.createElement('div');
+        bar.className = 'peers-bar';
+        if (spec.scope) {
+            const group = doc.createElement('div');
+            group.className = 'peers-scope';
+            group.setAttribute('role', 'group');
+            group.setAttribute('aria-label', 'Which to rank');
+            for (const [on, text] of [[false, spec.scope.all_label || `All ${this.plural}`], [true, spec.scope.label]]) {
+                const b = doc.createElement('button');
+                b.type = 'button';
+                b.className = 'peers-scope-btn';
+                b.dataset.scope = String(on);
+                b.textContent = text;
+                b.addEventListener('click', () => {
+                    if (!this.state || this.state.scope === on) return;
+                    this.state.scope = on;
+                    this._changed();
+                });
+                group.appendChild(b);
+            }
+            bar.appendChild(group);
+        }
+        this.count = doc.createElement('span');
+        this.count.className = 'peers-count';
+        bar.appendChild(this.count);
+        body.appendChild(bar);
+
+        if (spec.map) {
+            const legend = doc.createElement('div');
+            legend.className = 'peers-legend';
+            const ramp = spec.map.ramp || DEFAULT_RAMP;
+            legend.innerHTML = `<span>${escapeHtml(spec.map.label || 'Score')} on the map</span>` +
+                `<span class="peers-legend-ramp" style="background: linear-gradient(to right, ${ramp.map(escapeHtml).join(', ')})"></span>` +
+                '<span class="peers-legend-ends"><span>0</span><span>100</span></span>';
+            body.appendChild(legend);
+        }
+
+        this.scoring = doc.createElement('details');
+        this.scoring.className = 'peers-scoring';
+        const sum = doc.createElement('summary');
+        sum.textContent = 'Adjust the scoring';
+        this.scoringBody = doc.createElement('div');
+        this.scoring.append(sum, this.scoringBody);
+        body.appendChild(this.scoring);
+
+        const wrap = doc.createElement('div');
+        wrap.className = 'peers-wrap';
+        this.table = doc.createElement('table');
+        this.table.className = 'peers-table';
+        wrap.appendChild(this.table);
+        body.appendChild(wrap);
+        this.note = doc.createElement('p');
+        this.note.className = 'report-card-note';
+        body.appendChild(this.note);
+
+        this.table.addEventListener('click', (e) => {
+            const th = e.target.closest('th[data-sort]');
+            if (th) {
+                const key = th.dataset.sort;
+                this.sort = this.sort.key === key ? { key, dir: -this.sort.dir } : { key, dir: key === 'name' || key === 'rank' ? 1 : -1 };
+                this._drawRows();
+                return;
+            }
+            const tr = e.target.closest('tr[data-id]');
+            if (tr && e.target.closest('.peers-name')) this.report.choose(tr.dataset.id, { source: 'table' });
+        });
+        this.report.subscribe(() => this._markChosen());
+        this._drawRows();
+    }
+
+    _changed() {
+        this._rescore();
+        this._renderScoring();
+        this.onState(stateString(this.state, this.spec, this.data));
+    }
+
+    _rescore() {
+        if (!this.data) return;
+        this.result = score(this.data, this.state);
+        this.onScores(this.result.rows);
+        this._drawRows();
+    }
+
+    _renderScoring() {
+        const body = this.scoringBody;
+        if (!this.data || !this.state) return;
+        const s = this.state;
+        body.innerHTML = `<p class="report-card-note">Weights run from 0 (left out) to ${MAX_W}×. Open a section to weight its variables or reverse which direction counts as better.</p>` +
+            this.data.pillars.map(p => `
+            <details class="peers-pillar"${p.color ? ` style="--report-c:${escapeHtml(p.color)}"` : ''}>
+                <summary><span class="peers-dot"></span>${escapeHtml(p.label)}${weightInput(`s:${p.id}`, s.sections[p.id], p.label)}</summary>
+                ${p.variables.map(v => {
+                    const vs = s.vars[v.key];
+                    return `<div class="peers-var${vs.w === 0 ? ' off' : ''}">
+                        <span class="peers-var-label">${escapeHtml(v.label)}</span>
+                        ${weightInput(`v:${v.key}`, vs.w, v.label)}
+                        <button type="button" class="peers-rev" data-rev="${escapeHtml(v.key)}" aria-pressed="${vs.rev}" title="${escapeHtml(dirText(v.dir * (vs.rev ? -1 : 1)))}. Click to reverse.">${vs.rev ? 'Reversed' : 'Reverse'}</button>
+                    </div>`;
+                }).join('')}
+            </details>`).join('') +
+            `<button type="button" class="peers-reset"${stateString(s, this.spec, this.data).replace(/(^|;)scope(;|$)/, '') ? '' : ' disabled'}>Reset the scoring</button>`;
+        for (const input of body.querySelectorAll('input[type=range]')) {
+            input.addEventListener('click', e => e.stopPropagation());
+            input.addEventListener('input', () => {
+                const w = clampW(input.value);
+                input.nextElementSibling.textContent = wText(w);
+                const [kind, key] = [input.dataset.key.slice(0, 1), input.dataset.key.slice(2)];
+                if (kind === 's') s.sections[key] = w;
+                else s.vars[key] = { ...s.vars[key], w };
+                this._rescore();
+            });
+            input.addEventListener('change', () => this._changed());
+        }
+        for (const b of body.querySelectorAll('.peers-rev')) {
+            b.addEventListener('click', () => {
+                const v = s.vars[b.dataset.rev];
+                s.vars[b.dataset.rev] = { ...v, rev: !v.rev };
+                this._changed();
+            });
+        }
+        body.querySelector('.peers-reset')?.addEventListener('click', () => {
+            const scope = s.scope;
+            this.state = defaultState(this.spec, this.data);
+            this.state.scope = scope;
+            this._changed();
+        });
+    }
+
+    _drawRows() {
+        const pillars = this.data?.pillars || [];
+        for (const b of this.section.querySelectorAll('.peers-scope-btn')) b.setAttribute('aria-pressed', String(String(Boolean(this.state?.scope)) === b.dataset.scope));
+        const loading = !this.data || this.data.loading || !this.report.subjects.length;
+        this.section.querySelector('.peers-wrap').setAttribute('aria-busy', String(loading));
+        const cols = `<colgroup><col class="peers-col-rank"><col><col class="peers-col-overall">${pillars.map(() => '<col class="peers-col-pillar">').join('')}${this.spec.scope?.column ? '<col class="peers-col-share">' : ''}</colgroup>`;
+        const head = cols + `<thead><tr>
+            <th data-sort="rank" scope="col" class="num">#</th>
+            <th data-sort="name" scope="col">${escapeHtml(this.report.spec.subject?.label || 'Name')}</th>
+            <th data-sort="overall" scope="col" class="num">${escapeHtml(this.spec.overall?.label || 'Overall')}</th>
+            ${pillars.map(p => `<th data-sort="p:${escapeHtml(p.id)}" scope="col" class="num peers-pcol" title="${escapeHtml(p.label)}" style="--report-c:${escapeHtml(p.color || 'currentColor')}"><span class="peers-dot"></span><span class="visually-hidden">${escapeHtml(p.label)}</span></th>`).join('')}
+            ${this.spec.scope?.column ? `<th data-sort="share" scope="col" class="num">${escapeHtml(this.spec.scope.column)}</th>` : ''}
+        </tr></thead>`;
+        if (!this.result) {
+            this.table.innerHTML = head;
+            this.count.textContent = 'Loading…';
+            return;
+        }
+        const val = (r, k) => (k === 'rank' ? r.rank ?? Infinity : k === 'name' ? r.name : k === 'overall' ? r.overall : k === 'share' ? r.share : r.pillars[k.slice(2)]);
+        const { key, dir } = this.sort;
+        const shown = this.result.rows.filter(r => r.inView).sort((a, b) => {
+            const va = val(a, key), vb = val(b, key);
+            if (va === vb) return (a.rank ?? Infinity) - (b.rank ?? Infinity);
+            if (va == null) return 1;
+            if (vb == null) return -1;
+            return (typeof va === 'string' ? va.localeCompare(vb) : va - vb) * dir;
+        });
+        const chosen = this.report.current?.id;
+        this.table.innerHTML = head + `<tbody>${shown.map(r => `
+            <tr data-id="${escapeHtml(r.id)}"${r.id === chosen ? ' class="is-chosen"' : ''}>
+                <td class="num">${r.rank ?? ''}</td>
+                <td class="peers-name-cell"><button type="button" class="peers-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</button></td>
+                <td class="num"><b>${fmt(r.overall, 'num1')}</b>${r.partial && r.overall !== null ? '*' : ''}</td>
+                ${pillars.map(p => `<td class="num peers-pcell" style="--report-c:${escapeHtml(p.color || 'currentColor')}">${cellBar(r.pillars[p.id])}</td>`).join('')}
+                ${this.spec.scope?.column ? `<td class="num">${fmt(r.share, 'pct')}</td>` : ''}
+            </tr>`).join('')}</tbody>`;
+        for (const th of this.table.querySelectorAll('th[data-sort]')) {
+            if (th.dataset.sort === key) th.setAttribute('aria-sort', dir > 0 ? 'ascending' : 'descending');
+        }
+        this.count.textContent = `${this.result.ranked} ${this.plural} ranked${loading ? ' so far' : ''}`;
+        const scopeNote = this.state.scope && this.spec.scope?.note ? ` ${this.spec.scope.note}` : '';
+        this.note.textContent = (this.spec.overall?.note || `${this.spec.overall?.label || 'Overall'}: the weighted mean of the section scores.`) +
+            (shown.some(r => r.partial) ? ' * Some sections have no data here; the score uses those present.' : '') + scopeNote;
+    }
+
+    _markChosen() {
+        const id = this.report.current?.id;
+        let row = null;
+        for (const tr of this.table.querySelectorAll('tbody tr')) {
+            const on = tr.dataset.id === id;
+            tr.classList.toggle('is-chosen', on);
+            if (on) row = tr;
+        }
+        if (row && this.pane.dataset.view === 'table') row.scrollIntoView?.({ block: 'nearest' });
+    }
+}
+
+function weightInput(key, w, label) {
+    return `<span class="peers-weight"><input type="range" min="0" max="${MAX_W}" step="0.25" value="${w}" data-key="${escapeHtml(key)}" aria-label="Weight of ${escapeHtml(label)}"><output>${wText(w)}</output></span>`;
+}
+
+const wText = w => (w === 0 ? 'off' : `${w}×`);
+
+function dirText(dir) {
+    return dir < 0 ? 'Lower counts as better' : 'Higher counts as better';
+}
+
+function cellBar(x) {
+    if (x == null) return '<span class="peers-nodata">—</span>';
+    return `<span class="peers-cellbar" style="--w:${Math.max(0, Math.min(100, x))}%"></span><span class="peers-cellnum">${Math.round(x)}</span>`;
+}

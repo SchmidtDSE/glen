@@ -15,6 +15,7 @@
  *   format        value format (see chart-format.js)
  *   sort          'desc' to sort rows by total
  *   limit         keep the first N rows
+ *   domain_max    the axis runs at least this far (100 for percentiles)
  *   label_lines   wrap long row labels onto up to N lines (default 2)
  *   title         the figure's accessible name
  */
@@ -111,6 +112,7 @@ export function renderBarChart(container, spec, rows, { width } = {}) {
     for (const d of data) {
         max = Math.max(max, spec.stacked ? sum(d.vals) : Math.max(0, ...d.vals.map(v => v ?? 0)));
     }
+    if (spec.domain_max > max) max = spec.domain_max;
     if (max <= 0) max = 1;
     const ticks = niceTicks(max, 4);
     max = ticks[ticks.length - 1];

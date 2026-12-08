@@ -16,9 +16,7 @@
     ]
   },
   "sidebar": {
-    "enabled": true,
-    "title": "glen-template in glen core",
-    "chat_title": "Chat"
+    "title": "glen-template in glen core"
   },
   "collections": [
     {

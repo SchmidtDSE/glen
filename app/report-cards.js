@@ -1,0 +1,297 @@
+/**
+ * report-cards.js — The cards of an app's report (SchmidtDSE/glen#572): each
+ * shows one query's rows for the chosen subject.
+ *
+ *   number  one field of one row, with a label, format and note
+ *           { query, field, label, format?, note?, row?: { column: value } }
+ *   bar     a horizontal bar chart (svg-bar-chart.js)
+ *           { query, category, series: [{ field, label?, color? }], format?, domain_max?, sort?, limit? }
+ *   strip   where the subject sits among all subjects, one row per variable;
+ *           its query must be a peers query, one row per subject and variable
+ *           { query, key, label?, value, format?|format_field?, rank?, scale?|scale_field? }
+ *           The percentile is the row's `rank` field (0–100) when given, else
+ *           the mid-rank among all subjects, flipped where the row's `dir` is −1.
+ *   table   the rows, sortable by a column heading
+ *           { query, columns: [{ field, label?, format? }] }
+ *   text    HTML from the app's config, with {field} filled from the first row
+ *           { html, query? }
+ *
+ * The strip is ported from glen-charts' charts/percentile-strip.js; the two
+ * now change separately.
+ */
+
+import { fmt, escapeHtml, isMissing, ordinal } from './chart-format.js';
+import { renderBarChart } from './svg-bar-chart.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** The card types this module draws. */
+export const CARD_TYPES = ['number', 'bar', 'strip', 'table', 'text'];
+
+/**
+ * Draw a card's body.
+ * @param {Element} body - the card's body, emptied first
+ * @param {Object} card - the card's config
+ * @param {Object} data
+ * @param {Object[]} data.rows - the query's rows for the subject
+ * @param {Object[]} [data.all] - a peers query's rows for every subject
+ * @param {string} [data.idField] - the peers query's id column
+ * @param {string} [data.subjectName] - the subject's name, for the strip
+ * @param {string} [data.plural] - what the subjects are called, for the strip
+ */
+export function renderCard(body, card, data) {
+    body.replaceChildren();
+    const draw = { number: drawNumber, bar: drawBar, strip: drawStrip, table: drawTable, text: drawText }[card.type];
+    if (!draw) {
+        note(body, `No card type "${card.type}". Use one of ${CARD_TYPES.join(', ')}.`);
+        return;
+    }
+    if (card.type !== 'text' && !(data.rows || []).length) {
+        note(body, 'No data for this one.');
+        return;
+    }
+    draw(body, card, data);
+}
+
+function note(body, text) {
+    const p = body.ownerDocument.createElement('p');
+    p.className = 'report-card-empty';
+    p.textContent = text;
+    body.appendChild(p);
+}
+
+/** The first row matching every column of `want`, or the first row. */
+export function pickRow(rows, want) {
+    if (!want) return rows[0] || null;
+    return rows.find(r => Object.entries(want).every(([k, v]) => String(r[k]) === String(v))) || null;
+}
+
+function drawNumber(body, card, { rows }) {
+    const doc = body.ownerDocument;
+    const row = pickRow(rows, card.row);
+    const value = doc.createElement('div');
+    value.className = 'report-number-value';
+    value.textContent = fmt(row ? row[card.field] : null, card.format || 'num');
+    body.appendChild(value);
+    if (card.label) {
+        const label = doc.createElement('div');
+        label.className = 'report-number-label';
+        label.textContent = card.label;
+        body.appendChild(label);
+    }
+}
+
+function drawBar(body, card, { rows }) {
+    const series = (card.series || []).map(s => ({ field: s.field, label: s.label || s.field, ...(s.color && { color: s.color }) }));
+    renderBarChart(body, {
+        category: card.category,
+        series,
+        format: card.format || 'num',
+        label_lines: card.label_lines || 2,
+        title: card.title || '',
+        ...(card.domain_max != null && { domain_max: Number(card.domain_max) }),
+        ...(card.sort && { sort: card.sort }),
+        ...(card.limit && { limit: card.limit }),
+    }, rows, { width: body.clientWidth || undefined });
+}
+
+function drawText(body, card, { rows }) {
+    const row = rows?.[0] || {};
+    const div = body.ownerDocument.createElement('div');
+    div.className = 'report-text';
+    // The HTML is the app's own config, as the header's is; values from the
+    // query are escaped.
+    div.innerHTML = String(card.html || '').replace(/\{(\w+)\}/g, (m, k) => (k in row ? escapeHtml(fmt(row[k], 'text')) : m));
+    body.appendChild(div);
+}
+
+function drawTable(body, card, { rows }) {
+    const doc = body.ownerDocument;
+    const columns = card.columns?.length
+        ? card.columns
+        : Object.keys(rows[0] || {}).map(field => ({ field }));
+    const table = doc.createElement('table');
+    table.className = 'report-table';
+    const head = table.createTHead().insertRow();
+    const tbody = table.createTBody();
+    let sortBy = null, desc = false;
+    const fill = () => {
+        const list = [...rows];
+        if (sortBy) {
+            // missing values stay last whichever way the column is sorted
+            list.sort((a, b) => {
+                const ma = isMissing(a[sortBy]), mb = isMissing(b[sortBy]);
+                if (ma || mb) return ma === mb ? 0 : ma ? 1 : -1;
+                return compare(a[sortBy], b[sortBy]) * (desc ? -1 : 1);
+            });
+        }
+        tbody.replaceChildren(...list.map(r => {
+            const tr = doc.createElement('tr');
+            for (const c of columns) {
+                const td = tr.insertCell();
+                td.textContent = fmt(r[c.field], c.format || (typeof r[c.field] === 'number' ? 'num' : 'text'));
+            }
+            return tr;
+        }));
+    };
+    for (const c of columns) {
+        const th = doc.createElement('th');
+        th.scope = 'col';
+        const b = doc.createElement('button');
+        b.type = 'button';
+        b.textContent = c.label || c.field;
+        b.addEventListener('click', () => {
+            desc = sortBy === c.field ? !desc : false;
+            sortBy = c.field;
+            for (const other of head.querySelectorAll('th')) other.removeAttribute('aria-sort');
+            th.setAttribute('aria-sort', desc ? 'descending' : 'ascending');
+            fill();
+        });
+        th.appendChild(b);
+        head.appendChild(th);
+    }
+    fill();
+    const wrap = doc.createElement('div');
+    wrap.className = 'report-table-wrap';
+    wrap.appendChild(table);
+    body.appendChild(wrap);
+}
+
+/** Missing values last, numbers by value, text in the reader's order. */
+export function compare(a, b) {
+    const ma = isMissing(a), mb = isMissing(b);
+    if (ma || mb) return ma === mb ? 0 : ma ? 1 : -1;
+    const na = Number(a), nb = Number(b);
+    if (typeof a !== 'string' && typeof b !== 'string') return na - nb;
+    return String(a).localeCompare(String(b), undefined, { numeric: true });
+}
+
+// ── Strip ────────────────────────────────────────────────────────────────
+
+/**
+ * The strip's rank for one row (0–100, rounded): the row's `rank` field when
+ * the card names one, else the mid-rank of `v` among `vals` (share below
+ * plus half the ties), flipped when the row's `dir` is −1.
+ */
+export function stripRank(card, row, v, vals) {
+    if (card.rank) {
+        const r = row[card.rank];
+        return isMissing(r) ? null : Math.round(Number(r));
+    }
+    if (v === null || !vals.length) return null;
+    const below = vals.filter(x => x < v).length;
+    const ties = vals.filter(x => x === v).length;
+    let p = 100 * (below + 0.5 * ties) / vals.length;
+    if (Number(row[card.dir || 'dir']) < 0) p = 100 - p;
+    return Math.round(p);
+}
+
+function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '', plural = '' }) {
+    const doc = body.ownerDocument;
+    const key = card.key;
+    const valueCol = card.value;
+    const labelCol = card.label || key;
+    const byKey = new Map();
+    const ids = new Set();
+    for (const r of all) {
+        ids.add(String(r[idField]));
+        const k = String(r[key]);
+        if (!byKey.has(k)) byKey.set(k, []);
+        if (!isMissing(r[valueCol])) byKey.get(k).push(Number(r[valueCol]));
+    }
+
+    const W = Math.max(300, Math.round(body.clientWidth || 440));
+    const labelW = Math.min(card.label_width || 150, Math.round(W * 0.34));
+    const textW = Math.min(120, Math.round(W * 0.26));
+    const x0 = labelW + 6, x1 = W - textW - 10;
+    const rowH = 30, top = 2;
+    const H = top + rows.length * rowH + 4;
+    const maxChars = Math.max(8, Math.floor((labelW - 10) / 6.4));
+    const svg = el(doc, 'svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': card.title || '', class: 'report-strip' });
+
+    rows.forEach((r, i) => {
+        const cy = top + i * rowH + rowH / 2;
+        const name = String(r[labelCol] ?? r[key]);
+        const format = (card.format_field && r[card.format_field]) || card.format || 'num';
+        const log = ((card.scale_field && r[card.scale_field]) || card.scale) === 'log';
+        svg.appendChild(label(doc, name, labelW - 8, cy, maxChars));
+
+        const v = isMissing(r[valueCol]) ? null : Number(r[valueCol]);
+        const vals = byKey.get(String(r[key])) || [];
+        const rank = stripRank(card, r, v, vals);
+        svg.appendChild(el(doc, 'line', { x1: x0, x2: x1, y1: cy, y2: cy, class: 'report-strip-track' }));
+        if (vals.length) {
+            const sc = scale(vals.concat(v ?? []), log, x0, x1);
+            for (const x of vals) svg.appendChild(el(doc, 'line', { x1: sc(x), x2: sc(x), y1: cy - 6, y2: cy + 6, class: 'report-strip-peer' }));
+            if (v !== null) {
+                const dot = el(doc, 'circle', { cx: sc(v), cy, r: 5.5, class: 'report-strip-me' });
+                const t = el(doc, 'title', {});
+                t.textContent = `${name}: ${fmt(v, format)}${rank !== null ? `, ${ordinal(rank)} percentile of ${vals.length}` : ''}`;
+                dot.appendChild(t);
+                svg.appendChild(dot);
+            }
+        }
+        const vt = el(doc, 'text', { x: W - textW, y: cy - 1, class: 'val' });
+        vt.textContent = fmt(v, format);
+        svg.appendChild(vt);
+        const rt = el(doc, 'text', { x: W - textW, y: cy + 11, class: 'report-strip-rank' });
+        rt.textContent = rank !== null ? `${ordinal(rank)} percentile` : '';
+        svg.appendChild(rt);
+    });
+    body.appendChild(svg);
+
+    const foot = doc.createElement('p');
+    foot.className = 'report-card-note';
+    foot.textContent = ids.size
+        ? `Ticks: all ${ids.size} ${plural || 'others'}. Dot: ${subjectName || 'this one'}.`
+        : `The others are still loading.`;
+    body.appendChild(foot);
+}
+
+function el(doc, tag, attrs) {
+    const node = doc.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    return node;
+}
+
+/** A right-aligned row label, wrapped onto two lines when long. */
+function label(doc, text, x, y, maxChars) {
+    const t = el(doc, 'text', { x, y, 'text-anchor': 'end', class: 'report-strip-label' });
+    const lines = wrap(text, maxChars, 2);
+    lines.forEach((line, i) => {
+        const span = el(doc, 'tspan', { x, dy: i === 0 ? (lines.length > 1 ? -2 : 4) : 12 });
+        span.textContent = line;
+        t.appendChild(span);
+    });
+    const title = el(doc, 'title', {});
+    title.textContent = text;
+    t.appendChild(title);
+    return t;
+}
+
+/** Text in up to `n` lines of `max` characters, the last cut with an ellipsis. */
+export function wrap(text, max, n) {
+    const words = String(text).split(/\s+/);
+    const lines = [];
+    let line = '';
+    for (const w of words) {
+        if (!line) line = w;
+        else if ((line + ' ' + w).length <= max) line += ' ' + w;
+        else { lines.push(line); line = w; }
+    }
+    if (line) lines.push(line);
+    if (lines.length <= n) return lines;
+    const kept = lines.slice(0, n);
+    kept[n - 1] = kept[n - 1].slice(0, Math.max(1, max - 1)) + '…';
+    return kept;
+}
+
+/** Linear or log x-scale over the values, onto [x0, x1]. */
+function scale(vals, log, x0, x1) {
+    const f = log ? (x => Math.log10(x)) : (x => x);
+    const pos = log ? vals.filter(x => x > 0) : vals;
+    if (!pos.length) return () => (x0 + x1) / 2;
+    let lo = Math.min(...pos.map(f)), hi = Math.max(...pos.map(f));
+    if (hi === lo) { lo -= 1; hi += 1; }
+    return x => x0 + (((log && x <= 0 ? lo : f(x)) - lo) / (hi - lo)) * (x1 - x0);
+}

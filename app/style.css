@@ -332,15 +332,8 @@ body.has-app-header #sidebar-show-btn {
     top: var(--app-header-h);
 }
 
-/* Anything else anchored to the top of the viewport has to clear the band
-   too, or it lands underneath it. The floating-mode layer panel is measured
-   from the viewport, so it needs the full offset... */
-body.has-app-header #menu {
-    top: calc(var(--app-header-h) + 10px);
-}
-
-/* ...whereas MapLibre's own controls are measured from #map, which already
-   starts below a solid band. Only the scrim case needs the nudge. */
+/* MapLibre's own controls are measured from #map, which already starts
+   below a solid band. Only the scrim case needs a nudge to clear it. */
 body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-left,
 body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
     margin-top: var(--app-header-h);
@@ -619,22 +612,6 @@ body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
     min-height: 0;
 }
 
-#menu {
-    background: var(--panel-bg) !important;
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-    position: absolute;
-    z-index: var(--z-map-overlay);
-    top: 10px;
-    right: 10px;
-    border-radius: 5px;
-    min-width: 160px;
-    border: 1px solid var(--panel-line);
-    font-family: 'Open Sans', sans-serif;
-    padding: 12px;
-    box-shadow: 0 2px 4px var(--panel-shadow);
-}
-
 .menu-section {
     margin-bottom: 12px;
 }
@@ -682,16 +659,6 @@ body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
 }
 
 
-
-
-
-.menu-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 8px;
-}
-
 .section-title {
     display: block;
     font-size: 11px;
@@ -699,21 +666,6 @@ body.has-app-header:not(.app-header-solid) .maplibregl-ctrl-top-right {
     color: var(--panel-fg-muted);
     text-transform: uppercase;
     letter-spacing: 0.5px;
-}
-
-#menu-toggle {
-    margin-left: auto;   /* right-hand end, whether or not the view switch shows */
-    background: none;
-    border: none;
-    font-size: 18px;
-    cursor: pointer;
-    color: var(--panel-fg-muted);
-    padding: 0 2px;
-    line-height: 1;
-}
-
-#menu-toggle:hover {
-    color: var(--panel-fg);
 }
 
 /* ── Panel sections (panel-sections.js, SchmidtDSE/glen#559) ─────────────
@@ -770,51 +722,21 @@ h3.section-title {
 }
 
 /* ── Views (SchmidtDSE/glen#562, SchmidtDSE/glen#572) ──────────────────
-   The Layers tab shows the Basemap and Layers sections, the Report tab shows
-   Settings and Charts (sidebar-tabs.js). */
-[data-view="layers"] > .panel-section:is([data-section="settings"], [data-section="charts"]),
-[data-view="report"] > .panel-section:is([data-section="map"], [data-section="layers"]) {
+   Each view shows only its own sections (VIEWS in panel-sections.js): the
+   Layers tab the Basemap and Layers sections, the Report tab Settings, the
+   app's report and Charts, the Table tab the ranked table. */
+[data-view="layers"] > .panel-section:not([data-section="map"], [data-section="layers"]),
+[data-view="report"] > .panel-section:not([data-section="settings"], [data-section="report"], [data-section="charts"]),
+[data-view="table"] > .panel-section:not([data-section="table"]) {
     display: none;
 }
 
-/* the first section of a view has no rule above it */
-[data-view="layers"] > .panel-section[data-section="map"],
-[data-view="report"] > .panel-section[data-section="settings"] {
+/* the first section a view shows has no rule above it, even after a
+   section the other view shows (hidden by the view, not by [hidden]) */
+.panel-section.view-first,
+.panel-section:not([hidden]) ~ .panel-section.view-first {
     border-top: 0;
     padding-top: 0;
-}
-
-.menu-header-btn {
-    background: none;
-    border: none;
-    cursor: pointer;
-    color: var(--panel-fg-muted);
-    padding: 0 4px;
-    line-height: 1;
-    display: flex;
-    align-items: center;
-}
-.menu-header-btn:hover:not(:disabled) {
-    color: var(--panel-fg);
-}
-.menu-header-btn:disabled {
-    opacity: 0.35;
-    cursor: default;
-}
-
-#menu.collapsed > .panel-section,
-#sidebar-layers-pane.collapsed > .panel-section {
-    display: none;
-}
-
-/* Hide the "Layers" title when expanded — only show it in the collapsed state */
-#menu:not(.collapsed) .menu-header .section-title {
-    display: none;
-}
-
-#menu:not(.collapsed) .menu-header {
-    justify-content: space-between;
-    margin-bottom: 4px;
 }
 
 .radio-group label,
@@ -841,10 +763,6 @@ h3.section-title {
 .radio-group span,
 .checkbox-group span {
     margin-left: 6px;
-}
-
-#menu input[type="checkbox"] {
-    cursor: pointer;
 }
 
 /* Layer groups */
@@ -1122,23 +1040,6 @@ details.layer-group:not([open]) .layer-group-title::before {
     margin: 3px 0 0 22px;
     font-size: 11px;
     color: var(--panel-fg-muted);
-}
-
-/* Glass effect for species richness dropdown */
-#species-taxon {
-    background: var(--control-bg) !important;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid var(--panel-line);
-    border-radius: 3px;
-    color: var(--panel-fg);
-    padding: 4px 8px;
-    cursor: pointer;
-}
-
-#species-taxon option {
-    background: var(--panel-bg-strong);
-    color: var(--panel-fg);
 }
 
 /* Legend styles */
@@ -1742,8 +1643,8 @@ details.layer-group:not([open]) .layer-group-title::before {
 .chart-dialog-body { margin-top: 10px; }
 
 /* ── Geocoder search box (maplibre-gl-geocoder) ──────────────────────────
-   Frosted-glass surface to match the app's other map controls (#menu,
-   .version-select) instead of the library's solid white — light tint +
+   Frosted-glass surface to match the app's other map controls
+   (.version-select) instead of the library's solid white — light tint +
    backdrop blur with DARK text, the way the rest of the map chrome reads
    over the (light) basemaps. The geocoder's CDN stylesheet is appended to
    <head> at runtime (after this file), so !important pins the surface colors
@@ -1873,9 +1774,9 @@ body.theme-dark .app-header-logo--dark {
 .panel-btn:focus-visible,
 .upload-btn:focus-visible,
 .basemap-btn:focus-visible,
-#menu button:focus-visible,
-#menu select:focus-visible,
-#menu input:focus-visible,
+#sidebar-layers-pane button:focus-visible,
+#sidebar-layers-pane select:focus-visible,
+#sidebar-layers-pane input:focus-visible,
 #legend button:focus-visible,
 #map-overlay-rail button:focus-visible,
 #map-overlay-rail input:focus-visible {
@@ -2305,3 +2206,241 @@ body.theme-dark .app-header-logo--dark {
 .li-column[aria-expanded="true"] .li-desc {
     white-space: normal;
 }
+
+/* ── Report: an app's subject and sections of cards (SchmidtDSE/glen#572) ──
+   app/report.js. The section uses the chart cards' colour tokens. */
+.report-section {
+    --primary: var(--control-bg);
+    --card-bg: var(--chrome-bg-raised);
+    --text: var(--panel-fg);
+    --text-2: var(--panel-fg-muted);
+    --text-3: var(--panel-fg-faint);
+    --line: var(--chrome-line);
+    --line-strong: var(--panel-line);
+    --grid: var(--chrome-line);
+    color: var(--text);
+}
+.report-picker {
+    display: grid;
+    gap: 4px;
+    margin: 6px 0 10px;
+}
+.report-picker-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+}
+.report-picker-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--text);
+    background: var(--card-bg);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+}
+.report-picker-input:invalid { border-color: #d94841; }
+.report-hint,
+.report-blurb,
+.report-card-subtitle,
+.report-card-note,
+.report-card-empty {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-2);
+}
+.report-subject {
+    margin: 4px 0 8px;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text);
+}
+.report-subject[hidden] { display: none; }
+.report-group {
+    margin: 14px 0 0;
+    padding-left: 10px;
+    border-left: 3px solid var(--report-c, var(--line-strong));
+}
+.report-group-title {
+    margin: 0 0 2px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+}
+.report-blurb { margin-bottom: 8px; }
+.report-card {
+    margin: 8px 0 0;
+    padding: 10px 12px;
+    min-width: 0;
+    background: var(--card-bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+}
+.report-card-title {
+    margin: 0 0 2px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+}
+.report-card-subtitle { margin-bottom: 6px; }
+.report-card-note { margin-top: 6px; color: var(--text-3); }
+.report-card[aria-busy="true"] .report-card-empty::before {
+    content: '';
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    vertical-align: -1px;
+    border: 2px solid var(--line-strong);
+    border-top-color: var(--report-c, var(--text-2));
+    border-radius: 50%;
+    animation: report-spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .report-card[aria-busy="true"] .report-card-empty::before { animation: none; }
+}
+.report-number-value {
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.1;
+    color: var(--report-c, var(--text));
+    font-variant-numeric: tabular-nums;
+}
+.report-number-label { font-size: 12px; color: var(--text-2); }
+.report-card svg { display: block; max-width: 100%; height: auto; }
+.report-card svg text { font-size: 11.5px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
+.report-card svg .val { fill: var(--text); }
+.report-card svg text.nodata { fill: var(--text-3); font-style: italic; }
+.report-card .legend-row { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--text-2); margin-bottom: 4px; }
+.report-card .legend-row i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; border-radius: 2px; }
+.report-strip .report-strip-track { stroke: var(--grid); stroke-width: 1; }
+.report-strip .report-strip-peer { stroke: var(--text-3); stroke-opacity: 0.45; stroke-width: 1; }
+.report-strip .report-strip-me { fill: var(--report-c, var(--primary)); stroke: var(--card-bg); stroke-width: 2; }
+.report-strip text.report-strip-rank { font-size: 10.5px; fill: var(--text-3); }
+.report-text { font-size: 13px; line-height: 1.45; color: var(--text); }
+.report-text p { margin: 0 0 6px; }
+.report-table-wrap { overflow-x: auto; }
+.report-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.report-table th { text-align: left; border-bottom: 1px solid var(--line-strong); }
+.report-table th button { all: unset; cursor: pointer; font-weight: 600; color: var(--text-2); padding: 4px 6px 4px 0; }
+.report-table th[aria-sort="ascending"] button::after { content: ' ▲'; }
+.report-table th[aria-sort="descending"] button::after { content: ' ▼'; }
+.report-table td { padding: 3px 6px 3px 0; border-bottom: 1px solid var(--line); color: var(--text); }
+.report-method { margin: 8px 0 0; font-size: 12px; color: var(--text-2); }
+.report-method summary { cursor: pointer; font-weight: 600; }
+.report-method p { margin: 4px 0 0; line-height: 1.45; }
+@keyframes report-spin { to { transform: rotate(360deg); } }
+.report-numbers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+}
+.report-numbers .report-card { margin-top: 8px; }
+.report-section .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* ── Table: every subject ranked (app/peers-table.js) ── */
+.peers-intro { margin: 4px 0 8px; font-size: 12.5px; color: var(--text-2); }
+.peers-intro a { color: inherit; }
+.peers-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.peers-scope { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+.peers-scope-btn {
+    padding: 4px 10px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text-2);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+}
+.peers-scope-btn + .peers-scope-btn { border-left: 1px solid var(--line-strong); }
+.peers-scope-btn[aria-pressed="true"] { background: var(--primary); color: var(--on-primary, #fff); }
+.peers-count { font-size: 12px; color: var(--text-3); }
+.peers-legend { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 8px; margin: 4px 0 8px; font-size: 11.5px; color: var(--text-2); }
+.peers-legend-ramp { height: 8px; border-radius: 4px; }
+.peers-legend-ends { grid-column: 2; display: flex; justify-content: space-between; color: var(--text-3); }
+.peers-scoring { margin: 4px 0 8px; font-size: 12px; color: var(--text-2); }
+.peers-scoring > summary { cursor: pointer; font-weight: 600; }
+.peers-pillar { margin: 6px 0; }
+.peers-pillar > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text); }
+.peers-pillar > summary .peers-weight { margin-left: auto; }
+.peers-var { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px; margin: 4px 0 0 16px; }
+.peers-var.off .peers-var-label { color: var(--text-3); text-decoration: line-through; }
+.peers-weight { display: inline-flex; align-items: center; gap: 4px; }
+.peers-weight input { width: 90px; accent-color: var(--report-c, var(--primary)); }
+.peers-weight output { width: 30px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.peers-rev {
+    padding: 2px 6px;
+    font: inherit;
+    font-size: 11px;
+    color: var(--text-2);
+    background: transparent;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    cursor: pointer;
+}
+.peers-rev[aria-pressed="true"] { color: var(--text); border-color: var(--report-c, var(--primary)); }
+.peers-reset {
+    margin-top: 6px;
+    padding: 3px 8px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text-2);
+    background: transparent;
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    cursor: pointer;
+}
+.peers-reset:disabled { opacity: 0.5; cursor: default; }
+.peers-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--report-c, var(--text-3)); flex: none; }
+.peers-wrap { overflow-x: auto; }
+.peers-wrap[aria-busy="true"] { min-height: 40px; }
+.peers-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.peers-table col.peers-col-rank { width: 30px; }
+.peers-table col.peers-col-overall { width: 50px; }
+.peers-table col.peers-col-pillar { width: 30px; }
+.peers-table col.peers-col-share { width: 52px; }
+.peers-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 4px 4px 4px 0;
+    text-align: left;
+    font-weight: 600;
+    color: var(--text-2);
+    background: var(--panel-bg, var(--card-bg));
+    border-bottom: 1px solid var(--line-strong);
+    cursor: pointer;
+    white-space: nowrap;
+}
+.peers-table th.num, .peers-table td.num { text-align: right; }
+.peers-table th[aria-sort="ascending"]::after { content: ' ▲'; font-size: 9px; }
+.peers-table th[aria-sort="descending"]::after { content: ' ▼'; font-size: 9px; }
+.peers-table td { padding: 3px 4px 3px 0; border-bottom: 1px solid var(--line); color: var(--text); }
+.peers-table tr.is-chosen td { background: var(--chrome-accent-wash, rgba(42, 120, 214, 0.15)); }
+.peers-name-cell { overflow: hidden; padding-left: 4px; }
+.peers-name {
+    all: unset;
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    color: var(--text);
+}
+.peers-name:hover, .peers-name:focus-visible { text-decoration: underline; }
+.peers-pcell { position: relative; width: 30px; }
+.peers-cellbar { position: absolute; left: 2px; right: 2px; bottom: 2px; height: 2px; background: linear-gradient(to right, var(--report-c) var(--w), transparent var(--w)); opacity: 0.8; }
+.peers-cellnum { color: var(--text-2); }
+.peers-nodata { color: var(--text-3); }

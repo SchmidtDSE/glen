@@ -10,7 +10,7 @@
  *   }
  *
  * Since v5 there is one layout (SchmidtDSE/glen#572, docs/design/v5-layout.md):
- * a sidebar beside the map, made of tabs — Layers, Report and Chat — one on
+ * a sidebar beside the map, made of tabs — Layers, Report, Table and Chat — one on
  * show at a time, each with the sidebar's full height. On a phone the sidebar
  * is a bottom sheet with the same tabs (mobile-sheet.js). v4's floating layout,
  * and the splitter between the layer panel and the chat, are gone;
@@ -138,7 +138,7 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
 
     initSidebarResize(resizeHandle, defaultWidth);
     initSidebarCollapse(sidebar, hideBtn, showBtn);
-    sidebarHooks.tabs = sidebarTabs(sidebar, { chat });
+    sidebarHooks.tabs = sidebarTabs(sidebar, { chat, labels: appConfig.tabs });
     // Takes over only below the narrow breakpoint, and hands back above it.
     sidebarHooks.sheet = initMobileSheet(sidebar);
 

@@ -56,12 +56,27 @@ const pageDeps = typeof document !== 'undefined'
 /**
  * The harness's chat, with Export in the panel's action row beside Globe and
  * Upload, where v3 had it. The harness alone puts a bare icon in the chat
- * footer, which people did not find. Without a layer panel (floating layout)
- * it falls back to the footer. The footer links the data sources page, as in
- * v3, unless the app header's nav already does.
+ * footer, which people did not find. The export starts with the app's report,
+ * when it has one (core/report.js). The footer links the data sources page,
+ * as in v3, unless the app header's nav already does.
  */
-function glenChatUI(ChatUI) {
+function glenChatUI(ChatUI, ctx) {
     return class GlenChatUI extends ChatUI {
+        /** The report's sections, before the questions (core/report.js). */
+        exportSections() {
+            return ctx.reportExport?.sections() ?? [];
+        }
+
+        exportCss() {
+            return ctx.reportExport?.css() ?? '';
+        }
+
+        /** A report with a subject chosen is worth exporting before any question. */
+        hasExportSections() {
+            const r = ctx.report;
+            return Boolean(r && (r.current || !r.spec.subject));
+        }
+
         exportRow() {
             const controls = document.getElementById('layer-controls-container');
             return controls ? ensurePanelActions(controls) : null;
@@ -252,6 +267,20 @@ async function boot(extraPlugins, progress, given = {}) {
         }
     }
 
+    /* ── 4b. Report: subject and sections of cards (SchmidtDSE/glen#572) ── */
+    // Loaded only for an app whose config has them; their queries start now.
+    if (appConfig.subject || appConfig.sections?.length) {
+        // A report is worth exporting with or without a chat; an app can
+        // still turn the export off.
+        appConfig.export ??= true;
+        try {
+            const { startReport } = await import('./report.js');
+            await startReport(ctx);
+        } catch (err) {
+            console.error('[core] Report failed; continuing without it:', err);
+        }
+    }
+
     /* ── 5. Agent and chat ─────────────────────────────────────────────── */
     if (!chat) {
         // No agent: the plugins' tools serve ctx.query and the page itself.
@@ -272,12 +301,13 @@ async function boot(extraPlugins, progress, given = {}) {
     appConfig.export ??= false;
     progress.done();
     await chatScripts;
-    const GlenChatUI = glenChatUI(chat.ChatUI);
+    const GlenChatUI = glenChatUI(chat.ChatUI, ctx);
     const ui = new GlenChatUI(agent, appConfig, layoutRefs.chatMount, mapManager, ctx.charts || null);
     chatStarted(layoutRefs.chatMount);
     ui.catalog = exportCatalogView(catalog);
     ctx.agent = agent;
     ctx.ui = ui;
+    ctx.report?.subscribe(() => ui.refreshExport?.());
     if (models.notice) ui.addMessage('system', models.notice);
     await runReadyHooks(readyHooks, { agent, ui });
     console.log(`[core] Ready: ${catalog.layers.size} layers, ${tools.getNames().length} tools`);

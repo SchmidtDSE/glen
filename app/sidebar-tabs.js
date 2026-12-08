@@ -1,8 +1,9 @@
 /**
  * sidebar-tabs.js — the sidebar's tabs, at every width (SchmidtDSE/glen#572).
  *
- * Layers and Report are the layer panel's two views (panel-sections.js);
- * Chat is the agent. One tab shows at a time, and each has the sidebar's
+ * Layers, Report and Table are the layer panel's views (panel-sections.js);
+ * Chat is the agent. Report and Table show only when the app has something
+ * in them. One tab shows at a time, and each has the sidebar's
  * full height. On a phone the sidebar is the bottom sheet (mobile-sheet.js)
  * with these same tabs. See docs/design/v5-layout.md.
  *
@@ -11,6 +12,8 @@
  * opens it. A tab with something still loading in it (an element marked
  * `aria-busy="true"`: a chart re-running, a live hex layer building, the
  * agent starting) shows a spinner.
+ *
+ * An app may rename any tab with `tabs`, as in `"tabs": {"table": "Leaderboard"}`.
  */
 
 import { findSection, panelViews, VIEWS } from './panel-sections.js';
@@ -19,6 +22,7 @@ import { findSection, panelViews, VIEWS } from './panel-sections.js';
 export const TABS = [
     ['layers', 'Layers'],
     ['report', 'Report'],
+    ['table', 'Table'],
     ['chat', 'Chat'],
 ];
 
@@ -26,6 +30,11 @@ export const TABS = [
 export const TAB_EVENT = 'glen:sidebar-tab';
 
 const TAB_KEY = 'glen.sidebar.tab';
+
+/** The tab the visitor last chose on this page, or null. */
+export function storedTab(win = globalThis.window) {
+    return readTab(win);
+}
 
 function readTab(win) {
     try {
@@ -65,9 +74,10 @@ export function openingTab({ stored, chat, view }) {
  * @param {HTMLElement} sidebar - `#sidebar`, holding `#sidebar-layers-pane`
  * @param {Object} [opts]
  * @param {boolean} [opts.chat] - false for an app with no chat: no Chat tab
+ * @param {Object<string, string>} [opts.labels] - the app's own tab labels, by tab name
  * @returns {{ readonly active: string, setTab: (name: string, opts?: {chosen?: boolean}) => void, bar: HTMLElement }}
  */
-export function sidebarTabs(sidebar, { chat = true } = {}) {
+export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
     const doc = sidebar.ownerDocument;
     const win = doc.defaultView;
     const pane = doc.getElementById('sidebar-layers-pane');
@@ -78,6 +88,7 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
     bar.setAttribute('role', 'tablist');
     bar.setAttribute('aria-label', 'Sidebar');
     const buttons = {};
+    const named = (name, label) => (typeof labels?.[name] === 'string' && labels[name].trim()) || label;
     for (const [name, label] of TABS) {
         if (name === 'chat' && !chat) continue;
         const b = doc.createElement('button');
@@ -85,7 +96,7 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
         b.className = 'sidebar-tab';
         b.dataset.tab = name;
         b.setAttribute('role', 'tab');
-        b.textContent = label;
+        b.textContent = named(name, label);
         b.addEventListener('click', () => tabs.setTab(name, { chosen: true }));
         buttons[name] = b;
         bar.appendChild(b);
@@ -100,7 +111,7 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
         bar,
         setTab(name, { chosen = false } = {}) {
             if (!(name in buttons)) return;
-            if (name === 'report' && !views.available) name = 'layers';
+            if (name in VIEWS && !views.has(name)) name = 'layers';
             active = name;
             if (chosen) writeTab(win, name);
             if (name in VIEWS) {
@@ -110,6 +121,8 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
                 views.setCovered(true);
             }
             render();
+            // a bar with more tabs than fit scrolls; keep the open one in sight
+            buttons[name].scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
             doc.dispatchEvent(new win.CustomEvent(TAB_EVENT, { detail: { tab: name } }));
         },
     };
@@ -130,7 +143,7 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
             b.classList.toggle('is-busy', loading);
             if (loading) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
         }
-        if (buttons.report) buttons.report.hidden = !views.available;
+        for (const name of Object.keys(VIEWS)) if (buttons[name]) buttons[name].hidden = !views.has(name);
         // one tab is no choice: no bar
         bar.hidden = Object.values(buttons).filter(b => !b.hidden).length < 2;
     }
@@ -139,7 +152,7 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
     // pane changes view by itself (Report for the app's own settings, Layers
     // when Report empties) the tab follows, unless Chat is open.
     views.subscribe(v => {
-        if (active !== 'chat' && active !== v.view) active = v.view;
+        if (active in VIEWS && active !== v.view) active = v.view;
         render();
     });
 
@@ -168,5 +181,7 @@ export function sidebarTabs(sidebar, { chat = true } = {}) {
 
     if (active in VIEWS) views.setView(active); else views.setCovered(true);
     render();
+    // once laid out, the opening tab in sight too
+    win?.requestAnimationFrame?.(() => buttons[active]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }));
     return tabs;
 }

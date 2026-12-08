@@ -18,6 +18,9 @@ export const REGISTRY_MODULE = 'src/tool-registry.js';
 /** The agent loop and model list, the chat, and the chat's page dependencies. */
 export const CHAT_MODULES = ['src/core.js', 'ui/chat-ui.js', 'ui/deps.js'];
 
+/** Import one harness module by its path in the harness. */
+const importHarness = (path) => import(harnessUrl(path));
+
 /** Whether the app has a chat: unless its config says `"chat": false`. */
 export function chatEnabled(config = {}) {
     return config?.chat !== false;
@@ -37,10 +40,21 @@ export function harnessModules(config = {}) {
  * @returns {Promise<{ToolRegistry: Function, chat: Object|null}>} the
  *   registry, and with chat the exports of the three chat modules together
  */
-export async function loadHarness(config = {}, load = (path) => import(harnessUrl(path))) {
+export async function loadHarness(config = {}, load = importHarness) {
     const [registry, ...chat] = await Promise.all(harnessModules(config).map(load));
     return {
         ToolRegistry: registry.ToolRegistry,
         chat: chat.length ? Object.assign({}, ...chat) : null,
     };
+}
+
+/**
+ * The harness's export builder (ui/export-report.js), for an app with no
+ * chat that exports its report.
+ *
+ * @param {(path: string) => Promise<Object>} [load]
+ * @returns {Promise<{buildExport: Function, downloadHtml: Function}>}
+ */
+export function loadExportBuilder(load = importHarness) {
+    return load('ui/export-report.js');
 }

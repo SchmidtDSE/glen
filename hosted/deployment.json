@@ -21,10 +21,6 @@
     "defaults": {
         "default_basemap": "natgeo",
         "auto_approve": true,
-        "sidebar": {
-            "enabled": true,
-            "chat_title": "Chat"
-        },
         "geocoder": {
             "provider": "nominatim"
         },

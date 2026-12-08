@@ -38,8 +38,8 @@ describe('ChartRenderer in place (#426)', () => {
     });
 
     it('puts the Charts section after Settings in the side panel, newest first', async () => {
-        document.body.innerHTML = '<div id="menu"></div>';
-        const menu = document.getElementById('menu');
+        document.body.innerHTML = '<div id="sidebar-layers-pane"></div>';
+        const menu = document.getElementById('sidebar-layers-pane');
         panelSection(menu, SECTION.LAYERS, { title: 'Layers' });
         panelSection(menu, SECTION.SETTINGS, { title: 'Settings' });
         const r = new ChartRenderer({ mount: menu });

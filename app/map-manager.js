@@ -2355,40 +2355,14 @@ export class MapManager {
     }
 
     /**
-     * Generate the panel's header row (its fold button) and its Map and
-     * Layers sections: the basemap buttons, the map-wide toggles and actions,
-     * and #layer-controls-container. Call once after map is ready.
-     * @param {HTMLElement|string} container - DOM element or element ID for #menu
+     * Generate the panel's Map and Layers sections: the basemap buttons, the
+     * map-wide toggles and actions, and #layer-controls-container. Call once
+     * after map is ready.
+     * @param {HTMLElement|string} container - the layer panel, or its element ID
      */
     generateMenu(container) {
         if (typeof container === 'string') container = document.getElementById(container);
         if (!container) return;
-
-        // ── Collapse header (always visible) ────────────────────────────
-        const menuHeader = document.createElement('div');
-        menuHeader.className = 'menu-header';
-        const layersTitle = document.createElement('label');
-        layersTitle.className = 'section-title';
-        layersTitle.textContent = 'Layers';
-        const menuToggle = document.createElement('button');
-        menuToggle.id = 'menu-toggle';
-        menuToggle.type = 'button';
-        const labelToggle = () => {
-            const folded = container.classList.contains('collapsed');
-            menuToggle.textContent = folded ? '+' : '−';
-            menuToggle.title = folded ? 'Unfold the panel' : 'Fold the panel';
-            menuToggle.setAttribute('aria-label', menuToggle.title);
-            menuToggle.setAttribute('aria-expanded', String(!folded));
-        };
-        labelToggle();
-        menuToggle.addEventListener('click', () => {
-            container.classList.toggle('collapsed');
-            labelToggle();
-        });
-        menuHeader.appendChild(layersTitle);
-        menuHeader.appendChild(menuToggle);
-        // first, ahead of a Settings section a layer's slider may have made already
-        container.prepend(menuHeader);
 
         // ── Sections (panel-sections.js) ─────────────────────────────────
         // Map: the basemap, the map-wide toggles and the panel's actions.
