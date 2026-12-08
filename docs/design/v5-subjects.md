@@ -1,6 +1,7 @@
 # Design proposal: kinds of subject, filters, references and custom cards in v5
 
-**Status:** proposal (2026-12-08). Not settled.
+**Status:** accepted (2026-12-08), to be built. Three questions remain open
+(see the end).
 **Tracking issue:** SchmidtDSE/glen#572 (step 5).
 **Companion notes:** `v5-blocks.md` (the report as built for the high-seas
 app), `v5-layout.md` (the sidebar of tabs).
@@ -72,12 +73,13 @@ A subject has kinds. Each kind is what glen-charts calls an area type:
     { "id": "county", "label": "Counties", "…": "…" },
     { "id": "drawn", "label": "Draw / upload", "pick": ["draw", "upload"] }
   ],
-  "default": "region"
 }
 ```
 
-- **The region** is a subject of its own with no list, such as California. An
-  app may have none, as the high-seas app has none.
+- **The region** is a subject of its own with no list, such as California. It
+  is the subject whenever no area is chosen: the page opens on it, and
+  clearing the area returns to it. An app may have none, as the high-seas app
+  has none.
 - **A named kind** has a list, its cells, and a boundary layer for map clicks.
   The kind's buttons sit above the picker; choosing a kind shows its outlines
   on the map and its list in the search box.
@@ -270,12 +272,11 @@ glen keeps no precompute option until an app shows it cannot do without one.
 
 ## Open questions
 
-1. **The region as a kind or beside the kinds.** ca-30x30's buttons put
-   California first among the kinds. Is the region one more button, as now,
-   or always the subject when no area is chosen?
-2. **Section chips.** The assessment's chips jump to a section. Keep them, or
+Settled: **the region is the subject when no area is chosen** (2026-12-08).
+
+1. **Section chips.** The assessment's chips jump to a section. Keep them, or
    let the reader fold sections, as the Layers tab's sections fold?
-3. **Tabs inside the report** for the IUCN app: an option on the report, or a
+2. **Tabs inside the report** for the IUCN app: an option on the report, or a
    custom card?
-4. **The tpl/projects leaderboard of drawn areas,** deferred until that app
+3. **The tpl/projects leaderboard of drawn areas,** deferred until that app
    moves.
