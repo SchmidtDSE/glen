@@ -820,6 +820,8 @@ A query marked `"peers": true` returns every subject's rows, with an `id` column
 
 Number cards in a section sit together in a row of tiles. `method` folds under the section's cards.
 
+With `"report": { "section_menu": true }` (or `{ "label": "Themes" }` to name it), the Report tab offers a chip per section above the report, as glen-charts' explorer offers its themes. All are on at first; a section the reader turns off is hidden, runs no queries and is left out of the saved report and of what the agent is told, and the link keeps the sections on show (`?sections=habitat,water`, or `none`). A section with `"in_menu": false` stays out of the menu and is always shown, as an overview would be. A section's `peers` query that no card reads, the Table tab's, runs whichever sections are on show.
+
 ### Table
 
 ```json

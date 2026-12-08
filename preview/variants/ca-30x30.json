@@ -11404,6 +11404,7 @@
   }
  ],
  "report": {
+  "section_menu": true,
   "title": [
    {
     "when": {
@@ -11805,7 +11806,8 @@
     {
      "type": "framework"
     }
-   ]
+   ],
+   "in_menu": false
   },
   {
    "id": "habitat",

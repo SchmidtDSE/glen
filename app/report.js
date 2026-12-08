@@ -63,6 +63,8 @@ export class Report {
         this.ext = extensions || { cards: new Map(), tokens: new Map() };
         this._custom = new Map();   // a custom card's figure → its loaded data
         this._runs = new Map();     // SQL → its rows' promise, shared by every query the report runs
+        this.off = new Set();       // sections the reader turned off in the section menu
+        this._sectionListeners = new Set();
         this.doc = pane.ownerDocument;
         this._addCardCss();
         this._build(title || 'Report');
@@ -72,6 +74,44 @@ export class Report {
             this._runAll();
             this._renderAll();
         });
+    }
+
+    /** The sections the section menu offers: none without report.section_menu. */
+    menuSections() {
+        return this.spec.report?.section_menu ? this.spec.sections.filter(s => s.in_menu !== false && s.label) : [];
+    }
+
+    /** The ids of the menu's sections on show, in the config's order. */
+    shownSections() {
+        return this.menuSections().filter(s => !this.off.has(s.id)).map(s => s.id);
+    }
+
+    /**
+     * Show only these of the menu's sections (ids not in the menu are
+     * ignored); a section turned on runs its queries. fn(ids) of
+     * onSections() hears of it.
+     */
+    showSections(ids, { source = 'reader' } = {}) {
+        const want = new Set([].concat(ids || []).map(String));
+        const off = new Set(this.menuSections().filter(s => !want.has(s.id)).map(s => s.id));
+        if (off.size === this.off.size && [...off].every(id => this.off.has(id))) return;
+        this.off = off;
+        this._showMenu();
+        this._runAll();
+        this._renderAll();
+        this._resultsChanged();
+        for (const fn of this._sectionListeners) fn(this.shownSections(), { source });
+    }
+
+    /** onSections(fn) → unsubscribe; fn(ids, { source }) when the reader shows or hides a section. */
+    onSections(fn) {
+        this._sectionListeners.add(fn);
+        return () => this._sectionListeners.delete(fn);
+    }
+
+    _showMenu() {
+        for (const [id, b] of this.menuButtons || []) b.setAttribute('aria-pressed', String(!this.off.has(id)));
+        if (this.menuNote) this.menuNote.hidden = this.menuSections().some(s => !this.off.has(s.id));
     }
 
     /** subscribe(fn) → unsubscribe; fn(row, { source }) when the subject changes. */
@@ -134,7 +174,8 @@ export class Report {
      * Whether a section, card or series applies now: its `when` matches the
      * controls' values, and its `kind` the subject's kind.
      */
-    applies(item) {
+    applies(item, { menu = true } = {}) {
+        if (menu && item?.cards && this.off.has(item.id)) return false;
         const when = item?.when;
         if (!when) return true;
         const { kind, ...rest } = when;
@@ -597,8 +638,9 @@ export class Report {
         const key = `${section.id}/${q.name}`;
         // a query whose cards are all hidden waits until one shows; one no
         // card reads (the Table tab's) runs whenever its section applies
-        if (!this.applies(section)) return;
         const readers = section.cards.filter(c => c.query === q.name);
+        // the Table tab ranks every subject whichever sections are on show
+        if (!this.applies(section, { menu: readers.length > 0 })) return;
         if (readers.length && !readers.some(c => this.applies(c))) return;
         this._runRefs(section, q, readers);
         if (this.needsSubject(q) && !this.current) {
@@ -745,10 +787,56 @@ export class Report {
             this.heading.hidden = true;
             body.appendChild(this.heading);
         }
+        // The section menu: a chip per section, all on at first, as
+        // glen-charts' explorer offers its themes.
+        const menu = this.menuSections();
+        if (menu.length > 1) {
+            const opts = typeof this.spec.report.section_menu === 'object' ? this.spec.report.section_menu : {};
+            const wrap = doc.createElement('div');
+            wrap.className = 'report-menu';
+            const label = doc.createElement('div');
+            label.className = 'report-menu-label';
+            label.id = 'report-menu-label';
+            label.textContent = opts.label || 'Sections';
+            const row = doc.createElement('div');
+            row.className = 'report-menu-chips';
+            row.setAttribute('role', 'group');
+            row.setAttribute('aria-labelledby', label.id);
+            this.menuButtons = new Map();
+            for (const sec of menu) {
+                const b = doc.createElement('button');
+                b.type = 'button';
+                b.dataset.section = sec.id;
+                if (sec.color) b.style.setProperty('--report-c', sec.color);
+                if (sec.blurb) b.title = sec.blurb;
+                const dot = doc.createElement('span');
+                dot.className = 'report-menu-dot';
+                dot.setAttribute('aria-hidden', 'true');
+                b.append(dot, doc.createTextNode(sec.label));
+                b.addEventListener('click', () => {
+                    const on = new Set(this.shownSections());
+                    if (on.has(sec.id)) on.delete(sec.id);
+                    else on.add(sec.id);
+                    this.showSections([...on]);
+                });
+                this.menuButtons.set(sec.id, b);
+                row.appendChild(b);
+            }
+            this.menuNote = doc.createElement('p');
+            this.menuNote.className = 'report-hint report-menu-note';
+            this.menuNote.textContent = 'Choose one or more sections to add them to the report.';
+            wrap.append(label, row);
+            body.insertBefore(wrap, this.heading || null);
+            this.menu = wrap;
+        }
         // the report's own buttons (Save report, core/report.js)
         this.actions = doc.createElement('div');
         this.actions.className = 'report-actions';
         body.appendChild(this.actions);
+        if (this.menuNote) {
+            body.appendChild(this.menuNote);
+            this._showMenu();
+        }
 
         this.groups = new Map();
         for (const sec of this.spec.sections) {

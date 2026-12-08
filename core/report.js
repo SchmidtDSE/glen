@@ -28,6 +28,8 @@
  *
  * The link keeps the chosen subject: `?subject=<id>` for a subject of one
  * kind, `?subject=<kind>:<id>` for one of several, and nothing for the region.
+ * With `report.section_menu`, `?sections=a,b` keeps the sections on show
+ * when the reader turned some off (`none` for none).
  *
  * The export (glen-harness's) puts the chosen subject's sections and the
  * ranking before the chat's questions (app/report-export.js). An app with no
@@ -42,6 +44,24 @@ import { loadExportBuilder } from './chat.js';
 
 /** The link key that holds the chosen subject. */
 export const SUBJECT_LINK_KEY = 'subject';
+
+/** The link key that holds the sections on show, when the reader turned some off. */
+export const SECTIONS_LINK_KEY = 'sections';
+
+/** The link's value for the sections on show: none when all are, `none` for none. */
+export function sectionsLinkValue(report, ids) {
+    if (ids.length === report.menuSections().length) return null;
+    return ids.length ? ids.join(',') : 'none';
+}
+
+/** The section ids a link's value names, or null when it names none of the menu's. */
+export function parseSectionsLink(report, value) {
+    if (value == null) return null;
+    if (value === 'none') return [];
+    const known = new Set(report.menuSections().map(s => s.id));
+    const ids = String(value).split(',').map(x => x.trim()).filter(x => known.has(x));
+    return ids.length ? ids : null;
+}
 
 /** The link key that holds the table's scoring, when the reader changed it. */
 export const RANK_LINK_KEY = 'rank';
@@ -204,6 +224,9 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     // one button saves the report, chat or no chat; the chat's own export
     // is the same document with the questions after it
     if (exportOn(ctx.config)) mountReportExport(ctx, report);
+    const shown = parseSectionsLink(report, linkParams().get(SECTIONS_LINK_KEY));
+    if (shown) report.showSections(shown, { source: 'start' });
+    report.onSections((ids) => updateLink({ [SECTIONS_LINK_KEY]: sectionsLinkValue(report, ids) }));
     report.start({ initial: linkParams().get(SUBJECT_LINK_KEY) });
     return report;
 }

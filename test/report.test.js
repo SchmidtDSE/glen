@@ -9,7 +9,7 @@ import {
 } from '../app/report-config.js';
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
-import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue } from '../core/report.js';
+import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink } from '../core/report.js';
 import { boundaryLayers, selectedFilter, boundaryIds } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
 import { panelSection, SECTION } from '../app/panel-sections.js';
@@ -720,5 +720,89 @@ describe('custom card types and code tokens', () => {
         report.choose('06037', { kind: 'county' });
         await settle();
         expect(card(1).textContent).toMatch(/This did not draw: bad data/);
+    });
+});
+
+describe('the section menu', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+    const config = {
+        report: { section_menu: true },
+        sections: [
+            { id: 'overview', label: 'Overview', in_menu: false, queries: { a: 'A' }, cards: [{ type: 'number', query: 'a', field: 'v' }] },
+            { id: 'habitat', label: 'Habitats', color: '#8a6d1f', queries: { h: 'H' }, cards: [{ type: 'number', query: 'h', field: 'v' }] },
+            { id: 'water', label: 'Freshwater', queries: { w: 'W', rank: { sql: 'RANK', peers: true } }, cards: [{ type: 'number', query: 'w', field: 'v' }] },
+        ],
+    };
+    async function make(cfg = config) {
+        const spec = await loadReport(cfg, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async () => [{ v: 1, id: 'x' }]);
+        const report = new Report({ spec, query, pane });
+        await report.start();
+        return { report, query };
+    }
+    const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setTimeout(r, 0)); };
+    const chips = () => [...pane.querySelectorAll('.report-menu-chips button')];
+    const sent = (query) => query.mock.calls.map(c => c[0]);
+
+    it('offers a chip per section but those kept out, all on at first', async () => {
+        await make();
+        expect(chips().map(b => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([['Habitats', 'true'], ['Freshwater', 'true']]);
+        expect(chips()[0].style.getPropertyValue('--report-c')).toBe('#8a6d1f');
+        expect(pane.querySelector('.report-menu-label').textContent).toBe('Sections');
+    });
+
+    it('shows no menu without report.section_menu', async () => {
+        await make({ ...config, report: null });
+        expect(pane.querySelector('.report-menu')).toBeNull();
+    });
+
+    it('hides a section turned off and runs none of its cards\' queries, and runs them when it comes back', async () => {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async () => [{ v: 1, id: 'x' }]);
+        const report = new Report({ spec, query, pane });
+        report.showSections(['overview']);   // not in the menu: ignored, so both go off
+        await report.start();
+        await settle();
+        expect(sent(query)).not.toContain('H');
+        expect(report.shownSections()).toEqual([]);
+        expect(pane.querySelector('[data-group=habitat]').hidden).toBe(true);
+        expect(pane.querySelector('[data-group=overview]').hidden).toBe(false);
+        expect(pane.querySelector('.report-menu-note').hidden).toBe(false);
+        query.mockClear();
+        chips()[0].click();
+        await settle();
+        expect(chips()[0].getAttribute('aria-pressed')).toBe('true');
+        expect(pane.querySelector('.report-menu-note').hidden).toBe(true);
+        expect(pane.querySelector('[data-group=habitat]').hidden).toBe(false);
+        expect(sent(query)).toContain('H');
+    });
+
+    it('starts with only the link\'s sections, and keeps the ranking\'s query running for a section off', async () => {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async () => [{ v: 1, id: 'x' }]);
+        const report = new Report({ spec, query, pane });
+        const heard = [];
+        report.onSections(ids => heard.push(ids));
+        report.showSections(parseSectionsLink(report, 'habitat,nope'), { source: 'start' });
+        await report.start();
+        await settle();
+        expect(heard).toEqual([['habitat']]);
+        expect(sent(query)).toEqual(expect.arrayContaining(['A', 'H', 'RANK']));
+        expect(sent(query)).not.toContain('W');
+        expect(report.describe?.() ?? null).toBeNull();   // no subject: nothing to describe
+    });
+
+    it('writes the link only when some are off', async () => {
+        const { report } = await make();
+        expect(sectionsLinkValue(report, ['habitat', 'water'])).toBeNull();
+        expect(sectionsLinkValue(report, ['water'])).toBe('water');
+        expect(sectionsLinkValue(report, [])).toBe('none');
+        expect(parseSectionsLink(report, 'none')).toEqual([]);
+        expect(parseSectionsLink(report, 'nope')).toBeNull();
+        expect(parseSectionsLink(report, null)).toBeNull();
     });
 });

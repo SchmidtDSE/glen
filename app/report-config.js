@@ -218,6 +218,8 @@ async function loadSection(spec, base, fetchText) {
         blurb: spec.blurb || null,
         method: spec.method || null,
         when: spec.when || null,
+        // with report.section_menu, false keeps the section out of the menu and always shown
+        in_menu: spec.in_menu !== false,
         queries,
         cards,
     };
