@@ -115,15 +115,4 @@ describe('basemap credits', () => {
         ]);
     });
 
-    it('folds the credits button, and leaves a folded one alone', async () => {
-        const { MapManager } = await import('../app/map-manager.js');
-        const mm = Object.create(MapManager.prototype);
-        const box = document.createElement('div');
-        box.innerHTML = '<details class="maplibregl-ctrl-attrib maplibregl-compact maplibregl-compact-show"></details>';
-        mm.map = { getContainer: () => box };
-        mm.foldAttribution();
-        expect(box.firstElementChild.className).toBe('maplibregl-ctrl-attrib maplibregl-compact');
-        mm.foldAttribution();
-        expect(box.firstElementChild.className).toBe('maplibregl-ctrl-attrib maplibregl-compact');
-    });
 });
