@@ -57,7 +57,7 @@ Call again with the same id to change a control: fields you pass replace the old
                 options: { type: 'array', items: {}, description: 'param: the choices, as values or {"value", "label", "tokens"} objects. A value is always one of these, so it is safe in SQL.' },
                 control: { type: 'string', enum: ['segmented', 'select', 'slider', 'range'], description: 'param: how it is drawn. Default: buttons for up to five options, else a menu.' },
                 default: { type: 'string', description: 'param: the starting value; for a range, two options as "low,high"' },
-                value: { type: 'string', description: 'param: set the control to this value; for a range, two options as "low,high". filter: where the handles start, "low,high" for a range.' },
+                value: { type: 'string', description: 'param: set the control to this value; for a range, two options as "low,high"; for a control that takes several picks, its options separated by commas. filter: where the handles start, "low,high" for a range.' },
                 when: { type: 'object', description: 'param: show this control only when other controls have these values, e.g. {"unit": "radius"}' },
                 format: { type: 'string', description: 'param: label for a bare option value, with {} for the value, e.g. "{} km"' },
                 layer_id: { type: 'string', description: 'filter: the vector layer to filter' },

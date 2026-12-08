@@ -1456,11 +1456,87 @@ details.layer-group:not([open]) .layer-group-title::before {
     transition: background 120ms, border-color 120ms;
 }
 .seg button:hover { background: var(--primary-wash); }
-.seg button[aria-checked="true"] {
+.seg button[aria-checked="true"],
+.seg button[aria-pressed="true"] {
     background: var(--primary);
     color: var(--on-primary);
     border-color: var(--primary);
 }
+
+/* Several picks: pills under group headings, or a menu with a checklist */
+.param-pills { display: grid; gap: 4px; }
+.param-group-btn {
+    justify-self: start;
+    background: none;
+    border: 0;
+    padding: 2px 0;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+    cursor: pointer;
+}
+.param-group-btn:hover { color: var(--primary); }
+.param-menu { position: relative; }
+.param-menu-btn {
+    list-style: none;
+    padding: 6px 28px 6px 10px;
+    font-size: 13px;
+    color: var(--text);
+    background: var(--card-bg);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.param-menu-btn::-webkit-details-marker { display: none; }
+.param-menu-btn::after {
+    content: "\25BE";
+    position: absolute;
+    right: 10px;
+    color: var(--text-2);
+}
+.param-menu-panel {
+    position: absolute;
+    z-index: 5;
+    left: 0;
+    right: 0;
+    margin-top: 4px;
+    padding: 6px;
+    background: var(--card-bg);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.param-menu-filter {
+    width: 100%;
+    box-sizing: border-box;
+    margin-bottom: 6px;
+    padding: 5px 8px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--text);
+    background: var(--card-bg);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+}
+.param-menu-list {
+    display: grid;
+    max-height: 260px;
+    overflow-y: auto;
+}
+.param-menu-list .param-group-btn { margin-top: 4px; }
+.param-menu-item {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    padding: 2px 0;
+    font-size: 13px;
+    cursor: pointer;
+}
+.param-menu-item[hidden], .param-group-btn[hidden] { display: none; }
 
 .param-select {
     display: block;

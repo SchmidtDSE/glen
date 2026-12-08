@@ -19,6 +19,14 @@
  * - `when` ({ "<param id>": value or [values] }) makes a param a drill-down: it
  *   applies only at those settings of the params before it, and elsewhere is
  *   held at its default and hidden. A chart may carry `when` too.
+ * - `"multiple": true` lets the reader choose several options (glen-charts'
+ *   form). The value is a list in option order, and the token a SQL list
+ *   (`'a', 'b'`, or bare numbers when every option is a number), for
+ *   `x IN ({{TOKEN}})`. `any` names an option that stands for all of them and
+ *   excludes the others. An option's `group` puts it under a heading. Up to
+ *   eight options are drawn as pills, more as a menu with a checklist
+ *   (`"control": "pills"` or `"menu"` to choose). A `when` naming a multiple
+ *   param matches only when every chosen value is one it names.
  *
  * ParamBus holds the current values and tells subscribers which tokens a
  * change touched, so a chart re-runs only when its SQL uses one of them.
@@ -51,8 +59,28 @@ export function rangeValue(p, want) {
     return [vals[i], vals[j]];
 }
 
+/**
+ * A multiple param's value from a list or "a,b": the chosen options in option
+ * order, or null when any is not an option. `any` chosen with others is
+ * dropped, since the others say more.
+ */
+export function multiValue(p, want) {
+    if (want === undefined || want === null) return null;
+    const parts = (Array.isArray(want) ? want : String(want).split(',')).map(x => String(x).trim()).filter(Boolean);
+    if (!parts.length) return null;
+    const vals = p.options.map(optionValue);
+    if (!parts.every(x => vals.some(v => sameValue(v, x)))) return null;
+    let picked = vals.filter(v => parts.some(x => sameValue(v, x)));
+    if (p.any != null && picked.length > 1) picked = picked.filter(v => !sameValue(v, p.any));
+    return picked;
+}
+
 /** A param's default: `default`, else its first option (a range's full span). */
 export function paramDefault(p) {
+    if (p.multiple) {
+        const first = p.any != null ? p.any : optionValue(p.options[0]);
+        return multiValue(p, p.default) || [first];
+    }
     if (p.control === 'range') {
         const vals = p.options.map(optionValue);
         return rangeValue(p, p.default) || [vals[0], vals[vals.length - 1]];
@@ -78,7 +106,10 @@ export function matchesWhen(when, params, values = {}) {
         const p = params.find(x => x.id === id);
         const v = values[id] ?? (p ? paramDefault(p) : undefined);
         if (v === undefined) return false;
-        return (Array.isArray(want) ? want : [want]).some(w => sameValue(w, v));
+        const wants = Array.isArray(want) ? want : [want];
+        // a multiple param matches when every chosen value is named
+        if (Array.isArray(v) && p?.multiple) return v.length > 0 && v.every(x => wants.some(w => sameValue(w, x)));
+        return wants.some(w => sameValue(w, v));
     });
 }
 
@@ -92,6 +123,10 @@ export function resolveParams(params, given = {}) {
     for (const p of params) {
         const want = given[p.id];
         const applies = matchesWhen(p.when, params, out);
+        if (p.multiple) {
+            out[p.id] = (want !== undefined && applies && multiValue(p, want)) || paramDefault(p);
+            continue;
+        }
         if (p.control === 'range') {
             out[p.id] = (want !== undefined && applies && rangeValue(p, want)) || paramDefault(p);
             continue;
@@ -107,6 +142,10 @@ export function paramTokens(params, values = {}) {
     const out = {};
     for (const p of params) {
         const v = values[p.id] ?? paramDefault(p);
+        if (p.multiple) {
+            out[paramTokenNames(p)[0]] = sqlList(p, multiValue(p, v) || paramDefault(p));
+            continue;
+        }
         if (p.control === 'range') {
             const r = rangeValue(p, v) || paramDefault(p);
             const [lo, hi] = paramTokenNames(p);
@@ -122,12 +161,63 @@ export function paramTokens(params, values = {}) {
     return out;
 }
 
+/** A multiple param's values as a SQL list: quoted text, or bare numbers. */
+export function sqlList(p, values) {
+    const numeric = p.options.every(o => typeof optionValue(o) === 'number');
+    return values.map(v => (numeric ? String(Number(v)) : `'${String(v).replace(/'/g, "''")}'`)).join(', ');
+}
+
+/** A multiple param's options by group: [{ group: null|name, options }], ungrouped first. */
+export function optionGroups(p) {
+    const out = [{ group: null, options: [] }];
+    for (const o of p.options) {
+        const g = o && typeof o === 'object' && o.group ? String(o.group) : null;
+        let entry = out.find(x => x.group === g);
+        if (!entry) out.push(entry = { group: g, options: [] });
+        entry.options.push(o);
+    }
+    return out.filter(x => x.options.length);
+}
+
+/**
+ * The value after the reader toggles one option of a multiple param: `any`
+ * clears the others, another option clears `any`, and clearing the last falls
+ * back to `any` (or is refused without one).
+ */
+export function toggleValue(p, current, v) {
+    const cur = multiValue(p, current) || paramDefault(p);
+    if (p.any != null && sameValue(v, p.any)) return [optionValue(p.options.find(o => sameValue(optionValue(o), p.any)))];
+    const has = cur.some(x => sameValue(x, v));
+    const next = (has ? cur.filter(x => !sameValue(x, v)) : [...cur, v]).filter(x => p.any == null || !sameValue(x, p.any));
+    if (!next.length) return p.any != null ? [p.any] : cur;
+    return multiValue(p, next);
+}
+
+/** Choose a whole group of a multiple param, or clear it when all of it is chosen. */
+export function toggleGroup(p, current, group) {
+    const cur = multiValue(p, current) || paramDefault(p);
+    const members = (optionGroups(p).find(g => g.group === group)?.options || []).map(optionValue);
+    const all = members.every(m => cur.some(x => sameValue(x, m)));
+    const rest = cur.filter(x => !members.some(m => sameValue(m, x)) && (p.any == null || !sameValue(x, p.any)));
+    const next = all ? rest : [...rest, ...members];
+    if (!next.length) return p.any != null ? [p.any] : cur;
+    return multiValue(p, next);
+}
+
 /** The label of a param's value: its option's label, or "low – high" for a range. */
 export function paramValueLabel(p, value) {
     const label = v => {
         const o = p.options.find(x => sameValue(optionValue(x), v));
         return o === undefined ? String(v) : optionLabel(p, o);
     };
+    if (p.multiple) {
+        const vals = multiValue(p, value) || paramDefault(p);
+        if (vals.length === 1) return label(vals[0]);
+        // a whole group reads as the group
+        const whole = optionGroups(p).find(g => g.group && g.options.length === vals.length && g.options.every(o => vals.some(v => sameValue(v, optionValue(o)))));
+        if (whole) return `${whole.group} (${vals.length})`;
+        return vals.length === 2 ? `${label(vals[0])}, ${label(vals[1])}` : `${label(vals[0])} +${vals.length - 1}`;
+    }
     if (p.control === 'range') {
         const r = rangeValue(p, value);
         if (!r) return String(value);
@@ -140,6 +230,7 @@ export function paramValueLabel(p, value) {
 
 /** The control a param is drawn as. */
 export function controlKind(p) {
+    if (p.multiple) return p.control === 'menu' || (p.control !== 'pills' && p.options.length > 8) ? 'menu' : 'pills';
     if (['segmented', 'select', 'slider', 'range'].includes(p.control)) return p.control;
     return p.options.length <= 5 ? 'segmented' : 'select';
 }
@@ -167,7 +258,12 @@ export function normalizeParam(spec, others = []) {
             }
         }
     }
-    if (p.control != null && !['segmented', 'select', 'slider', 'range'].includes(p.control)) {
+    if (p.multiple) {
+        if (p.control != null && !['pills', 'menu'].includes(p.control)) throw new Error(`Control "${p.id}" takes several picks, so its control is pills or menu, not "${p.control}".`);
+        const comma = p.options.map(optionValue).find(v => String(v).includes(','));
+        if (comma !== undefined) throw new Error(`Control "${p.id}" takes several picks, so no option value may contain a comma ("${comma}").`);
+        if (p.any != null && !p.options.some(o => sameValue(optionValue(o), p.any))) throw new Error(`Control "${p.id}" names "${p.any}" as its any option, which is not one of its options.`);
+    } else if (p.control != null && !['segmented', 'select', 'slider', 'range'].includes(p.control)) {
         throw new Error(`Control "${p.id}" has an unknown control "${p.control}"; use segmented, select, slider or range.`);
     }
     if (p.control === 'range' && p.options.length < 2) throw new Error(`Range control "${p.id}" needs at least two options.`);
@@ -336,10 +432,11 @@ export class ParamBus {
         const p = this.get(id);
         if (!p) return { success: false, error: `No control "${id}".` };
         if (!this.active(p)) return { success: false, error: `Control "${id}" does not apply at the current settings (its "when").` };
-        const ok = p.control === 'range' ? rangeValue(p, value) : p.options.some(o => sameValue(optionValue(o), value));
+        const ok = p.multiple ? multiValue(p, value) : p.control === 'range' ? rangeValue(p, value) : p.options.some(o => sameValue(optionValue(o), value));
         if (!ok) {
             const opts = p.options.map(optionValue).join(', ');
-            return { success: false, error: `${JSON.stringify(value)} is not an option of "${id}"${p.control === 'range' ? ' (give two of its options, low and high)' : ''}. Options: ${opts}.` };
+            const how = p.multiple ? ' (give one or more of its options, as a list)' : p.control === 'range' ? ' (give two of its options, low and high)' : '';
+            return { success: false, error: `${JSON.stringify(value)} is not an option of "${id}"${how}. Options: ${opts}.` };
         }
         const before = this.tokens();
         this.values = resolveParams(this.params, { ...this.values, [id]: value });
