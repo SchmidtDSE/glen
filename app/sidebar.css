@@ -105,6 +105,13 @@ body.sidebar-mode #sidebar-tabs {
     gap: 6px;
     padding: 8px 12px;
     border-bottom: 1px solid var(--chrome-line);
+    /* an app with pages can have more tabs than fit: the bar scrolls */
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+body.sidebar-mode #sidebar-tabs::-webkit-scrollbar {
+    display: none;
 }
 
 body.sidebar-mode #sidebar-tabs[hidden] {
@@ -113,7 +120,8 @@ body.sidebar-mode #sidebar-tabs[hidden] {
 
 .sidebar-tab {
     position: relative;
-    flex: 1;
+    flex: 1 0 auto;
+    white-space: nowrap;
     padding: 6px 10px;
     font: inherit;
     font-size: 13px;
@@ -195,6 +203,57 @@ body.sidebar-mode #sidebar-layers-pane {
     padding: 8px 12px 16px;
 }
 
+/* The app's pages (page-tabs.js): each scrolls in the sidebar's full height. */
+body.sidebar-mode .sidebar-page {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+body.sidebar-mode .sidebar-page[hidden] {
+    display: none;
+}
+
+body.sidebar-mode .sidebar-page .page-body h1,
+body.sidebar-mode .sidebar-page .page-body h2 {
+    font-size: 17px;
+    margin: 16px 0 8px;
+}
+
+body.sidebar-mode .sidebar-page .page-body h3 {
+    font-size: 15px;
+    margin: 14px 0 6px;
+}
+
+body.sidebar-mode .sidebar-page .page-body > :first-child {
+    margin-top: 4px;
+}
+
+body.sidebar-mode .sidebar-page .page-body img {
+    max-width: 100%;
+    height: auto;
+}
+
+body.sidebar-mode .sidebar-page .page-body table {
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+body.sidebar-mode .sidebar-page .page-body th,
+body.sidebar-mode .sidebar-page .page-body td {
+    border-bottom: 1px solid var(--chrome-line);
+    padding: 3px 8px 3px 0;
+    text-align: left;
+    vertical-align: top;
+}
+
+body.sidebar-mode .sidebar-page .page-error {
+    margin: 16px 20px;
+    color: var(--chrome-fg-muted);
+}
+
+body.sidebar-mode[data-tab^="page-"] #sidebar-layers-pane,
 body.sidebar-mode[data-tab="chat"] #sidebar-layers-pane,
 body.sidebar-mode:not([data-tab="chat"]) #chat-messages,
 body.sidebar-mode:not([data-tab="chat"]) #chat-input-container,
@@ -428,6 +487,7 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
 
     /* At peek there is nothing to show but the handle and the tabs. */
     body.sheet-mode[data-sheet-detent="peek"] #sidebar-layers-pane,
+    body.sheet-mode[data-sheet-detent="peek"] .sidebar-page,
     body.sheet-mode[data-sheet-detent="peek"] #chat-messages,
     body.sheet-mode[data-sheet-detent="peek"] #chat-input-container,
     body.sheet-mode[data-sheet-detent="peek"] #sidebar-footer {

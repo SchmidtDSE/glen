@@ -29,6 +29,9 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `header` | App chrome band across the top: logos and top-level nav. Off unless configured. See below. |
 | `theme` | Chrome colour scheme: a mode string, or an object that also sets brand colours. See below. |
 | `sidebar` | The sidebar's width and title. See [Sidebar layout](#sidebar-layout). |
+| `tabs` | The sidebar's tab labels, by tab: `{ "report": "Profile", "table": "Ranking" }`. See [Sidebar layout](#sidebar-layout). |
+| `subject`, `sections`, `tokens`, `table` | A report on one subject the reader chooses, and every subject ranked. See [Report and table](#report-and-table). |
+| `pages` | The app's own pages (about, methods, data), each a tab. See [Pages](#pages). |
 | `geocoder` | Place-name search. See [Geocoding](#geocoding-optional). |
 | `chat` | `false` for an app with no chat: the map, its layers and plugins, with no agent and no LLM code loaded. Default: `true`. See [Apps with no chat](#apps-with-no-chat). |
 | `export` | The saved session report. Off by default. See [Chat export](#chat-export). |
@@ -651,8 +654,12 @@ Since v5 every app has one layout ([#572](https://github.com/SchmidtDSE/glen/iss
 | Tab | Holds | Shown when |
 |---|---|---|
 | Layers | Basemap (the basemap buttons, Globe, Hex grid and the panel's actions), then the layer list, with each layer's controls and legend under its row | always |
-| Report | Settings, then charts | the app or the agent has put something there |
+| Report | Settings, the subject and its sections of cards, then charts | the app or the agent has put something there |
+| Table | every subject ranked | the app has a `table` (see [Report and table](#report-and-table)) |
 | Chat | the agent | the app has chat (see [No chat](#no-chat)) |
+| one per page | the page | the app lists `pages` (see [Pages](#pages)) |
+
+An app may rename any tab with `tabs`, keyed by `layers`, `report`, `table`, `chat` or `page-<id>`. When the tabs don't fit the sidebar, the tab bar scrolls.
 
 A page opens on Chat when the app has chat, else on Report when the app has settings or charts, else on Layers. A tab the reader picks is remembered for that page. The agent never switches tabs: a tab that gains something while another is open, such as a chart the agent drew or a slider it made, gets a dot, and what arrived is brought into view when the reader opens it.
 
@@ -675,6 +682,103 @@ v4's floating layout, and the splitter between the layer list and the chat, are 
 ::: warning Remove hardcoded chat HTML
 If your `index.html` contains a `<div id="chat-container">` block with nested chat elements, **remove it**. The layout builds the chat itself, and removes the old scaffold on boot.
 :::
+
+## Report and table
+
+An app can describe a report with no JavaScript (SchmidtDSE/glen#572): a **subject** the reader chooses (a protected area, a facility, a species), **sections** of cards about it, and a **table** that ranks every subject. Each block is a top-level key, and glen loads the code for them only when one is present. Queries run through the app's SQL plugin (`ctx.query`), at most three at once, and a card shows that it is loading.
+
+Anywhere a block takes SQL or text, it also takes `{ "file": "…" }`, a path relative to the config. A section can be its own file (`"sections": ["sections/protection.json"]`), and then its query files are relative to it.
+
+### Tokens
+
+`tokens` names text that queries share, written inline or as a file. A token's value can use other tokens, and a query uses one as `{{NAME}}`. Controls' tokens work the same way, and a query re-runs when a control changes a token it uses.
+
+```json
+"tokens": { "UNITS": { "file": "sql/units.sql" } }
+```
+
+### Subject
+
+```json
+"subject": {
+    "label": "EBSA", "plural": "EBSAs",
+    "pick": ["map", "search"],
+    "list": { "file": "sql/list.sql" },
+    "cells": "SELECT DISTINCT h0, h8 FROM read_parquet('…') WHERE GLOBAL_ID = '{{ID}}'",
+    "boundary": { "url": "https://…/ebsa.pmtiles", "source_layer": "ebsa", "id_prop": "GLOBAL_ID" },
+    "default": "WC_13"
+}
+```
+
+| Field | Description |
+|---|---|
+| `label`, `plural` | What one subject and many are called, in headings and hints. |
+| `pick` | How the reader chooses: `list` or `search` (a box that offers the names and matches part of one), and `map` (a click on the `boundary` layer). Default: `["list"]`. |
+| `list` | SQL giving one row per subject: `id`, `name`, and optionally `xmin`, `ymin`, `xmax`, `ymax`, which the map fits to when one is chosen. Its other columns become tokens. |
+| `cells` | Optional SQL for the subject's H3 cells, given to queries as `{{CELLS}}`. |
+| `boundary` | Optional PMTiles layer of the subjects' outlines, drawn on the map, with the chosen one highlighted. `style` sets `line`, `line_opacity`, `selected` and `selected_width`. |
+| `default` | The subject chosen on load. Otherwise the reader chooses. |
+| `hint` | Text under the picker, in place of the default. |
+
+Choosing a subject gives every query `{{ID}}`, `{{NAME}}` and `{{CELLS}}`, and the list row's other columns upper-cased (`{{REGION}}` for a `region` column). The link keeps the chosen subject (`?subject=`), and the agent can choose one with `choose_subject`.
+
+### Sections
+
+```json
+"sections": [{
+    "id": "protection", "label": "Protection", "color": "#1565c0",
+    "blurb": "How much of the area is under existing measures.",
+    "method": "Shares are of the EBSA's area …",
+    "queries": { "protection": { "file": "sql/protection-all.sql", "peers": true } },
+    "cards": [
+        { "type": "number", "query": "protection", "field": "pillar_score", "label": "Protection score", "format": "num1" },
+        { "type": "strip", "query": "protection", "key": "variable", "label": "label", "value": "value", "rank": "pct" }
+    ]
+}]
+```
+
+A query marked `"peers": true` returns every subject's rows, with an `id` column (or the column its `"id"` names). It runs once, and a subject's cards show the rows with that subject's id, so choosing another subject re-runs nothing. Any other query runs when a subject is chosen, with the subject's tokens.
+
+| Card | Shows | Fields |
+|---|---|---|
+| `number` | one value of one row | `query`, `field`, `label`, `format`, `note`, `row` (`{ column: value }` picks the row) |
+| `bar` | a horizontal bar chart | `query`, `category`, `series` (`[{ field, label, color }]`), `format`, `domain_max`, `sort`, `limit` |
+| `strip` | where the subject sits among all subjects, one row per variable | a peers `query`, `key`, `label`, `value`, `format` or `format_field`, `rank` (a 0–100 column; otherwise the mid-rank among all subjects) |
+| `table` | the rows, sortable by a heading | `query`, `columns` (`[{ field, label, format }]`) |
+| `text` | HTML, with `{field}` filled from the first row | `html`, `query` |
+
+Number cards in a section sit together in a row of tiles. `method` folds under the section's cards.
+
+### Table
+
+```json
+"table": {
+    "title": "Ranks by EBSA",
+    "sections": ["biodiversity", "seafloor", "protection"],
+    "weights": { "protection": 2, "protection.vme_share": { "weight": 0, "reverse": true } },
+    "scope": { "section": "jurisdiction", "field": "abnj_share", "min": 0.5, "label": "High seas", "all_label": "All EBSAs" },
+    "map": { "label": "Overall score", "ramp": ["#f7fbff", "#6baed6", "#08306b"] },
+    "open": true
+}
+```
+
+The Table tab ranks every subject by an overall score, from the peers queries of the sections it names. Each of those queries returns one row per subject and variable, with the columns `id`, `variable`, `label`, `value` and `dir` (1 when higher is better, −1 when lower is). Values are rounded to 6 significant digits, and a variable's percentile is the mid-rank of `dir × value` among the subjects in view, with ties sharing the midpoint. A section's score is the weighted mean of its variables' percentiles, and the overall score is the weighted mean of the section scores.
+
+The reader can change the weights (0 to 3) and reverse a variable, and nothing re-runs. `scope` adds a choice between every subject and those whose `field` in that section's query is at least `min`. While the tab is open the map colours each subject's outline by its score with `map.ramp`. The link keeps the scope and weights (`?rank=`), and the agent can read the ranking with `get_ranking`. `open: true` opens the page on this tab.
+
+## Pages
+
+```json
+"pages": [
+    { "label": "About", "file": "about.md" },
+    { "id": "methods", "label": "Methods", "markdown": "## Units\n\n…" },
+    { "label": "Data", "sources": true }
+]
+```
+
+Each page is a tab after the others. A page is markdown (`markdown`, or a `file` ending in `.md`) or HTML (`html`, or any other `file`), loaded the first time its tab opens. It is the app's own content and is not sanitized. A link to `#<id>` opens the page's tab, so one page can link to another; the id defaults to the label in lower case.
+
+A page with `"sources": true` ends with the [data sources list](#data-sources-page), and the `#data` link opens it in place of the dialog.
 
 ## App header
 
@@ -981,6 +1085,8 @@ links to the STAC record, its `about` page and the collection in a catalog
 browser (`links.catalog_browser`). A collection that groups
 sub-collections lists them under it, folded, each with its own citation. A
 record with no citation says so rather than inventing one.
+
+An app with a [page](#pages) that has `"sources": true` shows the list there instead.
 
 The page opens over the map at the URL fragment `#data`, so it can be linked
 from anywhere. A custom About page that used to keep its own list of datasets
