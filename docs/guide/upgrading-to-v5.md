@@ -49,6 +49,8 @@ Each of these is optional and written in `layers-input.json`. glen loads the cod
 | `table` | The Table tab: every subject ranked by a score the reader re-weights, coloured on the map | [Table](./configuration#table) |
 | `pages` | The app's own pages, such as About, Methods and Data, each a tab. A page with `"sources": true` lists the data sources. | [Pages](./configuration#pages) |
 
+An app with a report has the export on unless it sets `"export": false`. The export starts with the report, then the chat's questions, and an app with no chat can export its report alone. See [Chat export](./configuration#chat-export).
+
 These replace what a glen-charts explorer did beside a glen app. One page now holds the map, the chat, a report on one subject and the ranking of all subjects, from config and SQL alone. The [high-seas preview](https://schmidtdse.github.io/glen/preview/v5-report/high-seas/) is the bosl-high-seas map app and its EBSA explorer in one page, with the explorer's SQL unchanged.
 
 A query that takes long to run is better made faster at its source, for example with a coarser H3 rollup of the data, than precomputed into files beside the app.

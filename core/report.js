@@ -15,11 +15,18 @@
  *   "tokens": { "SOURCE": "s3://…" }
  *
  * The link keeps the chosen subject (`?subject=<id>`).
+ *
+ * The export (glen-harness's) puts the chosen subject's sections and the
+ * ranking before the chat's questions (app/report-export.js). An app with no
+ * chat gets an Export report button of its own.
  */
 
 import { loadReport, subjectBounds } from '../app/report-config.js';
 import { Report } from '../app/report.js';
 import { updateLink, linkParams } from '../app/link-state.js';
+import { ensurePanelActions } from '../app/panel-actions.js';
+import { glenStylesheets } from './boot.js';
+import { loadExportBuilder } from './chat.js';
 
 /** The link key that holds the chosen subject. */
 export const SUBJECT_LINK_KEY = 'subject';
@@ -147,8 +154,87 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
             console.error('[report] Table failed; continuing without it:', err);
         }
     }
+    ctx.reportExport = createReportExport(ctx, report);
+    if (!ctx.chat && exportOn(ctx.config)) mountReportExport(ctx, report);
     report.start({ initial: linkParams().get(SUBJECT_LINK_KEY) });
     return report;
+}
+
+/** Whether the app's export is on: `true`, or a block not turned off. */
+export function exportOn(config) {
+    const e = config?.export;
+    if (e === true || e === 'true') return true;
+    return Boolean(e && typeof e === 'object' && e.enabled !== false && e.enabled !== 'false');
+}
+
+/** Whether the report has something to export: a chosen subject, or no subject to choose. */
+export function reportReady(report) {
+    return Boolean(report && (report.current || !report.spec.subject));
+}
+
+/**
+ * The report's part of the export: its sections (app/report-export.js) and
+ * the styles for their figures, from glen's own stylesheet.
+ *
+ * @param {Object} ctx
+ * @param {Report} report
+ * @param {Object} [opts]
+ * @returns {{sections: () => Promise<Object[]>, css: () => string}}
+ */
+export function createReportExport(ctx, report, {
+    fetchCss = defaultFetchText,
+    cssUrl = glenStylesheets(import.meta.url)[0].href,
+    load = () => import('../app/report-export.js'),
+} = {}) {
+    let css = '';
+    let cssText = null;
+    return {
+        async sections() {
+            const { reportTurns, figureCss } = await load();
+            const turns = reportTurns(report, { table: ctx.table || null });
+            cssText ??= await fetchCss(cssUrl).catch(() => '');
+            css = figureCss(turns, cssText);
+            return turns;
+        },
+        css: () => css,
+    };
+}
+
+/** Export report, in the panel's action row, for an app with no chat. */
+function mountReportExport(ctx, report) {
+    const controls = document.getElementById('layer-controls-container');
+    if (!controls) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'export-btn';
+    btn.className = 'panel-btn';
+    btn.title = 'Save the report as a self-contained HTML document you can share or print, with the code behind it.';
+    btn.textContent = '\u{1F4BE} Export report';
+    const refresh = () => { btn.disabled = !reportReady(report); };
+    refresh();
+    report.subscribe(refresh);
+    btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+            const [builder, turns] = await Promise.all([loadExportBuilder(), ctx.reportExport.sections()]);
+            const { html, filename } = builder.buildExport({ turns }, {
+                config: ctx.config,
+                mapManager: ctx.map,
+                catalog: ctx.catalog,
+                appTitle: document.title || 'GLEN',
+                appUrl: window.location.href,
+                version: ctx.version,
+                extraCss: ctx.reportExport.css(),
+            });
+            builder.downloadHtml(html, filename);
+        } catch (err) {
+            console.error('[report] Export failed:', err);
+        } finally {
+            refresh();
+        }
+    });
+    ensurePanelActions(controls).appendChild(btn);
 }
 
 async function startTable(ctx, report, tableSpec, pane) {

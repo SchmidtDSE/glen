@@ -34,7 +34,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `pages` | The app's own pages (about, methods, data), each a tab. See [Pages](#pages). |
 | `geocoder` | Place-name search. See [Geocoding](#geocoding-optional). |
 | `chat` | `false` for an app with no chat: the map, its layers and plugins, with no agent and no LLM code loaded. Default: `true`. See [Apps with no chat](#apps-with-no-chat). |
-| `export` | The saved session report. Off by default. See [Chat export](#chat-export). |
+| `export` | The saved session report. Off by default, on for an app with a report. See [Chat export](#chat-export). |
 | `s3_sources` | Extra https → `s3://` rules for the catalog tools. See [Dataset metadata tools](#dataset-metadata-tools). |
 
 ### Settings the v3 full app had
@@ -1617,7 +1617,9 @@ Plugins work as with chat, and their tools still answer SQL a plugin runs itself
 
 The "💾 Export session" button in the layer panel, beside Globe and Hex grid, saves the current conversation as a self-contained HTML document you can share or print. The button is disabled until the first user message and enables automatically after.
 
-The export is **off by default**, since a map-only app has little to report. Turn it on with `"export": true`, or configure it with an `export` block in `layers-input.json` (or the deploy-time `config.json`, which wins). The report comes from glen-harness, which loads it on first use, and redraws the session's charts when `plugins/charts.js` is loaded.
+An app with a [report](#report-and-table) puts it first in the export: one section per section of the report, for the subject the reader chose, with its cards as shown and each query's code and output, then the ranking. A peers query's code is that query filtered to the subject, so it gives the rows the cards show. The export can be saved once a subject is chosen, before any question, and an app with no chat gets an "💾 Export report" button for the report alone. The export says which sections are the app's and which are the agent's, and credits no model for the app's.
+
+The export is **off by default**, since a map-only app has little to report, and **on for an app with a report**. Turn it on with `"export": true`, or configure it with an `export` block in `layers-input.json` (or the deploy-time `config.json`, which wins). The report comes from glen-harness, which loads it on first use, and redraws the session's charts when `plugins/charts.js` is loaded.
 
 ```json
 "export": {
