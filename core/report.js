@@ -37,7 +37,6 @@
 import { loadReport, subjectBounds, REGION } from '../app/report-config.js';
 import { Report } from '../app/report.js';
 import { updateLink, linkParams } from '../app/link-state.js';
-import { ensurePanelActions } from '../app/panel-actions.js';
 import { glenStylesheets } from './boot.js';
 import { loadExportBuilder } from './chat.js';
 
@@ -197,7 +196,9 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
         }
     }
     ctx.reportExport = createReportExport(ctx, report);
-    if (!ctx.chat && exportOn(ctx.config)) mountReportExport(ctx, report);
+    // one button saves the report, chat or no chat; the chat's own export
+    // is the same document with the questions after it
+    if (exportOn(ctx.config)) mountReportExport(ctx, report);
     report.start({ initial: linkParams().get(SUBJECT_LINK_KEY) });
     return report;
 }
@@ -233,7 +234,7 @@ export function createReportExport(ctx, report, {
     return {
         async sections() {
             const { reportTurns, figureCss } = await load();
-            const turns = reportTurns(report, { table: ctx.table || null });
+            const turns = reportTurns(report, { table: ctx.table || null, opening: { appTitle: (typeof document !== 'undefined' && document.title) || '', url: (typeof location !== 'undefined' && location.href) || '' } });
             cssText ??= await fetchCss(cssUrl).catch(() => '');
             // custom cards' own styles go in whole, as their classes are theirs
             const own = [...(ctx.reportExtensions?.cards.values() || [])].map(d => d.css || '').filter(Boolean).join('\n');
@@ -244,16 +245,14 @@ export function createReportExport(ctx, report, {
     };
 }
 
-/** Export report, in the panel's action row, for an app with no chat. */
+/** Save report, in the Report tab: the report as an HTML document, with no chat. */
 function mountReportExport(ctx, report) {
-    const controls = document.getElementById('layer-controls-container');
-    if (!controls) return;
+    if (!report.actions) return;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.id = 'export-btn';
-    btn.className = 'panel-btn';
-    btn.title = 'Save the report as a self-contained HTML document you can share or print, with the code behind it.';
-    btn.textContent = '\u{1F4BE} Export report';
+    btn.className = 'panel-btn report-save';
+    btn.title = 'Save this report as one HTML file, with the map and the code behind each number, to share or print as a PDF.';
+    btn.textContent = 'Save report';
     const refresh = () => { btn.disabled = !reportReady(report); };
     refresh();
     report.subscribe(refresh);
@@ -278,7 +277,7 @@ function mountReportExport(ctx, report) {
             refresh();
         }
     });
-    ensurePanelActions(controls).appendChild(btn);
+    report.actions.appendChild(btn);
 }
 
 async function startTable(ctx, report, tableSpec, pane) {

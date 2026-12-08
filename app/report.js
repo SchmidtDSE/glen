@@ -735,6 +735,10 @@ export class Report {
             this.heading.hidden = true;
             body.appendChild(this.heading);
         }
+        // the report's own buttons (Save report, core/report.js)
+        this.actions = doc.createElement('div');
+        this.actions.className = 'report-actions';
+        body.appendChild(this.actions);
 
         this.groups = new Map();
         for (const sec of this.spec.sections) {

@@ -57,7 +57,8 @@ export async function loadReport(config, { base, fetchText }) {
         sections.push(await loadSection(spec, at, fetchText));
     }
     const references = await loadReferences(config.references, subject, base, fetchText);
-    return { tokens, subject, sections, references };
+    const report = config.report && typeof config.report === 'object' ? { ...config.report } : null;
+    return { tokens, subject, sections, references, report };
 }
 
 /**
