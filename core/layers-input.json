@@ -45,9 +45,7 @@
         }
     ],
     "sidebar": {
-        "enabled": true,
-        "title": "Jamaica after Hurricane Melissa",
-        "chat_title": "Chat"
+        "title": "Jamaica after Hurricane Melissa"
     },
     "auto_approve": true,
     "llm": {

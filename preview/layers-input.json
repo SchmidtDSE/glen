@@ -36,9 +36,7 @@
   },
   "auto_approve": true,
   "sidebar": {
-    "enabled": true,
-    "title": "Layout preview",
-    "chat_title": "Chat"
+    "title": "Layout preview"
   },
   "view": {
     "center": [

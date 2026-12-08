@@ -55,9 +55,9 @@ describe('what a hosted app may set', () => {
 
 describe('the config glen core starts with', () => {
     it('puts the app over the deployment defaults, and only the deployment sets the models', () => {
-        const app = sanitizeAppConfig({ title: 'Reefs', default_basemap: 'satellite', sidebar: { chat_title: 'Ask' }, plugins: ['charts', 'hex'] }).config;
+        const app = sanitizeAppConfig({ title: 'Reefs', default_basemap: 'satellite', sidebar: { default_width: 400 }, plugins: ['charts', 'hex'] }).config;
         const { config, skipped } = buildCoreConfig(app, pages, { base: BASE });
-        expect(config.sidebar).toEqual({ enabled: true, chat_title: 'Ask', title: 'Reefs' });
+        expect(config.sidebar).toEqual({ default_width: 400, title: 'Reefs' });
         expect(config.default_basemap).toBe('satellite');
         expect(config.llm).toEqual(pages.llm);
         expect(config.titiler_url).toBe(pages.titiler_url);

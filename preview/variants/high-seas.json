@@ -10,10 +10,8 @@
     "globe": true
   },
   "sidebar": {
-    "enabled": true,
     "default_width": 460,
-    "title": "High Seas Explorer",
-    "chat_title": "Data Assistant"
+    "title": "High Seas Explorer"
   },
   "header": {
     "enabled": true,
