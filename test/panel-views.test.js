@@ -113,6 +113,57 @@ describe('sidebar tabs', () => {
     });
 });
 
+describe("a plugin's own tab (SchmidtDSE/glen#585)", () => {
+    beforeEach(() => localStorage.clear());
+    function build() {
+        document.body.innerHTML = '<aside id="sidebar"><div id="sidebar-header"></div><div id="sidebar-layers-pane"></div></aside>';
+        const pane = document.getElementById('sidebar-layers-pane');
+        panelSection(pane, SECTION.MAP, { title: 'Basemap' });
+        panelSection(pane, SECTION.LAYERS, { title: 'Layers' });
+        return sidebarTabs(document.getElementById('sidebar'), { chat: true });
+    }
+    const tab = name => document.querySelector(`.sidebar-tab[data-tab="${name}"]`);
+
+    it('goes before Chat with a pane of its own, shown only while open', () => {
+        const tabs = build();
+        const sdm = tabs.addTab('sdm', 'SDM');
+        expect([...document.querySelectorAll('.sidebar-tab:not([hidden])')].map(b => b.textContent)).toEqual(['Layers', 'SDM', 'Chat']);
+        expect(document.getElementById('sidebar-layers-pane').nextElementSibling).toBe(sdm);
+        expect(sdm.hidden).toBe(true);
+        tab('sdm').click();
+        expect(tabs.active).toBe('sdm');
+        expect(sdm.hidden).toBe(false);
+        expect(document.body.classList.contains('plugin-tab')).toBe(true);
+        tab('layers').click();
+        expect(sdm.hidden).toBe(true);
+        expect(document.body.classList.contains('plugin-tab')).toBe(false);
+        // a name already taken, or one of glen's own, gives no tab
+        expect(tabs.addTab('sdm', 'Again')).toBeNull();
+        expect(tabs.addTab('report', 'Mine')).toBeNull();
+        // a second plugin's pane follows the first
+        const other = tabs.addTab('other', 'Other');
+        expect(sdm.nextElementSibling).toBe(other);
+    });
+
+    it('gets a dot for news while closed, a spinner while busy, and opens again for a visitor who left it open', async () => {
+        const tabs = build();
+        const sdm = tabs.addTab('sdm', 'SDM');
+        tabs.noteNews('sdm');
+        expect(tab('sdm').classList.contains('has-news')).toBe(true);
+        tab('sdm').click();
+        expect(tab('sdm').classList.contains('has-news')).toBe(false);
+        const busy = document.createElement('div');
+        busy.setAttribute('aria-busy', 'true');
+        sdm.append(busy);
+        await tick();
+        expect(tab('sdm').classList.contains('is-busy')).toBe(true);
+        const again = build();
+        expect(again.active).toBe('chat');
+        again.addTab('sdm', 'SDM');
+        expect(again.active).toBe('sdm');
+    });
+});
+
 describe('loading in a tab', () => {
     beforeEach(() => {
         localStorage.clear();

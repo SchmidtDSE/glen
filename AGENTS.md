@@ -81,6 +81,7 @@ Settled architectural calls are recorded in `docs/design/` so they aren't re-lit
 - [`docs/design/data-scope.md`](docs/design/data-scope.md) — why which-data-exists is a deployment property rather than a model-supplied tool argument, why the prompt's `discovery` flag is read off the tool registry instead of app config, and why the `query` escape hatch was deliberately left open.
 - [`docs/design/prompt-prefix-stability.md`](docs/design/prompt-prefix-stability.md) — why dynamic content stays out of the leading bytes of the request, so prompt-prefix caching keeps paying off.
 - [`docs/design/panel-sections.md`](docs/design/panel-sections.md) — the layer panel's named sections and their order, why Map stays above Layers, how toggles and actions are told apart, and the Map and Analysis views that replaced the Legend tab.
+- [`docs/design/v5-extensions.md`](docs/design/v5-extensions.md) — what is config, what is app code in the app's repo, and what earns a glen plugin (no app's data paths, more than one app); the extension API app code is written against (`ctx.addTab`, `cardType`, `reportToken`, `ctx.query`, the uploads event).
 - [`docs/design/v4-layout.md`](docs/design/v4-layout.md) — why glen core's shared modules stay in `app/`, and why v4 deletes the full app's own modules instead of moving the shared ones.
 
 ## Configuration

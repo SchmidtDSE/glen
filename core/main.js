@@ -263,6 +263,13 @@ async function boot(extraPlugins, progress, given = {}) {
         reportExtensions: reportExt,
         cardType: (name, def) => { reportExt.cards.set(String(name), def); },
         reportToken: (name, fn) => { reportExt.tokens.set(String(name), fn); },
+        /**
+         * A sidebar tab of the plugin's own, before Chat (SchmidtDSE/glen#585):
+         * addTab(name, label) gives its pane to fill, or null when the name
+         * is taken or the page has no sidebar; noteTabNews(name) marks it.
+         */
+        addTab: (name, label) => sidebarHooks.tabs?.addTab(name, label) ?? null,
+        noteTabNews: (name) => sidebarHooks.tabs?.noteNews(name),
         agent: null,
         ui: null,
     };

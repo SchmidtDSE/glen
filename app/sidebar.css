@@ -203,11 +203,25 @@ body.sidebar-mode #sidebar-layers-pane {
     padding: 8px 12px 16px;
 }
 
+body.sidebar-mode.plugin-tab #sidebar-layers-pane,
 body.sidebar-mode[data-tab="chat"] #sidebar-layers-pane,
 body.sidebar-mode:not([data-tab="chat"]) #chat-messages,
 body.sidebar-mode:not([data-tab="chat"]) #chat-input-container,
 body.sidebar-mode:not(.no-chat):not([data-tab="chat"]) #sidebar-footer,
 body.sidebar-mode:not([data-tab="chat"]) #api-settings-panel {
+    display: none;
+}
+
+/* A plugin's tab (sidebarTabs#addTab) scrolls as the layer panel does. */
+body.sidebar-mode .sidebar-tab-pane {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 12px 16px;
+}
+
+body.sidebar-mode .sidebar-tab-pane[hidden] {
     display: none;
 }
 
