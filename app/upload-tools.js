@@ -72,7 +72,7 @@ export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS) {
                     geometry_type: u.geometryType,
                     feature_count: u.featureCount,
                     property_keys: u.propertyKeys,
-                    ...(u.columns ? { columns: u.columns } : {}),
+                    ...(u.columns ? { columns: u.columns } : u.attributes ? { attributes: u.attributes } : {}),
                     ...(u.sqlSource ? { sql_source: u.sqlSource, cell_columns: POINT_CELL_COLUMNS } : {}),
                 })),
                 hint: hints.join(' '),

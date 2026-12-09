@@ -36,7 +36,7 @@
  * chat gets an Export report button of its own.
  */
 
-import { loadReport, subjectBounds, REGION } from '../app/report-config.js';
+import { loadReport, subjectBounds, isShapePick, REGION } from '../app/report-config.js';
 import { Report } from '../app/report.js';
 import { updateLink, linkParams } from '../app/link-state.js';
 import { glenStylesheets } from './boot.js';
@@ -89,6 +89,8 @@ export function smallestSubject(subjects, ids) {
 /** The link's value for a subject: none for the region, `kind:id` among several kinds. */
 export function subjectLinkValue(report, row) {
     if (!row || row.kind === REGION) return null;
+    // a drawn or uploaded area lives in the page, not in a link
+    if (isShapePick(report.kindOf(row.kind)?.pick)) return null;
     const several = report.kinds.length > 1 || Boolean(report.spec.subject?.region);
     return several ? `${row.kind}:${row.id}` : row.id;
 }
@@ -202,6 +204,7 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
                 ctx.repaintTable?.();
             }).catch(err => console.error('[report] Subject outlines failed:', err));
         }
+        if (report.shapeKinds.length) wireShapes(ctx, report);
         report.onKind((kind) => {
             for (const [id, o] of outlines) o.show(id === kind);
         });
@@ -349,6 +352,48 @@ async function startTable(ctx, report, tableSpec, pane) {
     ctx.tools.registerLocal(createRankingTool(table, report.spec));
     // An app may open on its table, unless the visitor chose a tab before.
     if (tableSpec.open && !storedTab()) sidebarHooks.tabs?.setTab('table');
+}
+
+/**
+ * A drawn or uploaded area as the subject (SchmidtDSE/glen#585): the picker's
+ * Draw and Upload buttons start the draw and uploads plugins, and a polygon
+ * drawn or uploaded while an area kind is on show becomes the subject. The
+ * same region or file stays the chat's (`get_drawn_region`,
+ * `get_uploaded_dataset`), so a question about it uses what the report shows.
+ * @returns {() => void} removes the listeners
+ */
+export function wireShapes(ctx, report, win = window) {
+    report.setShapeSources({
+        ...(ctx.draw?.startDrawing ? { draw: () => ctx.draw.startDrawing() } : {}),
+        ...(ctx.uploads?.open ? { upload: () => ctx.uploads.open() } : {}),
+    });
+    const onShow = () => report.shapeKinds.some(k => k.id === report.kind);
+    let drawn = null;   // the row a drawing made, so clearing the drawing clears it
+    const onDrawn = async () => {
+        if (!onShow() || !ctx.draw?.getGeometries) return;
+        const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('draw'));
+        if (!k) return;
+        drawn = await report.chooseShape(ctx.draw.getGeometries(), { kind: k.id, name: 'Drawn area', source: 'draw' });
+    };
+    const onCleared = () => {
+        if (drawn && report.current === drawn) report.clear({ source: 'draw' });
+        drawn = null;
+    };
+    const onUploaded = (e) => {
+        const rec = e.detail;
+        if (rec?.kind !== 'polygon' || !rec.geojson || !onShow()) return;
+        const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('upload'));
+        if (!k) return;
+        report.chooseShape(rec.geojson.features.map(f => f.geometry), { kind: k.id, name: rec.displayName || 'Uploaded area', source: 'upload' });
+    };
+    win.addEventListener('region-drawn', onDrawn);
+    win.addEventListener('region-cleared', onCleared);
+    win.addEventListener('geojson-uploaded', onUploaded);
+    return () => {
+        win.removeEventListener('region-drawn', onDrawn);
+        win.removeEventListener('region-cleared', onCleared);
+        win.removeEventListener('geojson-uploaded', onUploaded);
+    };
 }
 
 function fitMap(map, row) {

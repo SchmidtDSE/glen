@@ -9,7 +9,7 @@ import {
 } from '../app/report-config.js';
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
-import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink } from '../core/report.js';
+import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes } from '../core/report.js';
 import { boundaryLayers, selectedFilter, boundaryIds } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
 import { panelSection, SECTION } from '../app/panel-sections.js';
@@ -804,5 +804,125 @@ describe('the section menu', () => {
         expect(parseSectionsLink(report, 'none')).toEqual([]);
         expect(parseSectionsLink(report, 'nope')).toBeNull();
         expect(parseSectionsLink(report, null)).toBeNull();
+    });
+});
+
+describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+
+    const SQUARE = { type: 'Polygon', coordinates: [[[-120, 37], [-119.9, 37], [-119.9, 37.1], [-120, 37.1], [-120, 37]]] };
+    const config = {
+        subject: {
+            label: 'Area',
+            region: { id: 'CA', label: 'California', cells: 'STATE CELLS' },
+            kinds: [
+                { id: 'county', label: 'Counties', singular: 'County', list: 'COUNTIES', cells: "COUNTY CELLS '{{ID}}'" },
+                { id: 'area', label: 'Your area', singular: 'Area', pick: ['draw', 'upload'], cells: 'LAND JOIN ({{SHAPE}})' },
+            ],
+        },
+        sections: [{ id: 'land', queries: { land: 'LAND OF {{CELLS}}' }, cards: [{ type: 'number', query: 'land', field: 'n', label: 'Cells' }] }],
+    };
+    async function make({ compact = [{ c: '617733120275513343' }] } = {}) {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => (/h3_compact_cells/.test(sql) ? compact : sql === 'COUNTIES' ? [] : [{ n: 1 }]));
+        return { spec, query, report: new Report({ spec, query, pane }) };
+    }
+
+    it('needs no list, and its cells default to the area itself', async () => {
+        const spec = await loadReport({ subject: { kinds: [{ id: 'a', pick: ['draw'] }] } }, { base: 'https://app.test/', fetchText });
+        expect(spec.subject.kinds[0]).toMatchObject({ list: null, cells: '{{SHAPE}}', shape: true });
+    });
+
+    it('fills the area once, and the sections read its listed cells', async () => {
+        // a list of 200 cells is longer SQL than the square, so it is filled in each query
+        const { report, query } = await make({ compact: Array.from({ length: 200 }, (_, i) => ({ c: String(617733120275513343n + BigInt(i)) })) });
+        await report.start();
+        report.setKind('area');
+        const row = await report.chooseShape([SQUARE, { type: 'Point', coordinates: [0, 0] }], { name: 'parcels' });
+        expect(row).toMatchObject({ kind: 'area', name: 'parcels', xmin: -120, ymax: 37.1 });
+        expect(report.current).toBe(row);
+        const sent = query.mock.calls.map(c => c[0]);
+        expect(sent.filter(s => /h3_compact_cells/.test(s))).toHaveLength(1);
+        await vi.waitFor(() => expect(query.mock.calls.map(c => c[0]).some(s => s.startsWith('LAND OF LAND JOIN ('))).toBe(true));
+        const land = query.mock.calls.map(c => c[0]).find(s => s.startsWith('LAND OF LAND JOIN ('));
+        expect(land).toMatch(/h3_polygon_wkt_to_cells/);
+        expect(pane.querySelector('.report-subject').textContent).toBe('parcels');
+        expect(subjectLinkValue(report, row)).toBeNull();
+    });
+
+    it('lists the cells when that is shorter than the polygons, and keeps filling when listing fails', async () => {
+        const many = Array.from({ length: 40 }, (_, i) => ({ type: 'Polygon', coordinates: [[[-120 + i, 37], [-119.99 + i, 37], [-119.99 + i, 37.01], [-120 + i, 37.01], [-120 + i, 37]]] }));
+        const { report, query } = await make();
+        await report.start();
+        await report.chooseShape(many, { name: 'sites' });
+        expect(report.tokens().SHAPE).toMatch(/\[617733120275513343\]::UBIGINT\[\]/);
+        const failing = await make();
+        failing.query.mockImplementation(async (sql) => { if (/h3_compact_cells/.test(sql)) throw new Error('timeout'); return [{ n: 1 }]; });
+        await failing.report.start();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await failing.report.chooseShape(many, { name: 'sites' });
+        warn.mockRestore();
+        expect(failing.report.tokens().SHAPE).toMatch(/h3_polygon_wkt_to_cells/);
+        expect(query).toHaveBeenCalled();
+    });
+
+    it('keeps only the newest area when two arrive at once, and ignores a file with no polygon', async () => {
+        const { report } = await make();
+        await report.start();
+        const [a, b] = await Promise.all([report.chooseShape([SQUARE], { name: 'first' }), report.chooseShape([SQUARE], { name: 'second' })]);
+        expect(a).toBeNull();
+        expect(b.name).toBe('second');
+        expect(await report.chooseShape([{ type: 'Point', coordinates: [0, 0] }])).toBeNull();
+    });
+
+    it('shows Draw and Upload when their plugins are on the page, with the kind on show', async () => {
+        const { report } = await make();
+        await report.start();
+        const draw = vi.fn();
+        report.setShapeSources({ draw });
+        const btn = id => pane.querySelector(`.report-shape-btn[data-source=${id}]`);
+        expect(pane.querySelector('.report-shape-actions').hidden).toBe(true);
+        report.setKind('area');
+        expect(pane.querySelector('.report-shape-actions').hidden).toBe(false);
+        expect(btn('draw').hidden).toBe(false);
+        expect(btn('upload').hidden).toBe(true);
+        expect(pane.querySelector('.report-hint').textContent).toBe('Draw an area on the map.');
+        btn('draw').click();
+        expect(draw).toHaveBeenCalled();
+    });
+
+    it('takes a drawing or a polygon upload as the subject while the area kind is on show', async () => {
+        const { report } = await make();
+        await report.start();
+        const win = new EventTarget();
+        const ctx = {
+            draw: { startDrawing: vi.fn(), getGeometries: () => [SQUARE] },
+            uploads: { open: vi.fn() },
+        };
+        const off = wireShapes(ctx, report, win);
+        // not on show: an upload stays the chat's only
+        const rec = { kind: 'polygon', displayName: 'parcels' };
+        Object.defineProperty(rec, 'geojson', { value: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { owner: 'BLM' }, geometry: SQUARE }] } });
+        win.dispatchEvent(new CustomEvent('geojson-uploaded', { detail: rec }));
+        await new Promise(r => setTimeout(r, 0));
+        expect(report.current.kind).toBe('region');
+
+        report.setKind('area');
+        win.dispatchEvent(new CustomEvent('geojson-uploaded', { detail: rec }));
+        await vi.waitFor(() => expect(report.current).toMatchObject({ kind: 'area', name: 'parcels' }));
+        win.dispatchEvent(new CustomEvent('region-drawn'));
+        await vi.waitFor(() => expect(report.current.name).toBe('Drawn area'));
+        win.dispatchEvent(new CustomEvent('region-cleared'));
+        expect(report.current.kind).toBe('region');
+        // a point upload is not an area
+        report.setKind('area');
+        win.dispatchEvent(new CustomEvent('geojson-uploaded', { detail: { kind: 'point', geojson: {} } }));
+        await new Promise(r => setTimeout(r, 0));
+        expect(report.current.kind).toBe('region');
+        off();
     });
 });

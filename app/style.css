@@ -2299,6 +2299,18 @@ body.theme-dark .app-header-logo--dark {
     font-weight: 600;
     color: var(--text-2);
 }
+/* The Draw and Upload buttons of a drawn or uploaded area (SchmidtDSE/glen#585):
+   actions, so outlined like the layer panel's row. A grid would otherwise
+   override [hidden]. */
+.report-shape-actions {
+    margin: 0 0 8px;
+}
+
+.report-shape-actions[hidden],
+.report-shape-actions > [hidden] {
+    display: none;
+}
+
 .report-picker-input {
     width: 100%;
     box-sizing: border-box;

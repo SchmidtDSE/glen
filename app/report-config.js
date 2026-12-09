@@ -118,6 +118,16 @@ export function valueAt(values, path, row = {}) {
     return v;
 }
 
+/**
+ * Whether a kind is an area the reader draws or uploads (`"pick": ["draw",
+ * "upload"]`) rather than one chosen from a list (SchmidtDSE/glen#585). Such a
+ * kind needs no list; its subject's `{{SHAPE}}` token is the area's cells
+ * (h0, h8, h10), and its `cells` query defaults to just that.
+ */
+export function isShapePick(pick) {
+    return [].concat(pick || []).some(p => p === 'draw' || p === 'upload');
+}
+
 /** The kind id the region has, in links, tokens and `when`. */
 export const REGION = 'region';
 
@@ -137,18 +147,22 @@ async function loadSubject(s, base, fetchText) {
         if (!/^[\w-]+$/.test(id) || id === REGION) throw new Error(`Subject kind ${i + 1} needs an id of letters, digits, - and _, other than "${REGION}".`);
         if (kinds.some(x => x.id === id)) throw new Error(`Two subject kinds have the id "${id}".`);
         const singular = k.singular || k.label || 'Subject';
+        const pick = [].concat(k.pick || s.pick || ['list']);
+        const shape = isShapePick(pick);
         const kind = {
             id,
             label: k.label || singular,
             singular,
             plural: k.plural || k.label || singular,
-            pick: [].concat(k.pick || s.pick || ['list']),
-            list: await textOf(k.list, base, fetchText),
-            cells: k.cells ? await textOf(k.cells, base, fetchText) : null,
+            pick,
+            shape,
+            list: k.list ? await textOf(k.list, base, fetchText) : null,
+            // a drawn or uploaded area's cells are its own unless the kind says how to use them
+            cells: k.cells ? await textOf(k.cells, base, fetchText) : (shape ? '{{SHAPE}}' : null),
             boundary: k.boundary || null,
             hint: k.hint || null,
         };
-        if (!kind.list) throw new Error(one ? 'subject needs a list query (id, name and a bounding box).' : `Subject kind "${id}" needs a list query (id, name and a bounding box).`);
+        if (!kind.list && !shape) throw new Error(one ? 'subject needs a list query (id, name and a bounding box).' : `Subject kind "${id}" needs a list query (id, name and a bounding box).`);
         kinds.push(kind);
     }
     if (!kinds.length) throw new Error('subject needs a list query, or kinds.');

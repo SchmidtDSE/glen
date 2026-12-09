@@ -910,6 +910,7 @@
   },
   "core/plugins/hex.js",
   "core/plugins/draw.js",
+  "core/plugins/uploads.js",
   {
    "url": "core/plugins/controls.js",
    "options": {
@@ -11381,6 +11382,17 @@
      ]
     },
     "hint": "California State Assembly districts (lower chamber)"
+   },
+   {
+    "id": "area",
+    "label": "Your area",
+    "singular": "Area",
+    "plural": "Areas",
+    "pick": [
+     "draw",
+     "upload"
+    ],
+    "cells": "SELECT DISTINCT e.h0, e.h8, e.h9, e.h10 FROM read_parquet('s3://public-ca30x30/ecoregion/hex/h0=*/data_0.parquet') e JOIN ({{SHAPE}}) a ON e.h0 = a.h0 AND e.h10 = a.h10"
    }
   ]
  },

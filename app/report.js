@@ -26,7 +26,8 @@
 
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen } from './params.js';
-import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, valueAt, REGION } from './report-config.js';
+import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
+import { polygonAoi, compactAoi, geometryBounds } from './shape-area.js';
 import { renderCard, pickRow } from './report-cards.js';
 import { escapeHtml, fmt } from './chart-format.js';
 
@@ -52,6 +53,8 @@ export class Report {
         this.params = params;
         this.pane = pane;
         this.lists = new Map();
+        this.shapeSources = {};       // { draw?: () => void, upload?: () => void }, from core/report.js
+        this._shapeRun = 0;
         this.current = null;
         this.kind = null;
         this.results = new Map();
@@ -482,6 +485,12 @@ export class Report {
         const have = this.lists.get(kind);
         if (have) return have.promise;
         const k = this.kindOf(kind);
+        if (isShapePick(k.pick)) {
+            // a drawn or uploaded area: nothing to list
+            const done = { rows: [], error: null, done: true, promise: Promise.resolve() };
+            this.lists.set(kind, done);
+            return done.promise;
+        }
         const entry = { rows: [], error: null, done: false, promise: null };
         this.lists.set(kind, entry);
         let p;
@@ -554,8 +563,66 @@ export class Report {
         if (region) this._setCurrent(region, source);
     }
 
+    /** The kinds that are a drawn or uploaded area. */
+    get shapeKinds() {
+        return this.kinds.filter(k => isShapePick(k.pick));
+    }
+
+    /**
+     * Where the picker's Draw and Upload buttons go: `{ draw, upload }`, each
+     * a function that starts drawing or opens the file chooser, given by the
+     * page when the draw or uploads plugin is loaded.
+     */
+    setShapeSources(sources = {}) {
+        this.shapeSources = { ...sources };
+        this._showKind();
+    }
+
+    /**
+     * Make a drawn or uploaded area the subject (SchmidtDSE/glen#585). Its
+     * polygons are filled with H3 cells once, and the cells listed compacted
+     * when that is shorter SQL than the polygons, so every section reads the
+     * same cells without filling again; the subject's `{{SHAPE}}` token is
+     * that SQL (h0, h8, h10). Polygons only, for now; points are a later kind.
+     *
+     * @param {Object[]} geometries - GeoJSON Polygon or MultiPolygon geometries
+     * @param {{name?: string, kind?: string, source?: string}} [opts]
+     * @returns {Promise<Object|null>} the subject's row, or null when there
+     *   is no area kind, no polygon, or a newer area replaced this one
+     */
+    async chooseShape(geometries, { name = 'Drawn area', kind = null, source = 'reader' } = {}) {
+        const k = kind ? this.kindOf(kind) : this.shapeKinds[0];
+        if (!k || !isShapePick(k.pick)) return null;
+        const polys = (geometries || []).filter(g => g && (g.type === 'Polygon' || g.type === 'MultiPolygon'));
+        if (!polys.length) return null;
+        const run = ++this._shapeRun;
+        if (this.kind !== k.id) this._selectKind(k.id);
+        const aoi = polygonAoi(polys, name);
+        this._shapeStatus('Finding the area\u2019s cells\u2026');
+        let shape = aoi.sql10;
+        try {
+            shape = (await compactAoi(sql => this.query(sql), aoi)) || aoi.sql10;
+        } catch (err) {
+            // the sections fill the polygons themselves instead
+            console.warn('[report] Could not list the area\u2019s cells; each query fills it:', err?.message || err);
+        }
+        if (run !== this._shapeRun) return null;
+        this._shapeStatus(null);
+        const b = geometryBounds(polys);
+        const row = { id: aoi.key, name: String(name), kind: k.id, shape, ...(b ? { xmin: b[0], ymin: b[1], xmax: b[2], ymax: b[3] } : {}) };
+        this._setCurrent(row, source);
+        return row;
+    }
+
+    _shapeStatus(text) {
+        this._shapeNote = text;
+        this.picker?.setAttribute('aria-busy', String(Boolean(text)));
+        this._showKind();
+    }
+
     _setCurrent(row, source) {
-        if (this.current && this.current.kind === row.kind && this.current.id === row.id) return;
+        // the same area drawn after it was uploaded keeps its cells but takes its new name
+        if (this.current && this.current.kind === row.kind && this.current.id === row.id && this.current.name === row.name) return;
         this.current = row;
         this._showSubject();
         this._runAll();
@@ -776,6 +843,27 @@ export class Report {
                 this.inputLabel = label;
                 this.datalist = list;
             }
+            // A drawn or uploaded area: buttons that start the draw or
+            // uploads plugin, shown when that plugin is on the page.
+            if (this.shapeKinds.length) {
+                const row = doc.createElement('div');
+                row.className = 'panel-actions report-shape-actions';
+                this.shapeButtons = new Map();
+                const want = new Set(this.shapeKinds.flatMap(k => k.pick));
+                for (const [id, text] of [['draw', 'Draw an area'], ['upload', 'Upload GeoJSON']]) {
+                    if (!want.has(id)) continue;
+                    const b = doc.createElement('button');
+                    b.type = 'button';
+                    b.className = 'panel-btn report-shape-btn';
+                    b.dataset.source = id;
+                    b.textContent = text;
+                    b.addEventListener('click', () => this.shapeSources[id]?.());
+                    this.shapeButtons.set(id, b);
+                    row.appendChild(b);
+                }
+                picker.appendChild(row);
+                this.shapeRow = row;
+            }
             this.hint = doc.createElement('p');
             this.hint.className = 'report-hint';
             picker.appendChild(this.hint);
@@ -931,7 +1019,12 @@ export class Report {
         for (const [id, b] of this.kindButtons || []) b.setAttribute('aria-checked', String(id === this.kind));
         const k = this.kindOf(this.kind);
         const entry = k ? this.lists.get(k.id) : null;
-        this.picker?.setAttribute('aria-busy', String(Boolean(entry && !entry.done)));
+        this.picker?.setAttribute('aria-busy', String(Boolean((entry && !entry.done) || this._shapeNote)));
+        const shape = Boolean(k && isShapePick(k.pick));
+        if (this.shapeRow) {
+            this.shapeRow.hidden = !shape;
+            for (const [id, b] of this.shapeButtons) b.hidden = !(shape && k.pick.includes(id) && typeof this.shapeSources[id] === 'function');
+        }
         if (this.input) {
             const searchable = Boolean(k && (k.pick.includes('list') || k.pick.includes('search')));
             this.input.hidden = !searchable;
@@ -953,7 +1046,7 @@ export class Report {
             }
         }
         if (this.hint) {
-            this.hint.textContent = k ? (k.hint || subj.hint || (k.pick.includes('map') ? `Or click ${article(k.singular)} ${k.singular} on the map.` : '')) : '';
+            this.hint.textContent = this._shapeNote || (k ? (k.hint || (shape ? shapeHint(k, this.shapeSources) : '') || subj.hint || (k.pick.includes('map') ? `Or click ${article(k.singular)} ${k.singular} on the map.` : '')) : '');
             this.hint.hidden = !this.hint.textContent;
         }
     }
@@ -1013,6 +1106,16 @@ function cardMessage(data, subject) {
     if (data.state === 'loading') return 'Loading…';
     if (data.state === 'error') return `This did not load: ${data.error}`;
     return subject ? `Choose ${article(subject.label)} ${subject.label} to see this.` : '';
+}
+
+/** What the picker says for an area the reader draws or uploads. */
+function shapeHint(k, sources) {
+    const draw = k.pick.includes('draw') && sources.draw;
+    const upload = k.pick.includes('upload') && sources.upload;
+    if (draw && upload) return 'Draw an area on the map, or upload a GeoJSON file of polygons.';
+    if (draw) return 'Draw an area on the map.';
+    if (upload) return 'Upload a GeoJSON file of polygons.';
+    return '';
 }
 
 /** "a" or "an" before a word. */

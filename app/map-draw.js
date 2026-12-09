@@ -120,6 +120,13 @@ export class MapDraw {
         return toWKT(all.features[0]);
     }
 
+    /** The drawn polygons as GeoJSON geometries, for the report's drawn area (SchmidtDSE/glen#585). */
+    getGeometries() {
+        if (!this.draw) return [];
+        return this.draw.getAll().features.map(f => f.geometry)
+            .filter(g => g && (g.type === 'Polygon' || g.type === 'MultiPolygon'));
+    }
+
     /** Get the suggested H3 resolution based on zoom at draw time. */
     getSuggestedH3Resolution() {
         if (this._zoomAtDraw == null) return null;

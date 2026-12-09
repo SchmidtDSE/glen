@@ -739,6 +739,15 @@ Choosing a subject gives every query `{{ID}}`, `{{NAME}}` and `{{CELLS}}`, and t
 
 A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's id, or `region`). The link keeps `?subject=county:06037`, and the region needs no key. `choose_subject` takes a `kind`.
 
+**A drawn or uploaded area.** A kind with `"pick": ["draw", "upload"]` (or either one) is an area the reader draws on the map or uploads as a GeoJSON file of polygons, and needs no list ([#585](https://github.com/SchmidtDSE/glen/issues/585)). With the kind on show, the picker offers Draw an area and Upload GeoJSON, which start the [draw](#plugins) and [uploads](#geojson-upload) plugins; a button whose plugin the app does not load is left out. The polygons are filled with H3 resolution-10 cells once, and the cells listed compacted when that is shorter SQL than the polygons, so each section reads the same cells without filling again. The area is given to queries as `{{SHAPE}}`, SQL with `h0`, `h8` and `h10`, and the kind's `cells` is `{{SHAPE}}` unless it says how to use it, for example joined to the land grid:
+
+```json
+{ "id": "area", "label": "Your area", "singular": "Area", "pick": ["draw", "upload"],
+  "cells": "SELECT DISTINCT e.h0, e.h8, e.h9, e.h10 FROM read_parquet('…/ecoregion/hex/h0=*/data_0.parquet') e JOIN ({{SHAPE}}) a ON e.h0 = a.h0 AND e.h10 = a.h10" }
+```
+
+The area stays in the page: the link does not keep it. The same drawing or file is the chat's too (`get_drawn_region`, `get_uploaded_dataset`), so a question about it asks about what the report shows.
+
 **What shows when.** A section, a card or a bar series may carry `when`: control values (`{ "manager": "all" }`, as for charts) and `kind`, a kind id or `region` or a list of them. What does not apply is hidden, its queries wait until it shows, and the saved report and `choose_subject` leave it out.
 
 ### References
@@ -1339,7 +1348,7 @@ Its options:
 | `bucket_url` | `https://s3-west.nrp-nautilus.io/public-output` | Bucket the file is written to, for `s3`. |
 | `prefix` | `uploads` | Key prefix inside the bucket, for `s3`. Files are named by content hash. |
 | `max_bytes` | `20971520` (20 MB) | Largest file accepted. The worker refuses files over its own `maxUploadBytes` (50 MB by default). |
-| `max_features` | `1000` | Most polygon features accepted. |
+| `max_features` | none | Most polygon features accepted. Polygons are simplified as they are read, so no cap is needed for speed. |
 | `max_point_features` | `50000` | Most points accepted, after each MultiPoint is split into its points. `max_bytes` still applies. |
 | `ingest_url` | none | Where to send people whose data is too big or isn't polygons or points, e.g. a data-ingest request form. |
 
@@ -1348,7 +1357,7 @@ Its options:
   "options": { "max_features": 200, "ingest_url": "https://example.org/data-request" } }
 ```
 
-A file holds either polygons (Polygon, MultiPolygon) or points (Point, MultiPoint), not both. Coordinates must be longitude and latitude (WGS84, EPSG:4326), as GeoJSON requires. A file in Web Mercator (EPSG:3857, which ArcGIS often exports) is converted in the browser; a file naming any other projection, or whose coordinates are out of longitude/latitude range, is refused with a message asking for a WGS84 export. Lines and larger data are out of scope by design; the error message points to `ingest_url`.
+A file holds either polygons (Polygon, MultiPolygon) or points (Point, MultiPoint), not both, and keeps every property as an attribute column; the agent gets the columns with their types. Polygons are simplified as they are read, at a quarter of an H3 resolution-10 cell's edge (about 19 m; 133 m for a part of 1,000 km² or more), with rings that would cross themselves repaired, and the simplified file is what SQL reads. The report's drawn or uploaded area reads files the same way ([#585](https://github.com/SchmidtDSE/glen/issues/585)). Coordinates must be longitude and latitude (WGS84, EPSG:4326), as GeoJSON requires. A file in Web Mercator (EPSG:3857, which ArcGIS often exports) is converted in the browser; a file naming any other projection, or whose coordinates are out of longitude/latitude range, is refused with a message asking for a WGS84 export. Lines and larger data are out of scope by design; the error message points to `ingest_url`.
 
 #### Boundaries
 
