@@ -369,6 +369,8 @@ export function wireShapes(ctx, report, win = window) {
         ...(ctx.uploads?.open ? { upload: () => ctx.uploads.open() } : {}),
     });
     const onShow = () => report.shapeKinds.some(k => k.id === report.kind);
+    // an uploaded file's layer shows only the features the report keeps
+    if (ctx.map?.setFilter) report.onShapeFilter((layerId, filter) => ctx.map.setFilter(layerId, filter));
     let drawn = null;   // the row a drawing made, so clearing the drawing clears it
     const onDrawn = async () => {
         if (!onShow() || !ctx.draw?.getGeometries) return;
@@ -385,7 +387,7 @@ export function wireShapes(ctx, report, win = window) {
         if ((rec?.kind !== 'polygon' && rec?.kind !== 'point') || !rec.geojson?.features || !onShow()) return;
         const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('upload'));
         if (!k) return;
-        report.chooseShape(null, { features: rec.geojson.features, attributes: rec.attributes, kind: k.id, name: rec.displayName || (rec.kind === 'point' ? 'Uploaded points' : 'Uploaded area'), source: 'upload' });
+        report.chooseShape(null, { features: rec.geojson.features, attributes: rec.attributes, kind: k.id, name: rec.displayName || (rec.kind === 'point' ? 'Uploaded points' : 'Uploaded area'), source: 'upload', layerId: rec.layerId || null });
     };
     win.addEventListener('region-drawn', onDrawn);
     win.addEventListener('region-cleared', onCleared);

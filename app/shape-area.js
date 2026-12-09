@@ -270,6 +270,20 @@ export function filterText(filter) {
     return '';
 }
 
+/**
+ * The same filter as a MapLibre expression, so the upload's layer on the map
+ * shows the features the report keeps; null for no filter.
+ */
+export function filterExpression(filter) {
+    if (!filter?.column) return null;
+    const get = ['get', filter.column];
+    if (Array.isArray(filter.values)) return ['in', ['to-string', get], ['literal', filter.values.map(String)]];
+    const parts = [['==', ['typeof', get], 'number']];
+    if (isNum(filter.min)) parts.push(['>=', get, filter.min]);
+    if (isNum(filter.max)) parts.push(['<=', get, filter.max]);
+    return ['all', ...parts];
+}
+
 const sqlText = s => `'${String(s).replace(/'/g, "''")}'`;
 
 /**

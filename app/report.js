@@ -27,7 +27,7 @@
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen } from './params.js';
 import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
-import { shapeAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
+import { shapeAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, filterExpression, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
 import { renderCard, pickRow } from './report-cards.js';
 import { escapeHtml, fmt } from './chart-format.js';
 
@@ -55,6 +55,8 @@ export class Report {
         this.lists = new Map();
         this.shapeSources = {};       // { draw?: () => void, upload?: () => void }, from core/report.js
         this._shapeRun = 0;
+        this._shapeFilterFns = [];    // (layerId, MapLibre filter | null), for the upload's layer on the map
+        this._filteredLayer = null;
         this.current = null;
         this.kind = null;
         this.results = new Map();
@@ -593,7 +595,7 @@ export class Report {
      * @returns {Promise<Object|null>} the subject's row, or null when there
      *   is no area kind, no polygon, or a newer area replaced this one
      */
-    async chooseShape(geometries, { name = 'Drawn area', kind = null, source = 'reader', features = null, attributes = null } = {}) {
+    async chooseShape(geometries, { name = 'Drawn area', kind = null, source = 'reader', features = null, attributes = null, layerId = null } = {}) {
         const k = kind ? this.kindOf(kind) : this.shapeKinds[0];
         if (!k || !isShapePick(k.pick)) return null;
         const isPoly = g => g && (g.type === 'Polygon' || g.type === 'MultiPolygon');
@@ -607,6 +609,7 @@ export class Report {
             columns: Array.isArray(features) && attributes ? featureColumns(feats, attributes) : [],
             filter: null, groupBy: null,
             points: !feats.some(f => isPoly(f.geometry)),
+            layerId,
         };
         this._showShapeAttrs();
         return this._runShape(source);
@@ -640,6 +643,7 @@ export class Report {
             return null;
         }
         this._attrNote(null);
+        this._mapFilter(sh.layerId, sh.filter);
         const polys = kept.map(f => f.geometry);
         const run = ++this._shapeRun;
         if (this.kind !== k.id) this._selectKind(k.id);
@@ -670,6 +674,27 @@ export class Report {
         };
         this._setCurrent(row, source);
         return row;
+    }
+
+    /**
+     * Call `fn(layerId, filter)` to show an uploaded file's layer filtered as
+     * the report filters it: a MapLibre expression, or null for every feature.
+     */
+    onShapeFilter(fn) {
+        this._shapeFilterFns.push(fn);
+    }
+
+    _mapFilter(layerId, filter) {
+        const calls = [];
+        if (this._filteredLayer && this._filteredLayer !== layerId) calls.push([this._filteredLayer, null]);
+        const expr = layerId ? filterExpression(filter) : null;
+        if (layerId && (expr || this._filteredLayer === layerId)) calls.push([layerId, expr]);
+        this._filteredLayer = expr ? layerId : null;
+        for (const [id, f] of calls) {
+            for (const fn of this._shapeFilterFns) {
+                try { fn(id, f); } catch (err) { console.warn('[report] could not filter the upload on the map:', err?.message || err); }
+            }
+        }
     }
 
     _attrNote(text) {
@@ -785,6 +810,7 @@ export class Report {
         // an area chosen otherwise drops the last upload's columns
         if (this.shape && !(row.kind === this.shape.kind && row.shape)) {
             this.shape = null;
+            this._mapFilter(null, null);
             this._showShapeAttrs();
         }
         this.current = row;

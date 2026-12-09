@@ -939,6 +939,27 @@ describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
         expect(card.hidden).toBe(true);
     });
 
+    it('filters the upload\'s layer on the map as the report filters it, and clears it for another area', async () => {
+        const { report } = await make();
+        await report.start();
+        const calls = [];
+        report.onShapeFilter((id, f) => calls.push([id, f]));
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires', layerId: 'upload-a' });
+        expect(calls).toEqual([]);
+        await report.setShapeFilter({ column: 'treatment', values: ['Thin'] });
+        expect(calls.pop()).toEqual(['upload-a', ['in', ['to-string', ['get', 'treatment']], ['literal', ['Thin']]]]);
+        await report.setShapeFilter({ column: 'year', min: 2020 });
+        expect(calls.pop()).toEqual(['upload-a', ['all', ['==', ['typeof', ['get', 'year']], 'number'], ['>=', ['get', 'year'], 2020]]]);
+        // nothing passes: the map keeps what the report keeps
+        await report.setShapeFilter({ column: 'year', min: 3000 });
+        expect(calls).toEqual([]);
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires 2', layerId: 'upload-b' });
+        expect(calls.pop()).toEqual(['upload-a', null]);
+        await report.setShapeFilter({ column: 'treatment', values: ['Burn'] });
+        await report.chooseShape([SQUARE], { name: 'Drawn area' });
+        expect(calls.pop()).toEqual(['upload-b', null]);
+    });
+
     it('drops an upload\'s columns for a drawn area or another subject', async () => {
         const { report } = await make();
         await report.start();
