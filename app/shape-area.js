@@ -108,6 +108,30 @@ export function polygonAoi(geometries, label) {
 }
 
 /**
+ * AOI from points (an uploaded file of records): the res-10 cell under each
+ * point, once however many points share it. Same shape as polygonAoi.
+ */
+export function pointAoi(geometries, label) {
+    const rows = geometries.filter(g => g?.type === 'Point' && Array.isArray(g.coordinates))
+        .map(g => `(${Number(g.coordinates[1]).toFixed(6)}, ${Number(g.coordinates[0]).toFixed(6)})`);
+    const sql10 = `SELECT DISTINCT h3_cell_to_parent(c, 0) AS h0, h3_cell_to_parent(c, 8) AS h8, c AS h10 FROM (SELECT h3_latlng_to_cell(lat, lng, 10) AS c FROM (VALUES ${rows.join(', ')}) t(lat, lng))`;
+    return { key: `pts:${hash(rows.join())}`, label, sql10 };
+}
+
+const isPolygon = g => g && (g.type === 'Polygon' || g.type === 'MultiPolygon');
+
+/** Whether a geometry can be part of an area subject: a polygon or a point. */
+export const isShapeGeometry = g => isPolygon(g) || (g?.type === 'Point' && Array.isArray(g.coordinates));
+
+/**
+ * AOI from an upload's geometries, polygons or points (a file holds one or
+ * the other): polygonAoi or pointAoi.
+ */
+export function shapeAoi(geometries, label) {
+    return geometries.some(isPolygon) ? polygonAoi(geometries.filter(isPolygon), label) : pointAoi(geometries, label);
+}
+
+/**
  * Most cells compactAoi will list in a query, about 20 MB of SQL at 20 bytes
  * a cell; the query servers take request bodies up to 32 MB.
  */
@@ -251,7 +275,7 @@ const sqlText = s => `'${String(s).replace(/'/g, "''")}'`;
 /**
  * The cells of each group of features by a column's value, as SQL with h0,
  * h8, h10 and `grp` (the value as text): `{{SHAPE_GROUPS}}`. A cell under
- * features of two groups is in both. Features with no value are left out.
+ * features of two groups is in both. Features are polygons or points. Features with no value are left out.
  *
  * @returns {{sql: string, groups: string[]}|null} null when no feature has a value
  */
@@ -260,13 +284,13 @@ export function groupedAoi(features, column) {
     for (const f of features) {
         const k = valueKey(f?.properties?.[column]);
         const g = f?.geometry;
-        if (k === null || !g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) continue;
+        if (k === null || !isShapeGeometry(g)) continue;
         if (!by.has(k)) by.set(k, []);
         by.get(k).push(g);
     }
     if (!by.size) return null;
     const groups = [...by.keys()];
-    const parts = groups.map(k => `SELECT h0, h8, h10, ${sqlText(k)} AS grp FROM (${polygonAoi(by.get(k), k).sql10})`);
+    const parts = groups.map(k => `SELECT h0, h8, h10, ${sqlText(k)} AS grp FROM (${shapeAoi(by.get(k), k).sql10})`);
     return { sql: parts.join(' UNION ALL '), groups };
 }
 

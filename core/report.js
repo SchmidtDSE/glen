@@ -357,10 +357,9 @@ async function startTable(ctx, report, tableSpec, pane) {
 /**
  * A drawn or uploaded area as the subject (SchmidtDSE/glen#585): the picker's
  * Draw and Upload buttons start the draw and uploads plugins, and a polygon
- * drawn or uploaded while an area kind is on show becomes the subject, as
- * soon as the file is read: storing it is for the chat, and its failure does
- * not hold the report back. The
- * same region or file stays the chat's (`get_drawn_region`,
+ * drawn or uploaded, or a file of points uploaded, while an area kind is on
+ * show becomes the subject, as soon as the file is read: storing it is for
+ * the chat, and its failure does not hold the report back. The same region or file stays the chat's (`get_drawn_region`,
  * `get_uploaded_dataset`), so a question about it uses what the report shows.
  * @returns {() => void} removes the listeners
  */
@@ -383,10 +382,10 @@ export function wireShapes(ctx, report, win = window) {
     };
     const onUploaded = (e) => {
         const rec = e.detail;
-        if (rec?.kind !== 'polygon' || !rec.geojson?.features || !onShow()) return;
+        if ((rec?.kind !== 'polygon' && rec?.kind !== 'point') || !rec.geojson?.features || !onShow()) return;
         const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('upload'));
         if (!k) return;
-        report.chooseShape(null, { features: rec.geojson.features, attributes: rec.attributes, kind: k.id, name: rec.displayName || 'Uploaded area', source: 'upload' });
+        report.chooseShape(null, { features: rec.geojson.features, attributes: rec.attributes, kind: k.id, name: rec.displayName || (rec.kind === 'point' ? 'Uploaded points' : 'Uploaded area'), source: 'upload' });
     };
     win.addEventListener('region-drawn', onDrawn);
     win.addEventListener('region-cleared', onCleared);

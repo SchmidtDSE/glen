@@ -27,7 +27,7 @@
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen } from './params.js';
 import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
-import { polygonAoi, featureColumns, filterFeatures, filterText, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
+import { shapeAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
 import { renderCard, pickRow } from './report-cards.js';
 import { escapeHtml, fmt } from './chart-format.js';
 
@@ -585,9 +585,10 @@ export class Report {
      * polygons are filled with H3 cells once, and the cells listed compacted
      * when that is shorter SQL than the polygons, so every section reads the
      * same cells without filling again; the subject's `{{SHAPE}}` token is
-     * that SQL (h0, h8, h10). Polygons only, for now; points are a later kind.
+     * that SQL (h0, h8, h10). An uploaded file of points is a subject too:
+     * the cells under its points.
      *
-     * @param {Object[]} geometries - GeoJSON Polygon or MultiPolygon geometries
+     * @param {Object[]} geometries - drawn GeoJSON Polygon or MultiPolygon geometries
      * @param {{name?: string, kind?: string, source?: string}} [opts]
      * @returns {Promise<Object|null>} the subject's row, or null when there
      *   is no area kind, no polygon, or a newer area replaced this one
@@ -598,13 +599,14 @@ export class Report {
         const isPoly = g => g && (g.type === 'Polygon' || g.type === 'MultiPolygon');
         // an upload's features keep their columns, to filter and break down by
         const feats = Array.isArray(features)
-            ? features.filter(f => isPoly(f?.geometry))
+            ? features.filter(f => isShapeGeometry(f?.geometry))
             : (geometries || []).filter(isPoly).map(g => ({ type: 'Feature', properties: {}, geometry: g }));
         if (!feats.length) return null;
         this.shape = {
             kind: k.id, name: String(name), features: feats,
             columns: Array.isArray(features) && attributes ? featureColumns(feats, attributes) : [],
             filter: null, groupBy: null,
+            points: !feats.some(f => isPoly(f.geometry)),
         };
         this._showShapeAttrs();
         return this._runShape(source);
@@ -634,15 +636,15 @@ export class Report {
         const k = this.kindOf(sh.kind);
         const kept = filterFeatures(sh.features, sh.filter);
         if (!kept.length) {
-            this._attrNote('No feature passes this filter, so the report still shows the last area.');
+            this._attrNote(`No ${sh.points ? 'point' : 'feature'} passes this filter, so the report still shows the last area.`);
             return null;
         }
         this._attrNote(null);
         const polys = kept.map(f => f.geometry);
         const run = ++this._shapeRun;
         if (this.kind !== k.id) this._selectKind(k.id);
-        const aoi = polygonAoi(polys, sh.name);
-        this._shapeStatus('Finding the area\u2019s cells\u2026');
+        const aoi = shapeAoi(polys, sh.name);
+        this._shapeStatus(sh.points ? 'Finding the points\u2019 cells\u2026' : 'Finding the area\u2019s cells\u2026');
         const list = async (fn, fallback, what) => {
             try {
                 return (await fn()) || fallback;
@@ -711,7 +713,7 @@ export class Report {
             box.appendChild(l);
             return sel;
         };
-        const fsel = select('report-attr-filter', 'Only features where', 'every feature', cols.map(c => c.name), col);
+        const fsel = select('report-attr-filter', sh.points ? 'Only points where' : 'Only features where', sh.points ? 'every point' : 'every feature', cols.map(c => c.name), col);
         fsel.addEventListener('change', () => {
             this._showShapeAttrs(fsel.value);
             if (!fsel.value && sh.filter) this.setShapeFilter(null);

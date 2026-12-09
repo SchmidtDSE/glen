@@ -977,7 +977,7 @@ describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
         expect(draw).toHaveBeenCalled();
     });
 
-    it('takes a drawing or a polygon upload as the subject while the area kind is on show', async () => {
+    it('takes a drawing or an upload as the subject while the area kind is on show', async () => {
         const { report } = await make();
         await report.start();
         const win = new EventTarget();
@@ -999,11 +999,41 @@ describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
         await vi.waitFor(() => expect(report.current.name).toBe('Drawn area'));
         win.dispatchEvent(new CustomEvent('region-cleared'));
         expect(report.current.kind).toBe('region');
-        // a point upload is not an area
+        // a file of points is a subject too; one with no points is not
         report.setKind('area');
         win.dispatchEvent(new CustomEvent('geojson-read', { detail: { kind: 'point', geojson: { features: [] } } }));
         await new Promise(r => setTimeout(r, 0));
         expect(report.current.kind).toBe('region');
+        win.dispatchEvent(new CustomEvent('geojson-read', { detail: { kind: 'point', geojson: { features: [pt(-120, 37, {})] } } }));
+        await vi.waitFor(() => expect(report.current).toMatchObject({ kind: 'area', name: 'Uploaded points' }));
         off();
+    });
+
+    const pt = (x, y, props) => ({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [x, y] } });
+
+    it('takes an upload of points as the cells they fall in, with their columns to filter and break down by', async () => {
+        const { report, query } = await make({ compact: Array.from({ length: 200 }, (_, i) => ({ c: String(617733120275513343n + BigInt(i)) })) });
+        await report.start();
+        const pts = [
+            pt(-120.5, 37.25, { species: 'Rana draytonii', n: 3 }),
+            pt(-120.4, 37.3, { species: 'Rana draytonii', n: 1 }),
+            pt(-119.9, 36.8, { species: 'Ambystoma californiense', n: 2 }),
+        ];
+        const row = await report.chooseShape(null, { features: pts, attributes: [{ name: 'species', type: 'string' }, { name: 'n', type: 'number' }], name: 'frogs' });
+        expect(row).toMatchObject({ kind: 'area', name: 'frogs', xmin: -120.5, xmax: -119.9, ymin: 36.8, ymax: 37.3 });
+        expect(row.id).toMatch(/^pts:/);
+        const shape = report.tokens().SHAPE;
+        expect(shape).toMatch(/h3_latlng_to_cell\(lat, lng, 10\)/);
+        expect(shape).toMatch(/\(37\.250000, -120\.500000\)/);
+        expect(shape).not.toMatch(/h3_polygon_wkt_to_cells/);
+        expect(pane.querySelector('.report-attr-filter span').textContent).toBe('Only points where');
+        await report.setShapeFilter({ column: 'species', values: ['Ambystoma californiense'] });
+        expect(report.current.name).toBe('frogs (species: Ambystoma californiense)');
+        expect(report.tokens().SHAPE).not.toMatch(/-120\.500000/);
+        await report.setShapeFilter(null);
+        await report.setShapeGroupBy('species');
+        expect(report.current.group_by).toBe('species');
+        const grouped = query.mock.calls.map(c => c[0]).find(s => /GROUP BY grp/.test(s));
+        expect(grouped).toMatch(/'Rana draytonii' AS grp FROM \(SELECT DISTINCT .*h3_latlng_to_cell/);
     });
 });
