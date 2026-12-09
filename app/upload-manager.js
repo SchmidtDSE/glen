@@ -320,25 +320,31 @@ export class UploadManager {
         const { text, geojson: parsed } = r;
         const v = r;
 
-        this._setStatus(`${this.store.verb} "${file.name}"…`);
         const hash = await contentHash(text);
-        let stored;
-        try {
-            stored = await this.store.put({ text, hash });
-        } catch (err) {
-            return this._fail(`Upload failed: ${err.message}`);
-        }
-        const { url } = stored;
-
         const displayName = file.name.replace(/\.(geo)?json$/i, '') || 'Uploaded layer';
         const bounds = computeBounds(parsed);
         const propertyKeys = pickTooltipFields(v.features);
 
+        // Drawn and handed to the page before it is stored: the map and the
+        // report's uploaded area need only the features, so a store that
+        // fails costs the chat its copy and nothing else (SchmidtDSE/glen#585).
         const added = this.mapManager.addUploadedLayer({
             id: hash, geojson: parsed, displayName, tooltipFields: propertyKeys, bounds,
             geometryKind: v.kind,
         });
         if (!added.success) return this._fail(added.error || 'Could not add layer to map.');
+        window.dispatchEvent(new CustomEvent('geojson-read', {
+            detail: { id: hash, displayName, kind: v.kind, geojson: parsed, attributes: r.attributes, layerId: added.layer_id },
+        }));
+
+        this._setStatus(`${this.store.verb} "${file.name}"…`);
+        let stored;
+        try {
+            stored = await this.store.put({ text, hash });
+        } catch (err) {
+            return this._fail(`"${displayName}" is on the map, but the chat cannot read it: upload failed (${err.message}).`);
+        }
+        const { url } = stored;
 
         const record = {
             url, layerId: added.layer_id, displayName,
@@ -347,8 +353,6 @@ export class UploadManager {
             propertyKeys, featureCount: v.features.length,
             attributes: r.attributes,
         };
-        // The features as read, for the report's uploaded area; not shown to the agent.
-        Object.defineProperty(record, 'geojson', { value: parsed, enumerable: false });
         if (stored.columns) record.columns = stored.columns;
         if (v.kind === 'point') record.sqlSource = pointHexSql(url, allPropertyKeys(v.features));
         // Keep one record per url (idempotent re-upload).

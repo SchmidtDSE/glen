@@ -905,14 +905,13 @@ describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
         };
         const off = wireShapes(ctx, report, win);
         // not on show: an upload stays the chat's only
-        const rec = { kind: 'polygon', displayName: 'parcels' };
-        Object.defineProperty(rec, 'geojson', { value: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { owner: 'BLM' }, geometry: SQUARE }] } });
-        win.dispatchEvent(new CustomEvent('geojson-uploaded', { detail: rec }));
+        const rec = { kind: 'polygon', displayName: 'parcels', geojson: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { owner: 'BLM' }, geometry: SQUARE }] } };
+        win.dispatchEvent(new CustomEvent('geojson-read', { detail: rec }));
         await new Promise(r => setTimeout(r, 0));
         expect(report.current.kind).toBe('region');
 
         report.setKind('area');
-        win.dispatchEvent(new CustomEvent('geojson-uploaded', { detail: rec }));
+        win.dispatchEvent(new CustomEvent('geojson-read', { detail: rec }));
         await vi.waitFor(() => expect(report.current).toMatchObject({ kind: 'area', name: 'parcels' }));
         win.dispatchEvent(new CustomEvent('region-drawn'));
         await vi.waitFor(() => expect(report.current.name).toBe('Drawn area'));
@@ -920,7 +919,7 @@ describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
         expect(report.current.kind).toBe('region');
         // a point upload is not an area
         report.setKind('area');
-        win.dispatchEvent(new CustomEvent('geojson-uploaded', { detail: { kind: 'point', geojson: {} } }));
+        win.dispatchEvent(new CustomEvent('geojson-read', { detail: { kind: 'point', geojson: { features: [] } } }));
         await new Promise(r => setTimeout(r, 0));
         expect(report.current.kind).toBe('region');
         off();

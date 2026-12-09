@@ -2460,6 +2460,7 @@ body.theme-dark .app-header-logo--dark {
 .report-number-area,
 .report-number-detail {
     font-size: 12px;
+    overflow-wrap: anywhere;   /* an uploaded file's name has no spaces */
     color: var(--text-2);
 }
 .report-number-ref {

@@ -339,4 +339,28 @@ describe('UploadManager.handleFile', () => {
         expect(r.success).toBe(false);
         expect(errors).toEqual(['Could not add the file: Invalid LngLat latitude value']);
     });
+
+    it('draws the file and hands it to the page when storing it fails (SchmidtDSE/glen#585)', async () => {
+        const target = new EventTarget();
+        vi.stubGlobal('window', target);
+        const read = [], errors = [], uploaded = [];
+        target.addEventListener('geojson-read', (e) => read.push(e.detail));
+        target.addEventListener('geojson-upload-error', (e) => errors.push(e.detail.message));
+        target.addEventListener('geojson-uploaded', (e) => uploaded.push(e.detail));
+        const add = vi.fn(() => ({ success: true, layer_id: 'up-1' }));
+        const store = { verb: 'Uploading', put: async () => { throw new Error('HTTP 403'); } };
+        const m = new UploadManager({ map: {}, addUploadedLayer: add }, {}, { store });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const r = await m.handleFile(file({ type: 'FeatureCollection', features: [poly(SQUARE, { owner: 'BLM' })] }, 'parcels.geojson'));
+        warn.mockRestore();
+        vi.unstubAllGlobals();
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(read).toHaveLength(1);
+        expect(read[0]).toMatchObject({ displayName: 'parcels', kind: 'polygon', attributes: [{ name: 'owner', type: 'string' }] });
+        expect(read[0].geojson.features[0].properties).toEqual({ owner: 'BLM' });
+        expect(r.success).toBe(false);
+        expect(errors[0]).toMatch(/"parcels" is on the map, but the chat cannot read it: upload failed \(HTTP 403\)/);
+        expect(uploaded).toHaveLength(0);
+        expect(m.getUploads()).toHaveLength(0);
+    });
 });
