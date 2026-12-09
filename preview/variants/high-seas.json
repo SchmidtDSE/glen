@@ -18,7 +18,7 @@
     "mode": "solid",
     "title": "High Seas Explorer",
     "partner": {
-      "src": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@cc27e2793442617d9fe400b0f1efcb78601f69c3/bosl-logo.svg",
+      "src": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@65b7b37aa1232b66e84d47a66b8502ecac38398f/bosl-logo.svg",
       "alt": "Benioff Ocean Science Laboratory",
       "href": "https://bosl.ucsb.edu/"
     },
@@ -280,18 +280,20 @@
       ]
     },
     {
-      "collection_id": "ebsa-2023",
-      "collection_url": "https://s3-west.nrp-nautilus.io/public-high-seas/ebsa-2023/stac-collection.json",
+      "collection_id": "ebsa-2023-high-seas",
+      "collection_url": "https://s3-west.nrp-nautilus.io/public-high-seas/ebsa-2023-high-seas/collection.json",
       "assets": [
         {
-          "id": "ebsa-2023-pmtiles",
-          "display_name": "Significant Marine Areas (EBSAs)",
+          "id": "ebsa-2023-high-seas-pmtiles",
+          "display_name": "Significant Marine Areas (EBSAs) in the high seas",
           "group": "Designated Areas",
           "visible": true,
           "tooltip_fields": [
             "NAME",
             "Workshop",
-            "GLOBAL_ID"
+            "GLOBAL_ID",
+            "area_km2",
+            "high_seas_share"
           ]
         }
       ]
@@ -1697,11 +1699,11 @@
       "map",
       "search"
     ],
-    "list": "WITH c AS (SELECT DISTINCT GLOBAL_ID AS id, NAME AS name, h5 FROM read_parquet('s3://public-high-seas/ebsa-2023/hex/h0=*/data_0.parquet')), p AS (SELECT id, name, h3_cell_to_lng(h5) AS x, h3_cell_to_lat(h5) AS y FROM c), g AS (SELECT id, ANY_VALUE(name) AS name, MIN(x) AS ax0, MAX(x) AS ax1, MIN((x + 360) % 360) AS sx0, MAX((x + 360) % 360) AS sx1, GREATEST(MIN(y) - 0.3, -85) AS ymin, LEAST(MAX(y) + 0.3, 85) AS ymax FROM p GROUP BY id) SELECT id, name, CASE WHEN sx1 - sx0 < ax1 - ax0 THEN (CASE WHEN sx0 > 180 THEN sx0 - 360 ELSE sx0 END) ELSE ax0 END - 0.3 AS xmin, ymin, CASE WHEN sx1 - sx0 < ax1 - ax0 THEN (CASE WHEN sx1 > 180 THEN sx1 - 360 ELSE sx1 END) ELSE ax1 END + 0.3 AS xmax, ymax FROM g ORDER BY name",
-    "cells": "SELECT DISTINCT h0, h8 FROM read_parquet('s3://public-high-seas/ebsa-2023/hex/h0=*/data_0.parquet') WHERE GLOBAL_ID = '{{ID}}'",
+    "list": "WITH c AS (SELECT DISTINCT GLOBAL_ID AS id, NAME AS name, h5 FROM read_parquet('s3://public-high-seas/ebsa-2023-high-seas/hex/h0=*/data_0.parquet')), p AS (SELECT id, name, h3_cell_to_lng(h5) AS x, h3_cell_to_lat(h5) AS y FROM c), g AS (SELECT id, ANY_VALUE(name) AS name, MIN(x) AS ax0, MAX(x) AS ax1, MIN((x + 360) % 360) AS sx0, MAX((x + 360) % 360) AS sx1, GREATEST(MIN(y) - 0.3, -85) AS ymin, LEAST(MAX(y) + 0.3, 85) AS ymax FROM p GROUP BY id) SELECT id, name, CASE WHEN sx1 - sx0 < ax1 - ax0 THEN (CASE WHEN sx0 > 180 THEN sx0 - 360 ELSE sx0 END) ELSE ax0 END - 0.3 AS xmin, ymin, CASE WHEN sx1 - sx0 < ax1 - ax0 THEN (CASE WHEN sx1 > 180 THEN sx1 - 360 ELSE sx1 END) ELSE ax1 END + 0.3 AS xmax, ymax FROM g ORDER BY name",
+    "cells": "SELECT DISTINCT h0, h8 FROM read_parquet('s3://public-high-seas/ebsa-2023-high-seas/hex/h0=*/data_0.parquet') WHERE GLOBAL_ID = '{{ID}}'",
     "boundary": {
-      "url": "https://s3-west.nrp-nautilus.io/public-high-seas/ebsa-2023.pmtiles",
-      "source_layer": "ebsa-2023",
+      "url": "https://s3-west.nrp-nautilus.io/public-high-seas/ebsa-2023-high-seas.pmtiles",
+      "source_layer": "ebsa-2023-high-seas",
       "id_prop": "GLOBAL_ID",
       "style": {
         "selected_width": 1.6,
@@ -1717,19 +1719,19 @@
       "cards": [
         {
           "type": "text",
-          "html": "<p>Click an EBSA on the map to see how it compares with every other Ecologically or Biologically Significant Marine Area. Each pillar shows the EBSA's variables and where it ranks among all 336 EBSAs.</p><p class=\"tile-note\"><strong>Provisional.</strong> The pillars loosely follow the BBNJ Agreement's Annex I indicative criteria. Which variables belong to each pillar, and how they are scored, has not been decided. Scores are mid-rank percentiles (0–100, higher is better for the pillar); a pillar score is the mean of its variables' percentiles.</p><p class=\"tile-note\">EBSAs are scientific descriptions under the Convention on Biological Diversity. They carry no legal protection.</p>"
+          "html": "<p>Click an EBSA on the map to see how its high seas part compares with the others. The map shows the 73 Ecologically or Biologically Significant Marine Areas that reach beyond every EEZ, each clipped to the high seas, and every pillar is scored on that part alone. Each pillar shows the EBSA's variables and where it ranks among the 73.</p><p class=\"tile-note\"><strong>Provisional.</strong> The pillars loosely follow the BBNJ Agreement's Annex I indicative criteria. Which variables belong to each pillar, and how they are scored, has not been decided. Scores are mid-rank percentiles (0–100, higher is better for the pillar); a pillar score is the mean of its variables' percentiles.</p><p class=\"tile-note\">EBSAs are scientific descriptions under the Convention on Biological Diversity. They carry no legal protection.</p>"
         }
       ]
     },
     {
       "id": "jurisdiction",
-      "label": "Jurisdiction",
+      "label": "High seas part",
       "color": "#4fa3d9",
-      "blurb": "How much of the EBSA lies on the high seas, beyond national jurisdiction, and whose waters hold the rest.",
-      "method": "The EBSA's H3 res-6 cells (about 36 km² each, from the res-8 hex) joined to EEZ v12 (Marine Regions). A cell in an EEZ takes the EEZ's primary sovereign (ISO_SOV1); joint regimes and overlapping claims count for the first-listed sovereign only. A cell in no EEZ counts as high seas when it lies within two res-4 rings of the World High Seas v2 mask, or north of 86°N, where the res-4 mask has a gap at the pole. The rest is shown as 'Outside any EEZ': land, estuaries and inland seas such as the Caspian, which EEZ v12 does not cover. A cell on an EEZ boundary counts for the EEZ.",
+      "blurb": "The part of the EBSA beyond every EEZ, which is the area this explorer scores.",
+      "method": "Each EBSA in the 2023 global set (collection ebsa-2023) is clipped to the IHO high seas polygon (Flanders Marine Institute, World High Seas v2), in collection ebsa-2023-high-seas. The 73 sites that reach the high seas are kept; the other 263 lie wholly in national waters and are not in this explorer. The high seas share of the whole site is measured on H3 resolution 8 cells.",
       "queries": {
         "jurisdiction": {
-          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@cc27e2793442617d9fe400b0f1efcb78601f69c3/explorer/config/themes/jurisdiction/jurisdiction-all.sql",
+          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@65b7b37aa1232b66e84d47a66b8502ecac38398f/explorer/config/themes/jurisdiction/jurisdiction-all.sql",
           "peers": true
         }
       },
@@ -1737,34 +1739,26 @@
         {
           "type": "number",
           "query": "jurisdiction",
-          "field": "abnj_share",
-          "label": "Area on the high seas",
-          "format": "pct",
-          "note": "This is the part of the EBSA beyond every EEZ, where an area-based management tool under the BBNJ Agreement could apply."
+          "field": "area_km2",
+          "label": "High seas area",
+          "format": "km2",
+          "note": "The area of the EBSA's high seas part, measured on the WGS 84 ellipsoid from the clipped polygon. Every pillar is scored on this part only."
         },
         {
           "type": "number",
           "query": "jurisdiction",
-          "field": "ebsa_km2",
-          "label": "EBSA area",
-          "format": "km2",
-          "note": "The area is the sum of the EBSA's res-6 cells."
+          "field": "high_seas_share",
+          "label": "Share of the whole EBSA in the high seas",
+          "format": "pct",
+          "note": "A low share means the scored part is a sliver of a site that lies mostly in national waters."
         },
         {
-          "type": "bar",
+          "type": "number",
           "query": "jurisdiction",
-          "title": "Share of the EBSA by zone",
-          "subtitle": "Each cell in an EEZ counts for that EEZ's sovereign state, so overseas territories count for their sovereign.",
-          "category": "zone",
-          "format": "pct",
-          "domain_max": 1,
-          "series": [
-            {
-              "field": "share",
-              "label": "Share of EBSA area",
-              "color": "#4fa3d9"
-            }
-          ]
+          "field": "site_km2",
+          "label": "Whole EBSA area",
+          "format": "km2",
+          "note": "The area of the whole site, including any part in national waters, from the CBD's equal-area (Mollweide) figure."
         }
       ]
     },
@@ -1776,7 +1770,7 @@
       "method": "Threatened species richness is the area-weighted mean IUCN 2025 count of Vulnerable, Endangered and Critically Endangered species over the EBSA's cells. The mapped groups are amphibians, birds, mammals, reptiles and freshwater fish, so at sea it counts seabirds and marine mammals, not marine fish or invertebrates. Important Marine Megafauna Areas (IMMegAs; MegaMove, Sequeira et al. 2025) are the 1° cells used by tracked megafauna as migratory corridors or residence areas; the share is of the EBSA's area, and the group count is how many of the eight taxon groups (birds, cetaceans, fishes, penguins, polar bears, seals, sirenians, turtles) have an IMMegA in the EBSA. Tracking effort is uneven, so a missing IMMegA is not proof of absence. Scores are mid-rank percentiles (0–100) among the EBSAs with data, with direction applied so higher is better for the pillar; tied values share the midpoint of their rank range. The pillar score is the plain mean of the variable percentiles. All of this is provisional.",
       "queries": {
         "biodiversity": {
-          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@cc27e2793442617d9fe400b0f1efcb78601f69c3/explorer/config/themes/biodiversity/biodiversity-all.sql",
+          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@65b7b37aa1232b66e84d47a66b8502ecac38398f/explorer/config/themes/biodiversity/biodiversity-all.sql",
           "peers": true
         }
       },
@@ -1832,7 +1826,7 @@
       "method": "Feature shares are the area of the EBSA's res-6 cells that carry the named feature types in the global seafloor geomorphology map (Harris et al. 2014), divided by the EBSA's area. Feature layers overlap, so each cell is counted once. Active vents are InterRidge v3.4 vent fields marked active (confirmed or inferred). Most EBSAs have no vent and no trench; those ties share the midpoint of their rank range. These features stand for uniqueness, rarity and fragility (BBNJ Annex I criteria a, b and g) only loosely. Scores are mid-rank percentiles (0–100) among the EBSAs with data, with direction applied so higher is better for the pillar; tied values share the midpoint of their rank range. The pillar score is the plain mean of the variable percentiles. All of this is provisional.",
       "queries": {
         "seafloor": {
-          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@cc27e2793442617d9fe400b0f1efcb78601f69c3/explorer/config/themes/seafloor/seafloor-all.sql",
+          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@65b7b37aa1232b66e84d47a66b8502ecac38398f/explorer/config/themes/seafloor/seafloor-all.sql",
           "peers": true
         }
       },
@@ -1888,7 +1882,7 @@
       "method": "Phytoplankton carbon is the Bio-ORACLE v3 depth-mean for the 2000–2020 baseline, in mmol per m³. Carbon flux to the seafloor is the NEMO-MEDUSA decadal mean for 2006–2015, in mmol C per m² per day. Both are area-weighted means over the EBSA's res-6 cells. Both are strongly skewed, so the strip uses a log scale; the percentile is unaffected. Scores are mid-rank percentiles (0–100) among the EBSAs with data, with direction applied so higher is better for the pillar; tied values share the midpoint of their rank range. The pillar score is the plain mean of the variable percentiles. All of this is provisional.",
       "queries": {
         "productivity": {
-          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@cc27e2793442617d9fe400b0f1efcb78601f69c3/explorer/config/themes/productivity/productivity-all.sql",
+          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@65b7b37aa1232b66e84d47a66b8502ecac38398f/explorer/config/themes/productivity/productivity-all.sql",
           "peers": true
         }
       },
@@ -1944,7 +1938,7 @@
       "method": "Fishing effort is Global Fishing Watch apparent fishing hours for 2024, all gears, per 1,000 km² of the EBSA. Vessel density is the IMF / World Bank global AIS layer, total positions from January 2015 to February 2021 per km²; it stops near ±85°, so polar cells have no value. Both are AIS-based and miss vessels that do not broadcast. The direction is reversed for scoring: the EBSA with the least pressure scores 100. Use the scoring panel to reverse it if pressure should count towards priority instead. Scores are mid-rank percentiles (0–100) among the EBSAs with data, with direction applied so higher is better for the pillar; tied values share the midpoint of their rank range. The pillar score is the plain mean of the variable percentiles. All of this is provisional.",
       "queries": {
         "pressures": {
-          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@cc27e2793442617d9fe400b0f1efcb78601f69c3/explorer/config/themes/pressures/pressures-all.sql",
+          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@65b7b37aa1232b66e84d47a66b8502ecac38398f/explorer/config/themes/pressures/pressures-all.sql",
           "peers": true
         }
       },
@@ -2000,7 +1994,7 @@
       "method": "Shares are the area of the EBSA's res-6 cells that touch a marine or coastal protected area in the WDPA (status other than Proposed), a fully no-take protected area (NO_TAKE = All), or an FAO bottom-fishing closure for vulnerable marine ecosystems, divided by the EBSA's area. A cell counts if any part of it is covered, so shares are upper bounds for small sites. More existing protection scores higher (BBNJ Annex I criterion v). For a gap analysis, reverse the pillar's variables in the scoring panel. Scores are mid-rank percentiles (0–100) among the EBSAs with data, with direction applied so higher is better for the pillar; tied values share the midpoint of their rank range. The pillar score is the plain mean of the variable percentiles. All of this is provisional.",
       "queries": {
         "protection": {
-          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@cc27e2793442617d9fe400b0f1efcb78601f69c3/explorer/config/themes/protection/protection-all.sql",
+          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/bosl-high-seas@65b7b37aa1232b66e84d47a66b8502ecac38398f/explorer/config/themes/protection/protection-all.sql",
           "peers": true
         }
       },
@@ -2051,7 +2045,7 @@
   ],
   "table": {
     "title": "Ranks by EBSA",
-    "intro": "<p>Every EBSA ranked by its overall score. Click a name to see it on the map, or an EBSA on the map to find its row. Adjust the scoring below to see how the ranking changes. Methods are in the <a href=\"https://github.com/boettiger-lab/bosl-high-seas/tree/main/explorer\" target=\"_blank\" rel=\"noopener\">explorer README</a>.</p>",
+    "intro": "<p>The high seas part of every EBSA ranked by its overall score. Click a name to see it on the map, or an EBSA on the map to find its row. Adjust the scoring below to see how the ranking changes. Methods are in the <a href=\"https://github.com/boettiger-lab/bosl-high-seas/tree/main/explorer\" target=\"_blank\" rel=\"noopener\">explorer README</a>.</p>",
     "sections": [
       "biodiversity",
       "seafloor",
@@ -2073,16 +2067,7 @@
         "#6a00a8"
       ]
     },
-    "open": true,
-    "scope": {
-      "section": "jurisdiction",
-      "field": "abnj_share",
-      "min": 0.5,
-      "label": "High seas",
-      "all_label": "All EBSAs",
-      "column": "High seas share",
-      "note": "The high seas view keeps the EBSAs with half or more of their area beyond national jurisdiction, and recomputes the percentiles among those EBSAs only."
-    }
+    "open": true
   },
   "tabs": {
     "table": "Ranking"
