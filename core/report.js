@@ -386,7 +386,7 @@ export function wireShapes(ctx, report, win = window) {
         if (rec?.kind !== 'polygon' || !rec.geojson?.features || !onShow()) return;
         const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('upload'));
         if (!k) return;
-        report.chooseShape(rec.geojson.features.map(f => f.geometry), { kind: k.id, name: rec.displayName || 'Uploaded area', source: 'upload' });
+        report.chooseShape(null, { features: rec.geojson.features, attributes: rec.attributes, kind: k.id, name: rec.displayName || 'Uploaded area', source: 'upload' });
     };
     win.addEventListener('region-drawn', onDrawn);
     win.addEventListener('region-cleared', onCleared);

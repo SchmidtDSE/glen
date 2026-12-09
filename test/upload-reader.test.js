@@ -3,7 +3,7 @@ import {
     readUpload, readUploadFile, attributeColumns, simplifyPolygon, toleranceForRes,
     vertexCount, uploadNote, toLonLat, READER_DEFAULTS,
 } from '../app/upload-reader.js';
-import { polygonAoi, compactAoi, listBeatsFill, MAX_COMPACT_CELLS } from '../app/shape-area.js';
+import { polygonAoi, compactAoi, listBeatsFill, MAX_COMPACT_CELLS, featureColumns, filterFeatures, filterText, groupedAoi, compactGroups, MAX_GROUPS } from '../app/shape-area.js';
 
 const R = 6378137;
 const merc = ([lon, lat]) => [lon * Math.PI / 180 * R, Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * R];
@@ -194,5 +194,54 @@ describe('a drawn or uploaded area as cells', () => {
         expect(listBeatsFill(7111, 142e3, 401e3)).toBe(true);
         expect(listBeatsFill(464, 9e3, 600)).toBe(false);
         expect(listBeatsFill(MAX_COMPACT_CELLS + 1, 1, 2)).toBe(false);
+    });
+});
+
+describe('an upload\'s columns (SchmidtDSE/glen#585)', () => {
+    const sq = (x, props) => ({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: [[[x, 37], [x + 0.1, 37], [x + 0.1, 37.1], [x, 37.1], [x, 37]]] } });
+    const feats = [
+        sq(-120, { year: 2019, kind: 'Burn', name: 'A', ok: true, tags: [1] }),
+        sq(-119, { year: 2021, kind: "O'Neil", name: 'B', ok: false, tags: [2] }),
+        sq(-118, { year: 2023, kind: 'Burn', name: 'C', ok: true, tags: [3] }),
+        sq(-117, { year: null, kind: '', name: 'D' }),
+    ];
+    const attrs = [{ name: 'year', type: 'number' }, { name: 'kind', type: 'string' }, { name: 'name', type: 'string' },
+        { name: 'ok', type: 'boolean' }, { name: 'tags', type: 'json' }];
+
+    it('offers columns to filter and break down by, but not ids, lists or a single value', () => {
+        const cols = featureColumns(feats, attrs);
+        expect(cols.map(c => c.name)).toEqual(['year', 'kind', 'ok']);
+        expect(cols[0]).toMatchObject({ type: 'number', min: 2019, max: 2023, values: ['2019', '2021', '2023'], groups: true });
+        expect(cols[1]).toMatchObject({ values: ['Burn', "O'Neil"], groups: true });
+        expect(cols[2].values).toEqual(['false', 'true']);
+        const many = Array.from({ length: MAX_GROUPS + 1 }, (_, i) => sq(i, { year: 2000 + i, zone: `z${i % 2}` }));
+        const [year, zone] = featureColumns(many, [{ name: 'year', type: 'number' }, { name: 'zone', type: 'string' }]);
+        expect(year.groups).toBe(false);
+        expect(zone.groups).toBe(true);
+    });
+
+    it('filters by values or a range, and says so in words', () => {
+        expect(filterFeatures(feats, { column: 'kind', values: ['Burn'] }).map(f => f.properties.name)).toEqual(['A', 'C']);
+        expect(filterFeatures(feats, { column: 'ok', values: ['true'] })).toHaveLength(2);
+        expect(filterFeatures(feats, { column: 'year', min: 2020 }).map(f => f.properties.name)).toEqual(['B', 'C']);
+        expect(filterFeatures(feats, { column: 'year', min: 2020, max: 2022 })).toHaveLength(1);
+        expect(filterFeatures(feats, null)).toBe(feats);
+        expect(filterText({ column: 'year', min: 2020, max: 2022 })).toBe('year 2020–2022');
+        expect(filterText({ column: 'year', max: 2022 })).toBe('year ≤ 2022');
+        expect(filterText({ column: 'k', values: ['a', 'b', 'c', 'd', 'e'] })).toBe('k: a, b, c and 2 more');
+    });
+
+    it('gives each group its cells, quoting values, and lists them compacted in one query', async () => {
+        const g = groupedAoi(feats, 'kind');
+        expect(g.groups).toEqual(['Burn', "O'Neil"]);
+        expect(g.sql).toMatch(/'O''Neil' AS grp/);
+        expect(g.sql.split('UNION ALL').length).toBeGreaterThanOrEqual(2);
+        expect(groupedAoi(feats, 'nothing')).toBeNull();
+        const calls = [];
+        const out = await compactGroups(async (sql) => { calls.push(sql); return [{ grp: 'Burn', c: '617733120275513343' }, { grp: "O'Neil", c: '617733120275513344' }]; }, g);
+        expect(calls).toHaveLength(1);
+        expect(out).toMatch(/VALUES \('Burn', \[617733120275513343\]::UBIGINT\[\]\), \('O''Neil', \[617733120275513344\]::UBIGINT\[\]\)/);
+        expect(out).toMatch(/AS h10, grp FROM/);
+        await expect(compactGroups(async () => [{ grp: 'x', c: '1; DROP' }], g)).rejects.toThrow(/not an H3 index/);
     });
 });

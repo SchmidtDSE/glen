@@ -2311,6 +2311,35 @@ body.theme-dark .app-header-logo--dark {
     display: none;
 }
 
+/* An uploaded area's columns: a filter on one and a breakdown by one
+   (SchmidtDSE/glen#585). */
+.report-shape-attrs {
+    display: grid;
+    gap: 6px;
+    margin: 0 0 8px;
+    font-size: 12.5px;
+    color: var(--text-2);
+}
+.report-shape-attrs[hidden],
+.report-attr-note[hidden] { display: none; }
+.report-attr { display: flex; align-items: center; gap: 8px; }
+.report-attr > span { flex: 0 0 auto; font-weight: 600; }
+.report-attr select,
+.report-attr-values input[type=number] {
+    font: inherit;
+    color: var(--text);
+    background: var(--card-bg);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    padding: 3px 6px;
+    min-width: 0;
+}
+.report-attr select { flex: 1 1 auto; }
+.report-attr-values { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-left: 12px; }
+.report-attr-values label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: var(--text); }
+.report-attr-values input[type=number] { width: 7em; }
+.report-attr-note { margin: 0; color: var(--text-3); }
+
 .report-picker-input {
     width: 100%;
     box-sizing: border-box;

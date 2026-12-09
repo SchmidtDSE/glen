@@ -11502,7 +11502,8 @@
    "method": "Land area is California's 30x30 ecoregion land grid (resolution-10 H3 cells, about 3.7 acres each), the same definition of California the 30x30 program uses; a region's land is the grid cells inside it. Each cell's conservation status is its share in GAP 1–2 and GAP 3–4 from the 2025 30x30 Conserved Areas inventory; because a conserved-area unit's GAP percentages are not mapped within the unit, the unit's split is applied evenly across it — the report's 'proportional estimate'. Land outside every conserved-area unit is non-conserved. Statewide this reproduces the report's 26.1% / 25.5% / 48.4% to within 0.2 points.",
    "queries": {
     "protection": "-- Land characterization: share of the area's California land in 30x30\n-- Conservation Areas (GAP 1-2), other conserved or public land (GAP 3-4),\n-- and land outside any conserved-area unit. Res-10 land grid, area-weighted.\n-- With a manager selected, GAP 1-2 and GAP 3-4 count only that manager's\n-- units, and other managers' conserved land is `other`.\nWITH land AS MATERIALIZED ({{LAND}}),\ns AS (\n  SELECT SUM(area_km2) AS land_km2,\n         SUM(area_km2 * w12) AS gap12_km2,\n         SUM(area_km2 * w34) AS gap34_km2,\n         SUM(area_km2 * wc) AS conserved_km2\n  FROM land\n)\nSELECT land_km2 * 247.105 AS land_acres,\n       gap12_km2 * 247.105 AS gap12_acres,\n       gap34_km2 * 247.105 AS gap34_acres,\n       (conserved_km2 - gap12_km2 - gap34_km2) * 247.105 AS other_acres,\n       (land_km2 - conserved_km2) * 247.105 AS none_acres,\n       gap12_km2 / land_km2 AS frac_gap12,\n       gap34_km2 / land_km2 AS frac_gap34,\n       (conserved_km2 - gap12_km2 - gap34_km2) / land_km2 AS frac_other,\n       1 - conserved_km2 / land_km2 AS frac_none,\n       -- with a manager selected: the manager's land as a share of the area,\n       -- and the split of that land between 30x30 and GAP 3-4\n       (gap12_km2 + gap34_km2) * 247.105 AS own_acres,\n       (gap12_km2 + gap34_km2) / land_km2 AS frac_own,\n       gap12_km2 / NULLIF(gap12_km2 + gap34_km2, 0) AS own_frac_gap12,\n       gap34_km2 / NULLIF(gap12_km2 + gap34_km2, 0) AS own_frac_gap34,\n       -- the area's share of California: this query's statewide land_acres\n       land_km2 * 247.105 / 101471550.0 AS frac_of_state\nFROM s",
-    "ecoregions": "-- Conservation status within each ecoregion that overlaps the area, and each\n-- ecoregion's share of the area's 30x30 network (GAP 1-2 acres).\n-- A cell on an ecoregion boundary is assigned to one ecoregion.\n-- With a manager selected, own_* split the manager's land in each ecoregion\n-- between 30x30 and GAP 3-4, and own_label names the ecoregion with those acres.\nWITH land AS MATERIALIZED ({{LAND}}),\neco AS (\n  SELECT l.h10, any_value(l.area_km2) AS area_km2, any_value(l.w12) AS w12, any_value(l.w34) AS w34, any_value(l.wc) AS wc,\n         min(e.CA_Ecoregi) AS ecoregion\n  FROM read_parquet('s3://public-ca30x30/ecoregion/hex/h0=*/data_0.parquet') e\n  JOIN land l ON e.h0 = l.h0 AND e.h10 = l.h10\n  GROUP BY l.h10\n)\nSELECT ecoregion AS feature, ecoregion AS label,\n       SUM(area_km2) * 247.105 AS acres,\n       SUM(area_km2 * w12) * 247.105 AS gap12_acres,\n       SUM(area_km2 * w34) * 247.105 AS gap34_acres,\n       SUM(area_km2 * w12) / SUM(area_km2) AS frac_gap12,\n       SUM(area_km2 * w34) / SUM(area_km2) AS frac_gap34,\n       1 - SUM(area_km2 * wc) / SUM(area_km2) AS frac_none,\n       SUM(area_km2 * (wc - w12 - w34)) / SUM(area_km2) AS frac_other,\n       SUM(area_km2 * w12) / NULLIF(SUM(SUM(area_km2 * w12)) OVER (), 0) AS share_of_network,\n       SUM(area_km2 * (w12 + w34)) * 247.105 AS own_acres,\n       SUM(area_km2 * w12) / NULLIF(SUM(area_km2 * (w12 + w34)), 0) AS own_frac_gap12,\n       SUM(area_km2 * w34) / NULLIF(SUM(area_km2 * (w12 + w34)), 0) AS own_frac_gap34,\n       ecoregion || ' · ' || CASE\n           WHEN SUM(area_km2 * (w12 + w34)) * 247.105 >= 1e6 THEN printf('%.1fM ac', SUM(area_km2 * (w12 + w34)) * 247.105 / 1e6)\n           WHEN SUM(area_km2 * (w12 + w34)) * 247.105 >= 1e3 THEN printf('%.0fK ac', SUM(area_km2 * (w12 + w34)) * 247.105 / 1e3)\n           ELSE printf('%.0f ac', SUM(area_km2 * (w12 + w34)) * 247.105) END AS own_label\nFROM eco\nGROUP BY ecoregion\nHAVING SUM(area_km2 * (w12 + w34)) * 247.105 >= 0.5\nORDER BY gap12_acres DESC"
+    "ecoregions": "-- Conservation status within each ecoregion that overlaps the area, and each\n-- ecoregion's share of the area's 30x30 network (GAP 1-2 acres).\n-- A cell on an ecoregion boundary is assigned to one ecoregion.\n-- With a manager selected, own_* split the manager's land in each ecoregion\n-- between 30x30 and GAP 3-4, and own_label names the ecoregion with those acres.\nWITH land AS MATERIALIZED ({{LAND}}),\neco AS (\n  SELECT l.h10, any_value(l.area_km2) AS area_km2, any_value(l.w12) AS w12, any_value(l.w34) AS w34, any_value(l.wc) AS wc,\n         min(e.CA_Ecoregi) AS ecoregion\n  FROM read_parquet('s3://public-ca30x30/ecoregion/hex/h0=*/data_0.parquet') e\n  JOIN land l ON e.h0 = l.h0 AND e.h10 = l.h10\n  GROUP BY l.h10\n)\nSELECT ecoregion AS feature, ecoregion AS label,\n       SUM(area_km2) * 247.105 AS acres,\n       SUM(area_km2 * w12) * 247.105 AS gap12_acres,\n       SUM(area_km2 * w34) * 247.105 AS gap34_acres,\n       SUM(area_km2 * w12) / SUM(area_km2) AS frac_gap12,\n       SUM(area_km2 * w34) / SUM(area_km2) AS frac_gap34,\n       1 - SUM(area_km2 * wc) / SUM(area_km2) AS frac_none,\n       SUM(area_km2 * (wc - w12 - w34)) / SUM(area_km2) AS frac_other,\n       SUM(area_km2 * w12) / NULLIF(SUM(SUM(area_km2 * w12)) OVER (), 0) AS share_of_network,\n       SUM(area_km2 * (w12 + w34)) * 247.105 AS own_acres,\n       SUM(area_km2 * w12) / NULLIF(SUM(area_km2 * (w12 + w34)), 0) AS own_frac_gap12,\n       SUM(area_km2 * w34) / NULLIF(SUM(area_km2 * (w12 + w34)), 0) AS own_frac_gap34,\n       ecoregion || ' · ' || CASE\n           WHEN SUM(area_km2 * (w12 + w34)) * 247.105 >= 1e6 THEN printf('%.1fM ac', SUM(area_km2 * (w12 + w34)) * 247.105 / 1e6)\n           WHEN SUM(area_km2 * (w12 + w34)) * 247.105 >= 1e3 THEN printf('%.0fK ac', SUM(area_km2 * (w12 + w34)) * 247.105 / 1e3)\n           ELSE printf('%.0f ac', SUM(area_km2 * (w12 + w34)) * 247.105) END AS own_label\nFROM eco\nGROUP BY ecoregion\nHAVING SUM(area_km2 * (w12 + w34)) * 247.105 >= 0.5\nORDER BY gap12_acres DESC",
+    "by_group": "-- Conservation status of each group of an uploaded area's features, by the column\n-- the reader broke the area down by ({{SHAPE_GROUPS}}: h0, h8, h10 and grp).\n-- Land is the 30x30 land grid, as for the whole area; a cell under features of\n-- two groups counts in both. Shares are of each group's own land.\nWITH g AS MATERIALIZED (\n  SELECT DISTINCT e.h0, e.h10, a.grp\n  FROM read_parquet('s3://public-ca30x30/ecoregion/hex/h0=*/data_0.parquet') e\n  JOIN ({{SHAPE_GROUPS}}) a ON e.h0 = a.h0 AND e.h10 = a.h10\n),\nland AS (\n  SELECT g.grp, h3_cell_area(g.h10, 'km^2') AS area_km2,\n         COALESCE(w.w1 + w.w2, 0) AS w12, COALESCE(w.w3 + w.w4, 0) AS w34,\n         COALESCE(w.w1 + w.w2 + w.w3 + w.w4, 0) AS wc\n  FROM g\n  LEFT JOIN read_parquet('s3://public-ca30x30/conserved-areas-terrestrial-2025/hex-weights/h0=*/data_0.parquet') w\n    ON w.h0 = g.h0 AND w.h10 = g.h10\n)\nSELECT grp AS feature,\n       grp || ' · ' || CASE\n           WHEN SUM(area_km2) * 247.105 >= 1e6 THEN printf('%.1fM ac', SUM(area_km2) * 247.105 / 1e6)\n           WHEN SUM(area_km2) * 247.105 >= 1e3 THEN printf('%.0fK ac', SUM(area_km2) * 247.105 / 1e3)\n           ELSE printf('%.0f ac', SUM(area_km2) * 247.105) END AS label,\n       SUM(area_km2) * 247.105 AS acres,\n       SUM(area_km2 * w12) / SUM(area_km2) AS frac_gap12,\n       SUM(area_km2 * w34) / SUM(area_km2) AS frac_gap34,\n       1 - SUM(area_km2 * wc) / SUM(area_km2) AS frac_none\nFROM land\nGROUP BY grp\nORDER BY grp"
    },
    "cards": [
     {
@@ -11813,6 +11814,40 @@
       }
      ],
      "label_width": 260,
+     "references": false
+    },
+    {
+     "type": "bar",
+     "query": "by_group",
+     "title": "Conservation status by {group}",
+     "subtitle": "Share of each group's land in 30x30 and in GAP 3–4, with the group's acres. Land under features of two groups counts in both.",
+     "category": "label",
+     "format": "pct",
+     "when": {
+      "manager": "all",
+      "grouped": true
+     },
+     "series": [
+      {
+       "field": "frac_gap12",
+       "label": "30x30 (GAP 1–2)",
+       "color": "#1b6e3a"
+      },
+      {
+       "field": "frac_gap34",
+       "label": "GAP 3–4",
+       "color": "#7dbb63"
+      },
+      {
+       "field": "frac_none",
+       "label": "Non-conserved",
+       "color": "#ece3b5"
+      }
+     ],
+     "stacked": true,
+     "domain_max": 1,
+     "label_width": 260,
+     "show_total": false,
      "references": false
     },
     {

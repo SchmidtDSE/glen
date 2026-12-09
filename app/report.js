@@ -27,7 +27,7 @@
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen } from './params.js';
 import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
-import { polygonAoi, compactAoi, geometryBounds } from './shape-area.js';
+import { polygonAoi, featureColumns, filterFeatures, filterText, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
 import { renderCard, pickRow } from './report-cards.js';
 import { escapeHtml, fmt } from './chart-format.js';
 
@@ -181,7 +181,9 @@ export class Report {
         if (menu && item?.cards && this.off.has(item.id)) return false;
         const when = item?.when;
         if (!when) return true;
-        const { kind, ...rest } = when;
+        const { kind, grouped, ...rest } = when;
+        // a breakdown of an uploaded area by one of its columns (SchmidtDSE/glen#585)
+        if (grouped !== undefined && Boolean(this.current?.shape_groups) !== (grouped === true || grouped === 'true')) return false;
         if (kind !== undefined) {
             const k = this.current?.kind ?? null;
             if (!(Array.isArray(kind) ? kind : [kind]).map(String).includes(String(k))) return false;
@@ -590,28 +592,182 @@ export class Report {
      * @returns {Promise<Object|null>} the subject's row, or null when there
      *   is no area kind, no polygon, or a newer area replaced this one
      */
-    async chooseShape(geometries, { name = 'Drawn area', kind = null, source = 'reader' } = {}) {
+    async chooseShape(geometries, { name = 'Drawn area', kind = null, source = 'reader', features = null, attributes = null } = {}) {
         const k = kind ? this.kindOf(kind) : this.shapeKinds[0];
         if (!k || !isShapePick(k.pick)) return null;
-        const polys = (geometries || []).filter(g => g && (g.type === 'Polygon' || g.type === 'MultiPolygon'));
-        if (!polys.length) return null;
+        const isPoly = g => g && (g.type === 'Polygon' || g.type === 'MultiPolygon');
+        // an upload's features keep their columns, to filter and break down by
+        const feats = Array.isArray(features)
+            ? features.filter(f => isPoly(f?.geometry))
+            : (geometries || []).filter(isPoly).map(g => ({ type: 'Feature', properties: {}, geometry: g }));
+        if (!feats.length) return null;
+        this.shape = {
+            kind: k.id, name: String(name), features: feats,
+            columns: Array.isArray(features) && attributes ? featureColumns(feats, attributes) : [],
+            filter: null, groupBy: null,
+        };
+        this._showShapeAttrs();
+        return this._runShape(source);
+    }
+
+    /**
+     * Keep only the uploaded area's features that pass a filter on one of its
+     * columns: `{ column, values }` or `{ column, min, max }`, or null for
+     * every feature. The subject's cells are found again from those features.
+     */
+    setShapeFilter(filter, { source = 'reader' } = {}) {
+        if (!this.shape) return Promise.resolve(null);
+        this.shape.filter = filter?.column ? filter : null;
+        return this._runShape(source);
+    }
+
+    /** Break the uploaded area down by one of its columns, or by none: `{{SHAPE_GROUPS}}`. */
+    setShapeGroupBy(column, { source = 'reader' } = {}) {
+        if (!this.shape) return Promise.resolve(null);
+        const c = this.shape.columns.find(x => x.name === column && x.groups);
+        this.shape.groupBy = c ? c.name : null;
+        return this._runShape(source);
+    }
+
+    async _runShape(source) {
+        const sh = this.shape;
+        const k = this.kindOf(sh.kind);
+        const kept = filterFeatures(sh.features, sh.filter);
+        if (!kept.length) {
+            this._attrNote('No feature passes this filter, so the report still shows the last area.');
+            return null;
+        }
+        this._attrNote(null);
+        const polys = kept.map(f => f.geometry);
         const run = ++this._shapeRun;
         if (this.kind !== k.id) this._selectKind(k.id);
-        const aoi = polygonAoi(polys, name);
+        const aoi = polygonAoi(polys, sh.name);
         this._shapeStatus('Finding the area\u2019s cells\u2026');
-        let shape = aoi.sql10;
-        try {
-            shape = (await compactAoi(sql => this.query(sql), aoi)) || aoi.sql10;
-        } catch (err) {
-            // the sections fill the polygons themselves instead
-            console.warn('[report] Could not list the area\u2019s cells; each query fills it:', err?.message || err);
-        }
+        const list = async (fn, fallback, what) => {
+            try {
+                return (await fn()) || fallback;
+            } catch (err) {
+                // the sections fill the polygons themselves instead
+                console.warn(`[report] Could not list ${what}; each query fills it:`, err?.message || err);
+                return fallback;
+            }
+        };
+        const grouped = sh.groupBy ? groupedAoi(kept, sh.groupBy) : null;
+        const [shape, groups] = await Promise.all([
+            list(() => compactAoi(sql => this.query(sql), aoi), aoi.sql10, 'the area\u2019s cells'),
+            grouped ? list(() => compactGroups(sql => this.query(sql), grouped), grouped.sql, 'each group\u2019s cells') : null,
+        ]);
         if (run !== this._shapeRun) return null;
         this._shapeStatus(null);
         const b = geometryBounds(polys);
-        const row = { id: aoi.key, name: String(name), kind: k.id, shape, ...(b ? { xmin: b[0], ymin: b[1], xmax: b[2], ymax: b[3] } : {}) };
+        const ft = filterText(sh.filter);
+        const row = {
+            id: aoi.key, name: ft ? `${sh.name} (${ft})` : sh.name, kind: k.id, shape,
+            ...(groups ? { shape_groups: groups, group_by: sh.groupBy } : {}),
+            ...(b ? { xmin: b[0], ymin: b[1], xmax: b[2], ymax: b[3] } : {}),
+        };
         this._setCurrent(row, source);
         return row;
+    }
+
+    _attrNote(text) {
+        this._attrMsg = text;
+        const n = this.attrBox?.querySelector('.report-attr-note');
+        if (n) {
+            n.textContent = text || '';
+            n.hidden = !text;
+        }
+    }
+
+    /**
+     * The uploaded area's columns under the picker: "Only features where" a
+     * column has some values or lies in a range, and "Break down by" a column
+     * with 2 to MAX_GROUPS values. Rebuilt for a new file or filter column.
+     */
+    _showShapeAttrs(filterColumn) {
+        const box = this.attrBox;
+        if (!box) return;
+        const sh = this.shape;
+        const cols = sh?.columns || [];
+        box.hidden = !cols.length;
+        box.replaceChildren();
+        if (!cols.length) return;
+        const doc = this.doc;
+        const col = filterColumn !== undefined ? filterColumn : (sh.filter?.column || '');
+        const select = (cls, label, first, options, value) => {
+            const l = doc.createElement('label');
+            l.className = `report-attr ${cls}`;
+            const span = doc.createElement('span');
+            span.textContent = label;
+            const sel = doc.createElement('select');
+            for (const [v, t] of [['', first], ...options.map(o => [o, o])]) {
+                const o = doc.createElement('option');
+                o.value = v;
+                o.textContent = t;
+                o.selected = v === value;
+                sel.appendChild(o);
+            }
+            l.append(span, sel);
+            box.appendChild(l);
+            return sel;
+        };
+        const fsel = select('report-attr-filter', 'Only features where', 'every feature', cols.map(c => c.name), col);
+        fsel.addEventListener('change', () => {
+            this._showShapeAttrs(fsel.value);
+            if (!fsel.value && sh.filter) this.setShapeFilter(null);
+        });
+        const c = cols.find(x => x.name === col);
+        if (c) {
+            const vals = doc.createElement('div');
+            vals.className = 'report-attr-values';
+            const f = sh.filter?.column === c.name ? sh.filter : null;
+            if (c.type === 'number') {
+                const num = (end, text) => {
+                    const l = doc.createElement('label');
+                    const i = doc.createElement('input');
+                    i.type = 'number';
+                    i.dataset.end = end;
+                    i.placeholder = String(c[end]);
+                    i.step = 'any';
+                    if (f && Number.isFinite(f[end])) i.value = String(f[end]);
+                    l.append(doc.createTextNode(text + ' '), i);
+                    vals.appendChild(l);
+                    return i;
+                };
+                const lo = num('min', 'from'), hi = num('max', 'to');
+                const apply = () => {
+                    const [a, b] = [lo.value === '' ? null : Number(lo.value), hi.value === '' ? null : Number(hi.value)];
+                    this.setShapeFilter(a === null && b === null ? null : { column: c.name, ...(a !== null ? { min: a } : {}), ...(b !== null ? { max: b } : {}) });
+                };
+                lo.addEventListener('change', apply);
+                hi.addEventListener('change', apply);
+            } else {
+                const on = new Set(f ? f.values.map(String) : c.values);
+                for (const v of c.values) {
+                    const l = doc.createElement('label');
+                    const i = doc.createElement('input');
+                    i.type = 'checkbox';
+                    i.value = v;
+                    i.checked = on.has(v);
+                    i.addEventListener('change', () => {
+                        const keep = [...vals.querySelectorAll('input:checked')].map(x => x.value);
+                        this.setShapeFilter(keep.length === c.values.length ? null : { column: c.name, values: keep });
+                    });
+                    l.append(i, doc.createTextNode(' ' + v));
+                    vals.appendChild(l);
+                }
+            }
+            box.appendChild(vals);
+        }
+        const groupCols = cols.filter(x => x.groups).map(x => x.name);
+        if (groupCols.length) {
+            const gsel = select('report-attr-group', 'Break down by', 'nothing', groupCols, sh.groupBy || '');
+            gsel.addEventListener('change', () => this.setShapeGroupBy(gsel.value || null));
+        }
+        const note = doc.createElement('p');
+        note.className = 'report-attr-note';
+        box.appendChild(note);
+        this._attrNote(this._attrMsg);
     }
 
     _shapeStatus(text) {
@@ -622,7 +778,13 @@ export class Report {
 
     _setCurrent(row, source) {
         // the same area drawn after it was uploaded keeps its cells but takes its new name
-        if (this.current && this.current.kind === row.kind && this.current.id === row.id && this.current.name === row.name) return;
+        const c = this.current;
+        if (c && c.kind === row.kind && c.id === row.id && c.name === row.name && c.shape_groups === row.shape_groups) return;
+        // an area chosen otherwise drops the last upload's columns
+        if (this.shape && !(row.kind === this.shape.kind && row.shape)) {
+            this.shape = null;
+            this._showShapeAttrs();
+        }
         this.current = row;
         this._showSubject();
         this._runAll();
@@ -863,6 +1025,11 @@ export class Report {
                 }
                 picker.appendChild(row);
                 this.shapeRow = row;
+                // an upload's columns: a filter on one, and a breakdown by one
+                this.attrBox = doc.createElement('div');
+                this.attrBox.className = 'report-shape-attrs';
+                this.attrBox.hidden = true;
+                picker.appendChild(this.attrBox);
             }
             this.hint = doc.createElement('p');
             this.hint.className = 'report-hint';
@@ -1072,6 +1239,13 @@ export class Report {
         for (let { card, fig, body } of g.cards) {
             fig.hidden = !this.applies(card);
             if (fig.hidden) continue;
+            // {group}: the column an uploaded area is broken down by
+            if (/\{group\}/.test(`${card.title || ''}${card.subtitle || ''}`)) {
+                const by = this.current?.group_by || '';
+                const t = fig.querySelector('.report-card-title'), st = fig.querySelector('.report-card-subtitle');
+                if (t && card.title) t.textContent = card.title.replaceAll('{group}', by);
+                if (st && card.subtitle) st.textContent = card.subtitle.replaceAll('{group}', by);
+            }
             if (card.series) card = { ...card, series: card.series.filter(x => this.applies(x)) };
             const def = this.ext.cards.get(card.type);
             if (def) {

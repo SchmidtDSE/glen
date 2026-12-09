@@ -870,6 +870,88 @@ describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
         expect(query).toHaveBeenCalled();
     });
 
+    const sq = (x, props) => ({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: [[[x, 37], [x + 0.1, 37], [x + 0.1, 37.1], [x, 37.1], [x, 37]]] } });
+    const FILE = [
+        sq(-120, { year: 2019, treatment: 'Burn', id: 'a' }),
+        sq(-119, { year: 2021, treatment: 'Thin', id: 'b' }),
+        sq(-118, { year: 2023, treatment: 'Burn', id: 'c' }),
+    ];
+    const ATTRS = [{ name: 'year', type: 'number' }, { name: 'treatment', type: 'string' }, { name: 'id', type: 'string' }];
+
+    it('filters an upload\'s features by a column, in the browser, and names the filter', async () => {
+        // 200 listed cells are longer SQL than three squares, so SHAPE fills them and shows which
+        const { report } = await make({ compact: Array.from({ length: 200 }, (_, i) => ({ c: String(617733120275513343n + BigInt(i)) })) });
+        await report.start();
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+        const all = report.tokens().SHAPE;
+        const attrs = pane.querySelector('.report-shape-attrs');
+        expect(attrs.hidden).toBe(false);
+        // an id column, all different, offers nothing
+        expect([...attrs.querySelectorAll('.report-attr-filter option')].map(o => o.value)).toEqual(['', 'year', 'treatment']);
+
+        const sel = attrs.querySelector('.report-attr-filter select');
+        sel.value = 'treatment';
+        sel.dispatchEvent(new Event('change'));
+        const boxes = [...pane.querySelectorAll('.report-attr-values input[type=checkbox]')];
+        expect(boxes.map(b => [b.value, b.checked])).toEqual([['Burn', true], ['Thin', true]]);
+        boxes[0].checked = false;
+        boxes[0].dispatchEvent(new Event('change'));
+        await vi.waitFor(() => expect(report.current.name).toBe('fires (treatment: Thin)'));
+        expect(report.tokens().SHAPE).not.toBe(all);
+        expect(report.tokens().SHAPE).toMatch(/-119\.000000 37/);
+        expect(report.tokens().SHAPE).not.toMatch(/-120\.000000 37/);
+
+        await report.setShapeFilter({ column: 'year', min: 2020 });
+        expect(report.current.name).toBe('fires (year \u2265 2020)');
+        // nothing passes: the last area stays, with a note
+        const before = report.current;
+        expect(await report.setShapeFilter({ column: 'year', min: 3000 })).toBeNull();
+        expect(report.current).toBe(before);
+        expect(pane.querySelector('.report-attr-note').hidden).toBe(false);
+        await report.setShapeFilter(null);
+        expect(report.current.name).toBe('fires');
+    });
+
+    it('breaks an upload down by a column into {{SHAPE_GROUPS}}, and shows grouped cards only then', async () => {
+        const cfg = JSON.parse(JSON.stringify(config));
+        cfg.sections[0].queries.by = 'BY {{SHAPE_GROUPS}}';
+        cfg.sections[0].cards.push({ type: 'bar', query: 'by', title: 'Land by {group}', category: 'grp', when: { grouped: true }, series: [{ field: 'n' }] });
+        const spec = await loadReport(cfg, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => (/h3_compact_cells/.test(sql) ? (/GROUP BY grp/.test(sql) ? [{ grp: 'Burn', c: '617733120275513343' }, { grp: 'Thin', c: '617733120275513344' }] : [{ c: '617733120275513343' }]) : [{ n: 1, grp: 'Burn' }]));
+        const report = new Report({ spec, query, pane });
+        await report.start();
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+        const card = [...pane.querySelectorAll('.report-card')].find(f => /Land by/.test(f.textContent));
+        expect(card.hidden).toBe(true);
+        expect(query.mock.calls.some(c => c[0].startsWith('BY '))).toBe(false);
+        // year has three values and treatment two, so both can break it down
+        expect([...pane.querySelectorAll('.report-attr-group option')].map(o => o.value)).toEqual(['', 'year', 'treatment']);
+        const g = pane.querySelector('.report-attr-group select');
+        g.value = 'treatment';
+        g.dispatchEvent(new Event('change'));
+        await vi.waitFor(() => expect(report.current.group_by).toBe('treatment'));
+        expect(report.tokens().SHAPE_GROUPS).toMatch(/VALUES \('Burn', \[617733120275513343\]::UBIGINT\[\]\), \('Thin'/);
+        await vi.waitFor(() => expect(query.mock.calls.some(c => c[0].startsWith('BY SELECT'))).toBe(true));
+        expect(card.hidden).toBe(false);
+        expect(card.querySelector('.report-card-title').textContent).toBe('Land by treatment');
+        await report.setShapeGroupBy(null);
+        expect(report.current.shape_groups).toBeUndefined();
+        expect(card.hidden).toBe(true);
+    });
+
+    it('drops an upload\'s columns for a drawn area or another subject', async () => {
+        const { report } = await make();
+        await report.start();
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+        expect(pane.querySelector('.report-shape-attrs').hidden).toBe(false);
+        await report.chooseShape([SQUARE], { name: 'Drawn area' });
+        expect(pane.querySelector('.report-shape-attrs').hidden).toBe(true);
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+        report.clear();
+        expect(report.shape).toBeNull();
+        expect(pane.querySelector('.report-shape-attrs').hidden).toBe(true);
+    });
+
     it('keeps only the newest area when two arrive at once, and ignores a file with no polygon', async () => {
         const { report } = await make();
         await report.start();

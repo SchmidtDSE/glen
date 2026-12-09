@@ -160,3 +160,134 @@ export function geometryBounds(geometries) {
     for (const g of geometries) if (Array.isArray(g?.coordinates)) walk(g.coordinates);
     return Number.isFinite(w) ? [w, s, e, n] : null;
 }
+
+// ── An upload's attribute columns (SchmidtDSE/glen#585, stage 3) ────────
+
+/** Most groups a breakdown has: each group's cells are listed in every query that reads them. */
+export const MAX_GROUPS = 12;
+
+/** Most values a column lists to choose from; a number column with more is filtered by a range. */
+export const MAX_CHOICES = 50;
+
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+const valueKey = v => (v === null || v === undefined || v === '' ? null : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+/**
+ * What a reader can filter or break an upload down by: each column with its
+ * distinct values (up to MAX_CHOICES), and for a number column its range.
+ * A column whose values are all different and not numbers (an id, a name)
+ * offers nothing and is left out.
+ *
+ * @param {Object[]} features - GeoJSON features
+ * @param {{name: string, type: string}[]} attributes - from upload-reader's attributeColumns
+ * @returns {{name, type, values: string[]|null, min?: number, max?: number, groups: boolean}[]}
+ */
+export function featureColumns(features, attributes = []) {
+    const out = [];
+    for (const a of attributes) {
+        if (a.type === 'json') continue;
+        const seen = new Set();
+        let min = Infinity, max = -Infinity, many = false, n = 0;
+        for (const f of features) {
+            const v = f?.properties?.[a.name];
+            if (isNum(v)) { if (v < min) min = v; if (v > max) max = v; }
+            const k = valueKey(v);
+            if (k !== null) n++;
+            if (k === null || many) continue;
+            seen.add(k);
+            if (seen.size > MAX_CHOICES) many = true;
+        }
+        if (!seen.size) continue;
+        const number = a.type === 'number' && Number.isFinite(min);
+        // a value for every feature, each different, names the features (an id)
+        if (!number && (many || (n >= 3 && seen.size === n))) continue;
+        if (seen.size < 2 && !number) continue;
+        const values = many ? null : [...seen].sort(number ? (x, y) => Number(x) - Number(y) : (x, y) => x.localeCompare(y));
+        out.push({
+            name: a.name, type: number ? 'number' : a.type, values,
+            ...(number ? { min, max } : {}),
+            groups: Boolean(values && values.length >= 2 && values.length <= MAX_GROUPS),
+        });
+    }
+    return out;
+}
+
+/**
+ * The features a filter keeps: `{ column, values }` keeps those whose value
+ * is one of the values (compared as text), `{ column, min, max }` those whose
+ * number lies in the range (either end may be left out). No filter keeps all.
+ */
+export function filterFeatures(features, filter) {
+    if (!filter?.column) return features;
+    const { column } = filter;
+    if (Array.isArray(filter.values)) {
+        const keep = new Set(filter.values.map(String));
+        return features.filter(f => keep.has(valueKey(f?.properties?.[column])));
+    }
+    const lo = isNum(filter.min) ? filter.min : -Infinity;
+    const hi = isNum(filter.max) ? filter.max : Infinity;
+    return features.filter(f => {
+        const v = f?.properties?.[column];
+        return isNum(v) && v >= lo && v <= hi;
+    });
+}
+
+/** A filter in words, for the subject's name: "year 2020–2024", "treatment: Burn, Thin". */
+export function filterText(filter) {
+    if (!filter?.column) return '';
+    if (Array.isArray(filter.values)) {
+        const vs = filter.values.map(String);
+        return `${filter.column}: ${vs.length > 3 ? `${vs.slice(0, 3).join(', ')} and ${vs.length - 3} more` : vs.join(', ')}`;
+    }
+    const lo = isNum(filter.min), hi = isNum(filter.max);
+    if (lo && hi) return `${filter.column} ${filter.min}–${filter.max}`;
+    if (lo) return `${filter.column} ≥ ${filter.min}`;
+    if (hi) return `${filter.column} ≤ ${filter.max}`;
+    return '';
+}
+
+const sqlText = s => `'${String(s).replace(/'/g, "''")}'`;
+
+/**
+ * The cells of each group of features by a column's value, as SQL with h0,
+ * h8, h10 and `grp` (the value as text): `{{SHAPE_GROUPS}}`. A cell under
+ * features of two groups is in both. Features with no value are left out.
+ *
+ * @returns {{sql: string, groups: string[]}|null} null when no feature has a value
+ */
+export function groupedAoi(features, column) {
+    const by = new Map();
+    for (const f of features) {
+        const k = valueKey(f?.properties?.[column]);
+        const g = f?.geometry;
+        if (k === null || !g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) continue;
+        if (!by.has(k)) by.set(k, []);
+        by.get(k).push(g);
+    }
+    if (!by.size) return null;
+    const groups = [...by.keys()];
+    const parts = groups.map(k => `SELECT h0, h8, h10, ${sqlText(k)} AS grp FROM (${polygonAoi(by.get(k), k).sql10})`);
+    return { sql: parts.join(' UNION ALL '), groups };
+}
+
+/**
+ * Each group's cells listed compacted, run once as compactAoi does for the
+ * whole area: one query gives every group's list. Returns the listing SQL
+ * (h0, h8, h10, grp), or null to keep filling.
+ */
+export async function compactGroups(query, grouped) {
+    const rows = await query(`SELECT grp, c::VARCHAR AS c FROM (SELECT grp, unnest(h3_compact_cells(list(h10))) AS c FROM (${grouped.sql}) GROUP BY grp)`);
+    const by = new Map();
+    for (const r of rows) {
+        const c = String(r.c);
+        if (!/^\d+$/.test(c)) throw new Error('compactGroups: the server returned a cell that is not an H3 index');
+        const k = String(r.grp);
+        if (!by.has(k)) by.set(k, []);
+        by.get(k).push(c);
+    }
+    const n = rows.length;
+    const values = [...by].map(([k, cs]) => `(${sqlText(k)}, [${cs.join(', ')}]::UBIGINT[])`).join(', ');
+    if (!values || !listBeatsFill(n, values.length, grouped.sql.length)) return null;
+    const cells = `SELECT grp, unnest(h3_cell_to_children(p, 10)) AS c FROM (SELECT grp, unnest(ps) AS p FROM (VALUES ${values}) t(grp, ps))`;
+    return `SELECT h3_cell_to_parent(c, 0) AS h0, h3_cell_to_parent(c, 8) AS h8, c AS h10, grp FROM (${cells})`;
+}
