@@ -1288,9 +1288,9 @@ function cardMessage(data, subject) {
 function shapeHint(k, sources) {
     const draw = k.pick.includes('draw') && sources.draw;
     const upload = k.pick.includes('upload') && sources.upload;
-    if (draw && upload) return 'Draw an area on the map, or upload a GeoJSON file of polygons.';
+    if (draw && upload) return 'Draw an area on the map, or upload a GeoJSON file of polygons or points.';
     if (draw) return 'Draw an area on the map.';
-    if (upload) return 'Upload a GeoJSON file of polygons.';
+    if (upload) return 'Upload a GeoJSON file of polygons or points.';
     return '';
 }
 
