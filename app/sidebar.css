@@ -693,17 +693,96 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
     background: var(--control-bg-hover);
 }
 
-/* The model selector is a control like any other, so it takes the shared
-   fill rather than a near-invisible translucent chip. */
-body.sidebar-mode #model-selector {
-    background: var(--control-bg);
-    color: var(--control-fg);
-    opacity: 1;
+/* The model menu (model-menu.js) stands in front of the harness's hidden
+   #model-selector. A native select's menu, opened at the bottom of the
+   window, could be cut short with no way to scroll to the rest; this list
+   opens upward and scrolls. The button takes the shared control fill. */
+.model-menu {
+    position: relative;
 }
 
-body.sidebar-mode #model-selector:hover {
+.model-menu[hidden] {
+    display: none;
+}
+
+.model-menu-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 260px;
+    font: inherit;
+    font-size: 9px;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    padding: 2px 8px;
+    border: none;
+    border-radius: 3px;
+    background: var(--control-bg);
+    color: var(--control-fg);
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.model-menu-button::after {
+    content: "";
+    flex: none;
+    border: 3.5px solid transparent;
+    border-bottom: none;
+    border-top: 4px solid currentColor;
+}
+
+.model-menu-button:hover {
     background: var(--control-bg-hover);
-    opacity: 1;
+}
+
+.model-menu-button:focus-visible,
+.model-menu-list:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+
+.model-menu-list {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 4px);
+    z-index: 30;
+    min-width: 100%;
+    max-width: min(360px, 90vw);
+    max-height: min(320px, 60vh);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin: 0;
+    padding: 4px 0;
+    list-style: none;
+    background: var(--chrome-bg-raised);
+    color: var(--chrome-fg);
+    border: 1px solid var(--chrome-line);
+    border-radius: 6px;
+    box-shadow: 0 6px 18px var(--chrome-shadow);
+    font-size: 12px;
+}
+
+.model-menu-list[hidden] {
+    display: none;
+}
+
+.model-menu-list [role="option"] {
+    padding: 6px 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.model-menu-list [role="option"]:hover,
+.model-menu-list [role="option"].is-active {
+    background: var(--chrome-hover);
+}
+
+.model-menu-list [role="option"][aria-selected="true"] {
+    font-weight: 600;
+    color: var(--control-accent);
 }
 
 /* ----- API key panel, themed ------------------------------------------
