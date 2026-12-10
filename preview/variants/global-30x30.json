@@ -490,7 +490,7 @@
       "options": {
         "servers": [
           {
-            "url": "https://duckdb-mcp.nrp-nautilus.io/mcp",
+            "url": "https://global-30x30.nrp-nautilus.io/api/mcp",
             "prompt": "geospatial-analyst"
           },
           {
