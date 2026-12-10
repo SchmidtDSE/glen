@@ -689,6 +689,7 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
     min-width: 100%;
     max-width: min(360px, 90vw);
     max-height: min(320px, 60vh);
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
     margin: 0;
