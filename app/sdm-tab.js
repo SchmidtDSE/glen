@@ -627,8 +627,10 @@ export class SdmTab {
         if (!map || !layers) return;
         for (const id of ['sdm-range-line', 'sdm-range', 'sdm-suit']) if (map.getLayer(id)) map.removeLayer(id);
         for (const id of ['sdm-range', 'sdm-suit']) if (map.getSource(id)) map.removeSource(id);
-        // under the records and the IUCN outline
-        const before = ['sdm-occ', 'sdm-iucn'].find(id => map.getLayer(id));
+        // under the records and the IUCN outline, whichever was drawn first
+        const order = (map.getStyle?.()?.layers || []).map(l => l.id);
+        const before = ['sdm-occ', 'sdm-iucn'].filter(id => map.getLayer(id))
+            .sort((x, y) => order.indexOf(x) - order.indexOf(y))[0];
         map.addSource('sdm-suit', { type: 'geojson', data: layers.suitability.geojson_url });
         map.addLayer({ id: 'sdm-suit', type: 'fill', source: 'sdm-suit', paint: {
             'fill-color': ['interpolate', ['linear'], ['get', layers.suitability.value_column || 'suitability'],
