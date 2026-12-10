@@ -108,7 +108,7 @@ importing glen-charts' `app.json`. glen-charts' terms map onto it as follows:
 | `map` query with `tracts` grid tiles | a card of type `map`, drawn as a live hex layer |
 | `overlays` | collections in `layers-input.json` (as now) |
 | `pages` | links in the header's menu (not built as tabs) |
-| `intro`, `labels` | text on the Report tab |
+| `intro`, `labels` | text on the Explore tab |
 
 ### Four blocks, and peers as a property of a query
 
@@ -378,7 +378,7 @@ precomputed files, or both. What glen must build for it:
    and ranked in the Table tab with adjustable weights.
 5. **A `number` control** with a minimum, maximum and step, in place of a list
    of every value.
-6. **The Report and Table tabs** (the layout note).
+6. **The Explore and Table tabs** (the layout note).
 
 ## Open questions
 

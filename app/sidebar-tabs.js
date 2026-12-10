@@ -1,8 +1,8 @@
 /**
  * sidebar-tabs.js — the sidebar's tabs, at every width (SchmidtDSE/glen#572).
  *
- * Layers, Report and Table are the layer panel's views (panel-sections.js);
- * Chat is the agent. Report and Table show only when the app has something
+ * View, Explore and Table are the layer panel's views (panel-sections.js);
+ * Chat is the agent. Explore and Table show only when the app has something
  * in them. One tab shows at a time, and each has the sidebar's
  * full height. On a phone the sidebar is the bottom sheet (mobile-sheet.js)
  * with these same tabs. See docs/design/v5-layout.md.
@@ -12,6 +12,10 @@
  * opens it. A tab with something still loading in it (an element marked
  * `aria-busy="true"`: a chart re-running, a live hex layer building, the
  * agent starting) shows a spinner.
+ *
+ * The tabs are named for what the reader does: View (the layers and
+ * basemap), Explore (the report and its settings), Table, Chat. Their ids
+ * stay `layers` and `report`, which configs, links and CSS use.
  *
  * An app may rename any tab with `tabs`, as in `"tabs": {"table": "Leaderboard"}`.
  *
@@ -24,8 +28,8 @@ import { findSection, panelViews, VIEWS } from './panel-sections.js';
 
 /** The tabs, in order. */
 export const TABS = [
-    ['layers', 'Layers'],
-    ['report', 'Report'],
+    ['layers', 'View'],
+    ['report', 'Explore'],
     ['table', 'Table'],
     ['chat', 'Chat'],
 ];

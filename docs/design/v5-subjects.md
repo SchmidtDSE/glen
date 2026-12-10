@@ -22,7 +22,7 @@ need more than that:
 
 All of them run on glen-charts today. The target is the ca-30x30 assessment
 explorer (`boettiger-lab/ca-30x30`, `assessment/`) moved into glen v5, as the
-Report tab of a unified app beside Layers and Chat. Its content stays as it
+Explore tab of a unified app beside View and Chat. Its content stays as it
 is: the area selector, the Managed by filter and its agency menus, and the
 sections with their tables, including the representation table. Its chrome
 may change: the Report, Export and Copy link buttons, how SQL is shown, and
@@ -36,7 +36,7 @@ into v5's report rather than inventing a new one, and generalising v5's one
 `subject` into it. The port follows SchmidtDSE/glen#508's rule: glen ports
 what it needs from glen-charts and the two may drift apart.
 
-## What the ca-30x30 Report tab holds
+## What the ca-30x30 Explore tab holds
 
 Each element of the assessment panel, where glen-charts gets it, and what v5
 needs for it.
@@ -45,7 +45,7 @@ needs for it.
 |---|---|---|---|
 | Area kind buttons: California, Ecoregions, Counties, three district kinds, Draw / upload | `statewide`, `jurisdictions`, `area_sources` | one subject kind | kinds of subject (below) |
 | The area within a kind: list, search, map click | each jurisdiction's `list` and `boundary` | `subject.list`, `subject.boundary` | the same, per kind |
-| Managed by, then an agency menu under each level, several picks | params, `when`, `multiple` | controls plugin: `when` ported (SchmidtDSE/glen#508), multiple picks not | multiple picks ported; controls on the Report tab above the sections; their tokens already reach the report's queries |
+| Managed by, then an agency menu under each level, several picks | params, `when`, `multiple` | controls plugin: `when` ported (SchmidtDSE/glen#508), multiple picks not | multiple picks ported; controls on the Explore tab above the sections; their tokens already reach the report's queries |
 | The conserved-areas layer filtered by manager and agency | extension overlay with `param_filters` | layers come from the catalog; no param filters | `param_filters` on a layer in `layers-input.json` |
 | Section chips that jump to a section | built in | none | a row of section links at the top of the report |
 | Headline tiles with "Report: 26.1%" | `headlines` and `reference` | `number` cards, no references | references (below) |
@@ -216,7 +216,7 @@ the map, then each section. v5's session export already opens with the
 report's sections (glen-harness v0.12.0). The proposal is one document with
 two uses:
 
-- **"Save report"** in the Report tab saves the subject report: the sections
+- **"Save report"** in the Explore tab saves the subject report: the sections
   as shown, the map, the citation and the data sources, with no chat. Printed
   from the browser, it is the PDF.
 - **The chat's export** is the same document with the chat's questions after
@@ -283,7 +283,7 @@ glen keeps no precompute option until an app shows it cannot do without one.
 ## As built
 
 Steps 1 to 9 are on the `v5-kinds` branch, and `preview/variants/ca-30x30.json`
-runs the explorer in the Report tab. Where the build differs from the above:
+runs the explorer in the Explore tab. Where the build differs from the above:
 
 - Plugins start before the report, so a plugin registers card types and code
   tokens on `ctx` (`ctx.cardType`, `ctx.reportToken`), not on `ctx.report`.
@@ -303,7 +303,7 @@ runs the explorer in the Report tab. Where the build differs from the above:
 Settled: **the region is the subject when no area is chosen** (2026-12-08).
 
 1. **Section chips.** The assessment's chips jump to a section. Keep them, or
-   let the reader fold sections, as the Layers tab's sections fold?
+   let the reader fold sections, as the View tab's sections fold?
 2. **Tabs inside the report** for the IUCN app: an option on the report, or a
    custom card?
 3. **The tpl/projects leaderboard of drawn areas,** deferred until that app
