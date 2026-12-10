@@ -1459,9 +1459,40 @@ The [`geocode` tool](#geocoding-optional) is on by default, but `get_user_locati
 
 The CSV has every column, with geometry as WKT and lists or structs as JSON. GeoJSON takes the result's first GEOMETRY column as each feature's geometry and the other columns as its properties; a result with no GEOMETRY column has no GeoJSON, and the button says so. 64-bit integers such as H3 cell ids are written in full.
 
+### Species distribution models
+
+`plugins/sdm.js` adds an SDM tab before Chat ([#585](https://github.com/SchmidtDSE/glen/issues/585)). A reader chooses a species from GBIF (or, with `obis`, a marine species from OBIS), or uses an uploaded GeoJSON file of points, sets the study area, methods, predictors and an optional future climate, and fits a model on the [hexsdm](https://schmidtdse.github.io/hexsdm/) server. The suitability and range are drawn on the map, with the cross-validation, where the range lies, and code in Python and R that sends the same request. A GBIF or OBIS request is kept in the page's link (`?sdm=`), so the link reopens the model; the server returns its stored run for the same request.
+
+The tab calls the server's tools through the [MCP plugin](#mcp-servers), so list the SDM server among its `servers` (the agent can then fit models too), and the record preview and comparisons run as SQL on the app's SQL server:
+
+```json
+{ "url": "https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/core/plugins/mcp.js",
+  "options": { "servers": [
+    { "url": "https://duckdb-mcp.nrp-nautilus.io/mcp", "prompt": "geospatial-analyst" },
+    { "url": "https://global-30x30.nrp-nautilus.io/api/sdm", "optional": true } ] } },
+{ "url": "https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/core/plugins/sdm.js",
+  "options": {
+    "gbif": { "index": "s3://public-gbif/2026-09/species-h0-index.parquet", "hex": "s3://public-gbif/2026-09/hex/h0=*/data_0.parquet" },
+    "iucn": { "hex": "…", "index": "…", "taxonomy": "…" },
+    "protected_areas": [{ "label": "WDPA", "hex": "s3://public-wdpa/wdpa/hex/h0=*/data_0.parquet" }] } }
+```
+
+| Option | Description |
+|---|---|
+| `label` | The tab's name; `SDM` by default. |
+| `gbif` | `index` (species by `h0`) and `hex` (records by H3 cell): the species search and the record preview. Without it, only uploaded points. `note` replaces the line under the search box. |
+| `obis` | `hex`: offers marine species, named from WoRMS. |
+| `land` | A hex dataset of land cells (`h0`, `h8`), to warn before fitting a land model to a mostly offshore species. |
+| `iucn` | `hex`, `index` and `taxonomy`: draws the species' IUCN range, and after a fit gives the model's agreement with it. |
+| `protected_areas` | Hex datasets (`h0`, `h8`) of protected areas, each `{ "label", "hex" }`: the share of the modelled range inside any of them. `protected_label` names the figure. |
+| `methods_url` | The methods page the tab links to. |
+| `server_url` | The address the Python and R code sends to, if not the one the tools came from. |
+
+A dataset left out leaves its comparison out. Uploaded points come from the [upload plugin](#geojson-upload): a column such as `presence` with `0` marks a true absence, and "Only points where" keeps one value of a column, such as one species of several. An upload is too large to keep in a link.
+
 ### Writing a plugin
 
-A plugin is an ES module whose default export is `{ name, setup(ctx, options) }`. `setup` runs after the map and the map tools exist and before the agent is built. `ctx` holds the merged config, the `MapManager`, the catalog, the tool registry, `addPrompt(text)` and `onReady(fn)`; `core/README.md` lists them. Prompt text should stay the same for a deployment, so that providers can cache the prompt prefix (see `docs/design/prompt-prefix-stability.md`).
+A plugin is an ES module whose default export is `{ name, setup(ctx, options) }`. `setup` runs after the map and the map tools exist and before the agent is built. `ctx` holds the merged config, the `MapManager`, the catalog, the tool registry, `addPrompt(text)` and `onReady(fn)`, `query(sql)` and `callTool(name, args)` for the app's servers, and `addTab(name, label)` for a sidebar tab of the plugin's own; `core/README.md` lists them. Before writing one, see `docs/design/v5-extensions.md` for what belongs in a plugin and what in config. Prompt text should stay the same for a deployment, so that providers can cache the prompt prefix (see `docs/design/prompt-prefix-stability.md`).
 
 ## System prompt
 

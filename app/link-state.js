@@ -20,7 +20,7 @@
  */
 
 /** Query keys that belong to core, which a control's id may not use. */
-export const RESERVED_LINK_KEYS = new Set(['map', 'layers', 'harness', 'subject', 'sections']);
+export const RESERVED_LINK_KEYS = new Set(['map', 'layers', 'harness', 'subject', 'sections', 'sdm']);
 
 const finite = (s) => (s !== '' && s != null && Number.isFinite(Number(s)) ? Number(s) : null);
 

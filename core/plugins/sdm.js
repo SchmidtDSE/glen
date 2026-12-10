@@ -1,0 +1,88 @@
+/**
+ * plugins/sdm.js — An SDM tab: species distribution models fitted on the
+ * hexsdm MCP server, from GBIF or OBIS records or an uploaded file of points
+ * (SchmidtDSE/glen#585).
+ *
+ * Written only against the extension API (docs/design/v5-extensions.md):
+ * the server's tools through `ctx.callTool`, so the app lists the SDM server
+ * in the `mcp` plugin's `servers` and the agent can fit models too; SQL
+ * through `ctx.query`; a tab through `ctx.addTab`; uploaded points from the
+ * uploads plugin's `geojson-read`. Nothing here names an app's data: the
+ * datasets come from the options, and a comparison whose dataset is not
+ * given is left out.
+ *
+ *   {
+ *     "url": ".../core/plugins/sdm.js",
+ *     "options": {
+ *       "label": "SDM",
+ *       "methods_url": "https://schmidtdse.github.io/hexsdm/",
+ *       "gbif": { "index": "s3://…/species-h0-index.parquet", "hex": "s3://…/hex/h0=*\/data_0.parquet" },
+ *       "obis": { "hex": "s3://…" },                        // offers marine species
+ *       "land": "s3://…/hex/h0=*\/data_0.parquet",           // land cells, to warn of offshore species
+ *       "iucn": { "hex": "…", "index": "…", "taxonomy": "…" },
+ *       "protected_areas": [{ "label": "WDPA", "hex": "s3://…" }],
+ *       "protected_label": "In protected areas or OECMs"
+ *     }
+ *   }
+ */
+
+import { SdmTab } from '../../app/sdm-tab.js';
+import { parseLinkSpec } from '../../app/sdm.js';
+import { loadH3 } from '../../app/h3-grid.js';
+import { updateLink, linkParams } from '../../app/link-state.js';
+
+/** The page link's key for a fitted request. */
+export const SDM_LINK_KEY = 'sdm';
+
+/** The options with the dataset blocks checked: a block missing a path is dropped. */
+export function sdmOptions(options = {}) {
+    const has = (o, keys) => o && typeof o === 'object' && keys.every(k => typeof o[k] === 'string' && o[k]);
+    return {
+        label: typeof options.label === 'string' && options.label.trim() ? options.label.trim() : 'SDM',
+        methods_url: /^https:\/\//.test(options.methods_url || '') ? options.methods_url : null,
+        server_url: typeof options.server_url === 'string' ? options.server_url : null,
+        gbif: has(options.gbif, ['index', 'hex']) ? options.gbif : null,
+        obis: has(options.obis, ['hex']) ? options.obis : null,
+        land: typeof options.land === 'string' && options.land ? options.land : null,
+        iucn: has(options.iucn, ['hex', 'index', 'taxonomy']) ? options.iucn : null,
+        protected_areas: (options.protected_areas || []).filter(p => has(p, ['hex'])),
+        protected_label: typeof options.protected_label === 'string' ? options.protected_label : null,
+    };
+}
+
+export default {
+    name: 'sdm',
+
+    async setup(ctx, options = {}, { win = globalThis.window, TabClass = SdmTab } = {}) {
+        const o = sdmOptions(options);
+        const pane = ctx.addTab?.('sdm', o.label);
+        if (!pane) {
+            console.warn('[sdm plugin] No sidebar to add the SDM tab to.');
+            return;
+        }
+        const tab = new TabClass(pane, {
+            callTool: ctx.callTool,
+            query: ctx.query,
+            map: ctx.map?.map || null,
+            loadH3,
+            options: o,
+            // the address the code to refit sends to: the app's, or the server the tool came from
+            serverUrl: () => o.server_url || ctx.tools?.tools?.get?.('fit_sdm')?.mcpClient?.serverUrl || '',
+            setLink: (spec) => updateLink({ [SDM_LINK_KEY]: spec }, win),
+            openUpload: ctx.uploads?.open ? () => ctx.uploads.open() : null,
+            news: () => ctx.noteTabNews?.('sdm'),
+        });
+        win?.addEventListener?.('geojson-read', (e) => tab.setUpload(e.detail));
+        // the server's menus, then a model from the link
+        const start = (async () => {
+            await tab.loadOptions();
+            const spec = parseLinkSpec(linkParams(win).get(SDM_LINK_KEY));
+            if (spec && tab.ready) {
+                tab.applySpec(spec);
+                return tab.fit();
+            }
+            return null;
+        })();
+        ctx.sdm = { tab, ready: start };
+    },
+};
