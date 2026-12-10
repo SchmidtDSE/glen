@@ -183,6 +183,8 @@
     "GBIF_RECORDS": "SELECT * FROM read_parquet('{{GBIF_HEX}}', hive_partitioning = true)\nWHERE h0 IN (SELECT h0 FROM read_parquet('{{GBIF_INDEX}}') WHERE species = '{{NAME}}') AND species = '{{NAME}}'\n  AND NOT list_has_any(issue, ['ZERO_COORDINATE', 'COORDINATE_INVALID', 'COORDINATE_OUT_OF_RANGE', 'COUNTRY_COORDINATE_MISMATCH'])\n  AND coalesce(occurrencestatus, 'PRESENT') <> 'ABSENT' AND basisofrecord NOT IN ('FOSSIL_SPECIMEN', 'LIVING_SPECIMEN')\n  AND \"year\" IS NOT NULL AND \"year\" >= {{SINCE}}"
   },
   "subject": {
+    "label": "Species",
+    "plural": "Species",
     "kinds": [
       {
         "id": "species",

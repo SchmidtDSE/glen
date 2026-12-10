@@ -271,6 +271,12 @@ glen keeps no precompute option until an app shows it cannot do without one.
   A custom card can fetch what it likes in `load`, so the API cards fit.
   Tabs inside the report would be sections shown one at a time, an option on
   the report; its design is still a sketch, so this note does not settle it.
+  As built on `v5-sdm` (`preview/variants/iucn.json`, SchmidtDSE/glen#585):
+  the species kind gives `search` and `lookup` queries in place of a list,
+  the five tabs are sections the section menu shows or hides, and every
+  figure but the species card is a card over SQL. The card (photo,
+  Wikipedia summary, Red List badge) and the range and records on the map
+  are app code, `preview/iucn.js`, which moves to global-30x30 with the app.
 - **The high-seas app:** one kind, no region, peers and a Table tab. Its
   config keeps working unchanged.
 
