@@ -53,6 +53,7 @@ A plugin's `setup(ctx, options)` gets:
 | `ctx.addTab(name, label)` | a sidebar tab of the plugin's own, before Chat; returns its pane | v5 (this note) |
 | `ctx.loadH3()` | h3-js, the page's one SRI-pinned copy, so app code draws H3 cells without loading its own | v5 (this note) |
 | `ctx.noteTabNews(name)` | a dot on that tab while it is closed | v5 (this note) |
+| `ctx.addExport({ ready, sections, css })` | sections of the plugin's own in the export, after the report's and before the chat's questions; a plugin offers no download of its own (`core/export-parts.js`) | v5.1 (SchmidtDSE/glen#585) |
 
 And on `window`, from the plugins that make them:
 
