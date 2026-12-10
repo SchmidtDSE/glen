@@ -739,6 +739,15 @@ Choosing a subject gives every query `{{ID}}`, `{{NAME}}` and `{{CELLS}}`, and t
 
 A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's id, or `region`). The link keeps `?subject=county:06037`, and the region needs no key. `choose_subject` takes a `kind`.
 
+**A kind too large to list.** A kind of tens of thousands of subjects, such as the 98,000 species with IUCN range maps, gives a `search` query in place of `list`, and a `lookup` query ([#585](https://github.com/SchmidtDSE/glen/issues/585)). As the reader types, `search` runs with what they typed as `{{QUERY}}` and its rows (`id`, `name`, an optional `label` shown beside the name, and any columns the subject's tokens need) are offered in the search box. `lookup` finds one subject by `{{ID}}`, for a link and for the agent's `choose_subject`, which also searches by name. Both values come with quotes doubled, for use inside an SQL string, and `{{QUERY}}` keeps only letters, digits, spaces and `. ' -`:
+
+```json
+{ "id": "species", "singular": "Species", "plural": "Species",
+  "search": "SELECT sis_taxon_id AS id, scientific_name AS name, common_name_en AS label FROM read_parquet('…') WHERE scientific_name ILIKE '%{{QUERY}}%' OR common_name_en ILIKE '%{{QUERY}}%' LIMIT 12",
+  "lookup": "SELECT sis_taxon_id AS id, scientific_name AS name FROM read_parquet('…') WHERE sis_taxon_id = TRY_CAST('{{ID}}' AS INTEGER)",
+  "cells": "…{{ID}}…" }
+```
+
 **A drawn or uploaded area.** A kind with `"pick": ["draw", "upload"]` (or either one) is an area the reader draws on the map or uploads as a GeoJSON file of polygons or points, and needs no list ([#585](https://github.com/SchmidtDSE/glen/issues/585)). With the kind on show, the picker offers Draw an area and Upload GeoJSON, which start the [draw](#plugins) and [uploads](#geojson-upload) plugins; a button whose plugin the app does not load is left out. The polygons are filled with H3 resolution-10 cells once, and the cells listed compacted when that is shorter SQL than the polygons, so each section reads the same cells without filling again. The area is given to queries as `{{SHAPE}}`, SQL with `h0`, `h8` and `h10`, and the kind's `cells` is `{{SHAPE}}` unless it says how to use it, for example joined to the land grid:
 
 ```json

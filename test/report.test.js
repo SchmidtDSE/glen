@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, subjectBounds, parseSubjectRef, valueAt,
+    loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, lookupId, subjectBounds, parseSubjectRef, valueAt,
 } from '../app/report-config.js';
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
@@ -1086,5 +1086,70 @@ describe('review fixes for the report (SchmidtDSE/glen#583)', () => {
         const body = document.createElement('div');
         renderCard(body, { type: 'number', field: 'n', label: 'Land', area_template: 'of {}' }, { rows: [{ n: 1 }], subjectName: 'Parcels$&2024' });
         expect(body.textContent).toContain('of Parcels$&2024');
+    });
+});
+
+describe('a kind found by search, too large to list (SchmidtDSE/glen#585)', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+    const SPECIES = [
+        { id: '12520', name: 'Lynx pardinus', label: 'Iberian Lynx · VU' },
+        { id: '12519', name: 'Lynx lynx', label: 'Eurasian Lynx · LC' },
+        { id: '219', name: 'Lynx rufus', label: 'Bobcat · LC' },
+    ];
+    const config = {
+        subject: { kinds: [{ id: 'species', singular: 'Species', plural: 'Species', search: "SEARCH '%{{QUERY}}%'", lookup: "LOOKUP '{{ID}}'", cells: 'RANGE {{ID}}' }] },
+        sections: [{ id: 'range', queries: { r: 'AREA OF {{CELLS}}' }, cards: [{ type: 'number', query: 'r', field: 'n', label: 'Range' }] }],
+    };
+    async function make() {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => {
+            const s = sql.match(/^SEARCH '%(.*)%'$/);
+            if (s) return SPECIES.filter(r => r.name.toLowerCase().includes(s[1].toLowerCase()));
+            const l = sql.match(/^LOOKUP '(.*)'$/);
+            if (l) return SPECIES.filter(r => r.id === l[1]);
+            return [{ n: 1 }];
+        });
+        return { spec, query, report: new Report({ spec, query, pane }) };
+    }
+
+    it('needs a lookup query beside its search, and is picked by search', async () => {
+        const { spec } = await make();
+        expect(spec.subject.kinds[0]).toMatchObject({ pick: ['search'], list: null });
+        await expect(loadReport({ subject: { kinds: [{ id: 's', search: 'S {{QUERY}}' }] } }, { base: 'https://app.test/', fetchText }))
+            .rejects.toThrow('no lookup query');
+        expect(searchText("Lynx'; DROP TABLE x;--")).toBe("Lynx'' DROP TABLE x --");
+        expect(lookupId("1'2")).toBe("1''2");
+    });
+
+    it('lists the matches as the reader types, and chooses one by name', async () => {
+        const { report, query } = await make();
+        await report.start();
+        const input = pane.querySelector('.report-picker-input');
+        expect(input.disabled).toBe(false);
+        expect(input.placeholder).toBe('Search for a Species by name');
+        input.value = 'lynx';
+        input.dispatchEvent(new Event('input'));
+        await vi.waitFor(() => expect(pane.querySelectorAll('#report-picker-list option')).toHaveLength(3));
+        expect(pane.querySelector('#report-picker-list option').label).toBe('Iberian Lynx · VU');
+        input.value = 'Lynx rufus';
+        input.dispatchEvent(new Event('change'));
+        expect(report.current).toMatchObject({ id: '219', kind: 'species' });
+        expect(query.mock.calls.map(c => c[0])).toContain('AREA OF RANGE 219');
+    });
+
+    it('finds a subject by id from a link or the agent, and by a name no search has seen', async () => {
+        const { report } = await make();
+        report.choose('12520');                // from the link, before start
+        await report.start();
+        await vi.waitFor(() => expect(report.current?.name).toBe('Lynx pardinus'));
+        const tool = createChooseSubjectTool(report);
+        expect(await tool.execute({ subject: 'lynx' })).toMatchObject({ success: false, error: expect.stringMatching(/matches several: Lynx pardinus \(12520\)/) });
+        expect(await tool.execute({ subject: 'bobcat' })).toMatchObject({ success: false, error: expect.stringMatching(/No .* matches "bobcat"/) });
+        expect(await tool.execute({ subject: 'Lynx lynx' })).toMatchObject({ success: true });
+        expect(report.current.id).toBe('12519');
     });
 });

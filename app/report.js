@@ -26,7 +26,7 @@
 
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen } from './params.js';
-import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
+import { resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, lookupId, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
 import { shapeAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, filterExpression, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
 import { renderCard, pickRow } from './report-cards.js';
 import { escapeHtml, fmt } from './chart-format.js';
@@ -53,6 +53,8 @@ export class Report {
         this.params = params;
         this.pane = pane;
         this.lists = new Map();
+        this.found = new Map();       // kind → Map(id → row): subjects a search or lookup found
+        this._searchSeq = 0;
         this.shapeSources = {};       // { draw?: () => void, upload?: () => void }, from core/report.js
         this._shapeRun = 0;
         this._shapeFilterFns = [];    // (layerId, MapLibre filter | null), for the upload's layer on the map
@@ -143,7 +145,56 @@ export class Report {
 
     /** The rows of a kind's list, each with its kind; empty until it loads. */
     rowsOf(kind) {
-        return this.lists.get(kind)?.rows || [];
+        const listed = this.lists.get(kind)?.rows || [];
+        const found = this.found.get(kind);
+        return found?.size ? [...listed, ...found.values()] : listed;
+    }
+
+    // ── A kind too large to list: found by search (SchmidtDSE/glen#585) ───
+
+    _keep(kind, rows) {
+        if (!this.found.has(kind)) this.found.set(kind, new Map());
+        const m = this.found.get(kind);
+        return rows.map(r => {
+            const row = { ...r, id: String(r.id), name: String(r.name ?? r.id), kind };
+            m.set(row.id, row);
+            return row;
+        });
+    }
+
+    /** The subjects of a search kind whose names match what was typed. */
+    async searchKind(kind, text) {
+        const k = this.kindOf(kind);
+        if (!k?.search || searchText(text).length < 3) return [];
+        const rows = await this.query(expand(k.search, { ...this.tokens(), QUERY: searchText(text) }, `the ${k.singular} search`));
+        return this._keep(kind, rows);
+    }
+
+    /** One subject of a search kind by its id, or null. */
+    async lookupKind(kind, id) {
+        const k = this.kindOf(kind);
+        if (!k?.lookup || !lookupId(id)) return null;
+        const rows = await this.query(expand(k.lookup, { ...this.tokens(), ID: lookupId(id) }, `the ${k.singular} lookup`));
+        return rows.length ? this._keep(kind, rows.slice(0, 1))[0] : null;
+    }
+
+    /** choose() for a subject no list holds: by id, then by name, from the server. */
+    _remoteChoose(kinds, text, source) {
+        const promise = (async () => {
+            for (const k of kinds) {
+                const row = await this.lookupKind(k.id, text).catch(() => null);
+                if (row) return { row, matches: [row] };
+            }
+            const rows = (await Promise.all(kinds.map(k => this.searchKind(k.id, text).catch(() => [])))).flat();
+            return findSubject(rows, text);
+        })().then(found => {
+            if (found.row) {
+                if (found.row.kind !== this.kind) this._selectKind(found.row.kind);
+                this._setCurrent(found.row, source);
+            }
+            return found;
+        });
+        return { row: null, matches: [], pending: true, promise };
     }
 
     /** The subject's id among the peers queries' rows, which are the first kind's; null for another kind or the region. */
@@ -496,8 +547,8 @@ export class Report {
         const have = this.lists.get(kind);
         if (have) return have.promise;
         const k = this.kindOf(kind);
-        if (isShapePick(k.pick)) {
-            // a drawn or uploaded area: nothing to list
+        if (isShapePick(k.pick) || !k.list) {
+            // a drawn or uploaded area, or a kind found by search: nothing to list
             const done = { rows: [], error: null, done: true, promise: Promise.resolve() };
             this.lists.set(kind, done);
             return done.promise;
@@ -562,6 +613,11 @@ export class Report {
             return { row: null, matches: [], pending: true };
         }
         const found = findSubject(kinds.flatMap(k => this.rowsOf(k.id)), ref.text);
+        const searched = kinds.filter(k => k.search);
+        // the few subjects a search kind has seen decide only an exact id or name; the server holds the rest
+        const t = ref.text.toLowerCase();
+        const sure = found.row && (!this.kindOf(found.row.kind)?.search || found.row.id === ref.text || found.row.name.toLowerCase() === t);
+        if (!sure && searched.length && ref.text) return this._remoteChoose(searched, ref.text, source);
         if (!found.row) return found;
         if (found.row.kind !== this.kind) this._selectKind(found.row.kind);
         this._setCurrent(found.row, source);
@@ -1036,6 +1092,26 @@ export class Report {
                     input.setCustomValidity(found.row || found.pending ? '' : `No ${k?.singular || subj.label} is called that.`);
                     input.reportValidity?.();
                 });
+                // a kind found by search: its matches as the reader types
+                let timer = null;
+                input.addEventListener('input', () => {
+                    const k = this.kindOf(this.kind);
+                    if (!k?.search) return;
+                    clearTimeout(timer);
+                    const text = input.value;
+                    timer = setTimeout(async () => {
+                        const seq = ++this._searchSeq;
+                        let rows = [];
+                        try { rows = await this.searchKind(k.id, text); } catch (err) { console.warn(`[report] The ${k.singular} search failed:`, err?.message || err); }
+                        if (seq !== this._searchSeq) return;
+                        list.replaceChildren(...rows.map(r => {
+                            const o = doc.createElement('option');
+                            o.value = r.name;
+                            if (r.label) o.label = r.label;
+                            return o;
+                        }));
+                    }, 300);
+                });
                 picker.append(label, input, list);
                 this.input = input;
                 this.inputLabel = label;
@@ -1238,7 +1314,7 @@ export class Report {
                     this.input.placeholder = 'The list did not load';
                 } else {
                     this.input.disabled = !entry?.done;
-                    this.input.placeholder = entry?.done ? `Find ${article(k.singular)} ${k.singular}` : 'Loading the list…';
+                    this.input.placeholder = entry?.done ? (k.search ? `Search for ${article(k.singular)} ${k.singular} by name` : `Find ${article(k.singular)} ${k.singular}`) : 'Loading the list…';
                 }
                 this.datalist.replaceChildren(...(entry?.rows || []).map(r => {
                     const o = this.doc.createElement('option');
