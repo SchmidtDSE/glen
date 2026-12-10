@@ -26,6 +26,7 @@ import { buildAppHeader, resolveHeaderConfig } from './app-header.js';
 import { applyTheme } from './theme.js';
 import { initMobileSheet } from './mobile-sheet.js';
 import { micIcon } from './icons.js';
+import { attachModelMenu } from './model-menu.js';
 
 // State exposed to main.js so it can wire map.resize() into the drag loop.
 export const sidebarHooks = {
@@ -105,6 +106,8 @@ function buildFloatingLayout(_appConfig, title, linksAbsorbed = false) {
     });
     footerRight.append(modelSelector);
     footer.append(footerRight);
+    // The harness fills the <select>; the page draws its menu (model-menu.js).
+    attachModelMenu(modelSelector);
 
     container.append(header, messages, inputContainer, footer);
     document.body.appendChild(container);
@@ -200,6 +203,8 @@ function buildSidebarLayout(appConfig, title, linksAbsorbed = false) {
     });
     footerRight.append(modelSelector);
     footer.append(footerRight);
+    // The harness fills the <select>; the page draws its menu (model-menu.js).
+    attachModelMenu(modelSelector);
 
     sidebar.append(
         resizeHandle,
