@@ -23,12 +23,12 @@ describe('sidebar tabs', () => {
     const tab = name => document.querySelector(`.sidebar-tab[data-tab="${name}"]`);
     beforeEach(() => localStorage.clear());
 
-    it('puts Layers, Report and Chat after the header, and opens on Chat', () => {
+    it('puts View, Explore and Chat after the header, and opens on Chat', () => {
         const tabs = build();
         expect(document.getElementById('sidebar-header').nextElementSibling.id).toBe('sidebar-tabs');
-        expect([...document.querySelectorAll('.sidebar-tab')].map(b => b.textContent)).toEqual(['Layers', 'Report', 'Table', 'Chat']);
+        expect([...document.querySelectorAll('.sidebar-tab')].map(b => b.textContent)).toEqual(['View', 'Explore', 'Table', 'Chat']);
         // Report and Table show only with something in them
-        expect([...document.querySelectorAll('.sidebar-tab:not([hidden])')].map(b => b.textContent)).toEqual(['Layers', 'Chat']);
+        expect([...document.querySelectorAll('.sidebar-tab:not([hidden])')].map(b => b.textContent)).toEqual(['View', 'Chat']);
         expect(tabs.active).toBe('chat');
         expect(document.body.dataset.tab).toBe('chat');
         expect(tab('chat').getAttribute('aria-selected')).toBe('true');
@@ -127,7 +127,7 @@ describe("a plugin's own tab (SchmidtDSE/glen#585)", () => {
     it('goes before Chat with a pane of its own, shown only while open', () => {
         const tabs = build();
         const sdm = tabs.addTab('sdm', 'SDM');
-        expect([...document.querySelectorAll('.sidebar-tab:not([hidden])')].map(b => b.textContent)).toEqual(['Layers', 'SDM', 'Chat']);
+        expect([...document.querySelectorAll('.sidebar-tab:not([hidden])')].map(b => b.textContent)).toEqual(['View', 'SDM', 'Chat']);
         expect(document.getElementById('sidebar-layers-pane').nextElementSibling).toBe(sdm);
         expect(sdm.hidden).toBe(true);
         tab('sdm').click();
@@ -143,7 +143,7 @@ describe("a plugin's own tab (SchmidtDSE/glen#585)", () => {
         // a second plugin's pane follows the first
         const other = tabs.addTab('other', 'Other');
         expect(sdm.nextElementSibling).toBe(other);
-        // arrow keys follow the bar: Layers, SDM, Other, Chat
+        // arrow keys follow the bar: View, SDM, Other, Chat
         tabs.setTab('layers');
         const key = k => document.getElementById('sidebar-tabs').dispatchEvent(new KeyboardEvent('keydown', { key: k }));
         key('ArrowRight');

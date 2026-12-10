@@ -653,14 +653,14 @@ Since v5 every app has one layout ([#572](https://github.com/SchmidtDSE/glen/iss
 
 | Tab | Holds | Shown when |
 |---|---|---|
-| Layers | Basemap (the basemap buttons, Globe, Hex grid and the panel's actions), then the layer list, with each layer's controls and legend under its row | always |
-| Report | the subject picker, Settings, the report's sections of cards and Save report, then charts | the app or the agent has put something there |
+| View | Basemap (the basemap buttons, Globe, Hex grid and the panel's actions), then the layer list, with each layer's controls and legend under its row | always |
+| Explore | the subject picker, Settings, the report's sections of cards and Save report, then charts | the app or the agent has put something there |
 | Table | every subject ranked | the app has a `table` (see [Report and table](#report-and-table)) |
 | Chat | the agent | the app has chat (see [No chat](#no-chat)) |
 
-An app may rename any tab with `tabs`, keyed by `layers`, `report`, `table` or `chat`. Pages such as About, Methods and Data are links in the [app header](#app-header)'s nav, not tabs. When the tabs don't fit the sidebar, the tab bar scrolls.
+The tabs are named for what the reader does there. An app may rename any tab with `tabs`, keyed by its id: `layers` (View), `report` (Explore), `table` or `chat`. Pages such as About, Methods and Data are links in the [app header](#app-header)'s nav, not tabs. When the tabs don't fit the sidebar, the tab bar scrolls.
 
-A page opens on Chat when the app has chat, else on Report when the app has settings or charts, else on Layers. A tab the reader picks is remembered for that page. The agent never switches tabs: a tab that gains something while another is open, such as a chart the agent drew or a slider it made, gets a dot, and what arrived is brought into view when the reader opens it.
+A page opens on Chat when the app has chat, else on Explore when the app has settings or charts, else on View. A tab the reader picks is remembered for that page. The agent never switches tabs: a tab that gains something while another is open, such as a chart the agent drew or a slider it made, gets a dot, and what arrived is brought into view when the reader opens it.
 
 The sidebar's left edge is draggable (width clamps to `[280px, 60vw]`), and a header button hides it for an unobstructed map; a "show" button on the map brings it back. Below a viewport width of 700px the sidebar is a bottom sheet with peek, half and full heights and the same tabs. The legend of a layer with no row and the H3 badge stay on the map.
 
@@ -721,7 +721,7 @@ Anywhere a block takes SQL or text, it also takes `{ "file": "…" }`, a path re
 
 Choosing a subject gives every query `{{ID}}`, `{{NAME}}` and `{{CELLS}}`, and the list row's other columns upper-cased (`{{REGION}}` for a `region` column). The link keeps the chosen subject (`?subject=`), and the agent can choose one with `choose_subject`.
 
-**Kinds of subject.** A subject can be one of several kinds, each with its own list, cells and outlines, and a `region` that is the subject when no area is chosen ([#572](https://github.com/SchmidtDSE/glen/issues/572), `docs/design/v5-subjects.md`). The Report tab then opens with a row of buttons, the region first, and a picker for the kind on show. A kind's list loads the first time it is shown.
+**Kinds of subject.** A subject can be one of several kinds, each with its own list, cells and outlines, and a `region` that is the subject when no area is chosen ([#572](https://github.com/SchmidtDSE/glen/issues/572), `docs/design/v5-subjects.md`). The Explore tab then opens with a row of buttons, the region first, and a picker for the kind on show. A kind's list loads the first time it is shown.
 
 ```json
 "subject": {
@@ -784,7 +784,7 @@ A **subject reference** runs a card's query over the region as well, with the sa
 
 ### The saved report
 
-The Report tab's **Save report** saves the chosen subject's report as one HTML file: the map, the report's sections as shown, each query's SQL with its rows, and the data sources. Printed from a browser, it is the PDF. The chat's export is the same document with the questions after it. `"export": false` turns both off. The `report` block gives its opening:
+The Explore tab's **Save report** saves the chosen subject's report as one HTML file: the map, the report's sections as shown, each query's SQL with its rows, and the data sources. Printed from a browser, it is the PDF. The chat's export is the same document with the questions after it. `"export": false` turns both off. The `report` block gives its opening:
 
 ```json
 "report": {
@@ -847,7 +847,7 @@ A query marked `"peers": true` returns every subject's rows, with an `id` column
 
 Number cards in a section sit together in a row of tiles. `method` folds under the section's cards.
 
-With `"report": { "section_menu": true }` (or `{ "label": "Themes" }` to name it), the Report tab offers a chip per section above the report, as glen-charts' explorer offers its themes. All are on at first; a section the reader turns off is hidden, runs no queries and is left out of the saved report and of what the agent is told, and the link keeps the sections on show (`?sections=habitat,water`, or `none`). A section with `"in_menu": false` stays out of the menu and is always shown, as an overview would be. A section's `peers` query that no card reads, the Table tab's, runs whichever sections are on show.
+With `"report": { "section_menu": true }` (or `{ "label": "Themes" }` to name it), the Explore tab offers a chip per section above the report, as glen-charts' explorer offers its themes. All are on at first; a section the reader turns off is hidden, runs no queries and is left out of the saved report and of what the agent is told, and the link keeps the sections on show (`?sections=habitat,water`, or `none`). A section with `"in_menu": false` stays out of the menu and is always shown, as an overview would be. A section's `peers` query that no card reads, the Table tab's, runs whichever sections are on show.
 
 With `"report": { "lazy": true }`, a section runs its queries only when it comes within a screen of the view, and each new subject starts over, so only the sections in view run at once ([#585](https://github.com/SchmidtDSE/glen/issues/585)). A report whose lower sections are slow, such as a species' habitat and climate over a continent-wide range, then answers the first sections in seconds. A section's own `"lazy": false` (or `true`) overrides the report's. A section not yet in view says it loads when scrolled to, is left out of the saved report, and is listed to the agent as not loaded; peers queries run regardless, for the Table tab.
 
@@ -1256,7 +1256,7 @@ The token comes from the server's operator. In user-provided mode the field sits
 
 `plugins/charts.js` adds a `render_chart` tool that turns a query result into a **bar**, **line**, **scatter**, or **histogram** chart ([#277](https://github.com/SchmidtDSE/glen/issues/277)). Without the plugin, the agent answers with the map and SQL result tables.
 
-Charts are cards in a Charts section of the sidebar's **Report** tab, newest first, under the [settings](#controls) if the app has any ([#391](https://github.com/SchmidtDSE/glen/issues/391), [#562](https://github.com/SchmidtDSE/glen/issues/562)). They never cover the map. A chart the agent draws while another tab is open marks the Report tab with a dot rather than switching to it ([#572](https://github.com/SchmidtDSE/glen/issues/572)). Each card has a button that shows the chart large and a ▾ that folds it to its title. A chart the agent drew also has a ✕ that removes it; a chart from the app's config has none, since nothing could bring it back.
+Charts are cards in a Charts section of the sidebar's **Explore** tab, newest first, under the [settings](#controls) if the app has any ([#391](https://github.com/SchmidtDSE/glen/issues/391), [#562](https://github.com/SchmidtDSE/glen/issues/562)). They never cover the map. A chart the agent draws while another tab is open marks the Explore tab with a dot rather than switching to it ([#572](https://github.com/SchmidtDSE/glen/issues/572)). Each card has a button that shows the chart large and a ▾ that folds it to its title. A chart the agent drew also has a ✕ that removes it; a chart from the app's config has none, since nothing could bring it back.
 
 The agent calls `render_chart` with a chart type, the columns to plot (`x`, `y`, optional `series`), and the data — either an inline `data` array it already computed, or a `sql` query the card runs through the `query` tool of an SQL server added with `plugins/mcp.js` (so large result sets never pass back through the LLM; if both are supplied, `sql` wins). An optional `title` and `x_label` / `y_label` name the chart and its axes.
 
@@ -1285,7 +1285,7 @@ The plugin's `charts` option lists charts to draw when the app opens. Each is a 
 
 ### Controls
 
-`plugins/controls.js` adds a Settings section to the sidebar's Report tab, with controls whose values enter SQL as `{{TOKEN}}`s ([#426](https://github.com/SchmidtDSE/glen/issues/426)). The controls are glen-charts' settings controls: pill buttons, a menu, a slider over clickable stops, and a two-handle range. A slider or range sets its value when the handle is released. A chart whose SQL uses a token re-runs when the reader changes that control, as does a [live hex layer](#hex-tile-layers), after the controls have been still for a moment. While it re-runs the chart is dimmed and says it is updating, and a failed run is reported on the chart. A change re-runs only the charts that use a token it changed, and a chart hidden by its `when` runs only once it is shown.
+`plugins/controls.js` adds a Settings section to the sidebar's Explore tab, with controls whose values enter SQL as `{{TOKEN}}`s ([#426](https://github.com/SchmidtDSE/glen/issues/426)). The controls are glen-charts' settings controls: pill buttons, a menu, a slider over clickable stops, and a two-handle range. A slider or range sets its value when the handle is released. A chart whose SQL uses a token re-runs when the reader changes that control, as does a [live hex layer](#hex-tile-layers), after the controls have been still for a moment. While it re-runs the chart is dimmed and says it is updating, and a failed run is reported on the chart. A change re-runs only the charts that use a token it changed, and a chart hidden by its `when` runs only once it is shown.
 
 A control is written in the form of a glen-charts param: an id, a label, a token, its options and how it is drawn. glen's controls were ported from glen-charts and now change on their own, so a param from glen-charts may need changes here:
 

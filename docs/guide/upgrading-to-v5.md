@@ -21,13 +21,13 @@ Then load the app at desktop and phone width and look at each tab.
 | v4 | v5 |
 |---|---|
 | A floating layout (`sidebar.enabled: false`) or a sidebar, with the layer list above the chat and a splitter between them | One sidebar of tabs at every width. `sidebar.enabled` is no longer read. |
-| The layer panel's Map and Analysis views | The Layers and Report tabs |
-| The Map section | The Basemap section, in the Layers tab |
+| The layer panel's Map and Analysis views | The View and Explore tabs |
+| The Map section | The Basemap section, in the View tab |
 | The chat's fold and `chat_title` | The Chat tab. `chat_title` is no longer read; `sidebar.title` heads the sidebar. |
 | On a phone, the sheet's own tab buttons | The sidebar's tabs, in the sheet |
 | The layer panel's fold button | Gone. Each section still folds by its heading. |
 
-A page opens on Chat when the app has chat, else on Report when it has settings or cards, else on Layers. A tab the reader picks is remembered for that page. The agent never switches tabs. A tab that gains something while another is open, such as a chart the agent drew, gets a dot, and a tab with something still loading shows a spinner.
+A page opens on Chat when the app has chat, else on Explore when it has settings or cards, else on View. A tab the reader picks is remembered for that page. The agent never switches tabs. A tab that gains something while another is open, such as a chart the agent drew, gets a dot, and a tab with something still loading shows a spinner.
 
 `sidebar.default_width` and `sidebar.title` work as before. See [Sidebar layout](./configuration#sidebar-layout).
 
@@ -45,7 +45,7 @@ Each of these is optional and written in `layers-input.json`. glen loads the cod
 | Block | What it does | See |
 |---|---|---|
 | `tabs` | Renames any tab, such as `{ "table": "Ranking" }` | [Sidebar layout](./configuration#sidebar-layout) |
-| `subject`, `sections`, `tokens` | A report on the Report tab: a subject the reader chooses by list, search or a click on the map, and sections of cards over SQL | [Report and table](./configuration#report-and-table) |
+| `subject`, `sections`, `tokens` | A report on the Explore tab: a subject the reader chooses by list, search or a click on the map, and sections of cards over SQL | [Report and table](./configuration#report-and-table) |
 | `table` | The Table tab: every subject ranked by a score the reader re-weights, coloured on the map | [Table](./configuration#table) |
 
 An app with a report has the export on unless it sets `"export": false`. The export starts with the report, then the chat's questions, and an app with no chat can export its report alone. See [Chat export](./configuration#chat-export).

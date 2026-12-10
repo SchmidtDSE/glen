@@ -37,10 +37,14 @@ sidebar is the bottom sheet, with the same tabs.
 
 | Tab | Holds | Shown when |
 |---|---|---|
-| Layers | Basemap (the basemap buttons, globe, hex grid, upload and the panel's actions), then the layer groups | always |
-| Report | Settings, then cards (charts today) | the app or the agent has put something there |
+| View (`layers`) | Basemap (the basemap buttons, globe, hex grid, upload and the panel's actions), then the layer groups | always |
+| Explore (`report`) | Settings, then cards (charts today) | the app or the agent has put something there |
 | Table | the subjects ranked (`v5-blocks.md`) | the app has a `table` |
 | Chat | the agent | the app has chat (`"chat": false` turns it off, SchmidtDSE/glen#576) |
+
+**Tabs are named for what the reader does** (Carl, 2026-12-10): View, Explore
+and Chat, rather than the passive Layers and Report. Their ids stay `layers`
+and `report`, which configs (`tabs`), links and CSS use.
 
 An app may rename a tab with `tabs`, as in `{"table": "Ranking"}`. A tab bar
 too wide for the sidebar scrolls.
@@ -49,9 +53,9 @@ too wide for the sidebar scrolls.
 - **The splitter between layers and chat is removed,** and so is the chat's
   fold. Each tab has the sidebar's full height.
 - **The panel's Map and Analysis switch is removed.** Its two views become
-  the Layers and Report tabs.
-- **"Map" becomes Basemap** as a section heading inside the Layers tab, and
-  the tab is called Layers. The Layers heading inside it goes, so the layer
+  the View and Explore tabs.
+- **"Map" becomes Basemap** as a section heading inside the View tab, and
+  the tab is called View. The Layers heading inside it goes, so the layer
   groups sit directly under Basemap.
 - **Wide tabs keep the map.** A tab may widen the sidebar, as a Table tab
   may later; no tab takes the whole width.
