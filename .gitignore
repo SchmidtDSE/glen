@@ -47,7 +47,8 @@ config.local.json
 secrets.yaml
 
 # Node / VitePress
-node_modules/
+# no trailing slash: a worktree's node_modules may be a symlink, which node_modules/ does not match
+node_modules
 docs/.vitepress/dist/
 docs/.vitepress/cache/
 
