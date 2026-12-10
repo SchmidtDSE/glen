@@ -739,6 +739,15 @@ Choosing a subject gives every query `{{ID}}`, `{{NAME}}` and `{{CELLS}}`, and t
 
 A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's id, or `region`). The link keeps `?subject=county:06037`, and the region needs no key. `choose_subject` takes a `kind`.
 
+**A kind too large to list.** A kind of tens of thousands of subjects, such as the 98,000 species with IUCN range maps, gives a `search` query in place of `list`, and a `lookup` query ([#585](https://github.com/SchmidtDSE/glen/issues/585)). As the reader types, `search` runs with what they typed as `{{QUERY}}` and its rows (`id`, `name`, an optional `label` shown beside the name, and any columns the subject's tokens need) are offered in the search box. `lookup` finds one subject by `{{ID}}`, for a link and for the agent's `choose_subject`, which also searches by name. Both values come with quotes doubled, for use inside an SQL string, and `{{QUERY}}` keeps only letters, digits, spaces and `. ' -`:
+
+```json
+{ "id": "species", "singular": "Species", "plural": "Species",
+  "search": "SELECT sis_taxon_id AS id, scientific_name AS name, common_name_en AS label FROM read_parquet('…') WHERE scientific_name ILIKE '%{{QUERY}}%' OR common_name_en ILIKE '%{{QUERY}}%' LIMIT 12",
+  "lookup": "SELECT sis_taxon_id AS id, scientific_name AS name FROM read_parquet('…') WHERE sis_taxon_id = TRY_CAST('{{ID}}' AS INTEGER)",
+  "cells": "…{{ID}}…" }
+```
+
 **A drawn or uploaded area.** A kind with `"pick": ["draw", "upload"]` (or either one) is an area the reader draws on the map or uploads as a GeoJSON file of polygons or points, and needs no list ([#585](https://github.com/SchmidtDSE/glen/issues/585)). With the kind on show, the picker offers Draw an area and Upload GeoJSON, which start the [draw](#plugins) and [uploads](#geojson-upload) plugins; a button whose plugin the app does not load is left out. The polygons are filled with H3 resolution-10 cells once, and the cells listed compacted when that is shorter SQL than the polygons, so each section reads the same cells without filling again. The area is given to queries as `{{SHAPE}}`, SQL with `h0`, `h8` and `h10`, and the kind's `cells` is `{{SHAPE}}` unless it says how to use it, for example joined to the land grid:
 
 ```json
@@ -839,6 +848,8 @@ A query marked `"peers": true` returns every subject's rows, with an `id` column
 Number cards in a section sit together in a row of tiles. `method` folds under the section's cards.
 
 With `"report": { "section_menu": true }` (or `{ "label": "Themes" }` to name it), the Report tab offers a chip per section above the report, as glen-charts' explorer offers its themes. All are on at first; a section the reader turns off is hidden, runs no queries and is left out of the saved report and of what the agent is told, and the link keeps the sections on show (`?sections=habitat,water`, or `none`). A section with `"in_menu": false` stays out of the menu and is always shown, as an overview would be. A section's `peers` query that no card reads, the Table tab's, runs whichever sections are on show.
+
+With `"report": { "lazy": true }`, a section runs its queries only when it comes within a screen of the view, and each new subject starts over, so only the sections in view run at once ([#585](https://github.com/SchmidtDSE/glen/issues/585)). A report whose lower sections are slow, such as a species' habitat and climate over a continent-wide range, then answers the first sections in seconds. A section's own `"lazy": false` (or `true`) overrides the report's. A section not yet in view says it loads when scrolled to, is left out of the saved report, and is listed to the agent as not loaded; peers queries run regardless, for the Table tab.
 
 ### Table
 
@@ -1459,9 +1470,40 @@ The [`geocode` tool](#geocoding-optional) is on by default, but `get_user_locati
 
 The CSV has every column, with geometry as WKT and lists or structs as JSON. GeoJSON takes the result's first GEOMETRY column as each feature's geometry and the other columns as its properties; a result with no GEOMETRY column has no GeoJSON, and the button says so. 64-bit integers such as H3 cell ids are written in full.
 
+### Species distribution models
+
+`plugins/sdm.js` adds an SDM tab before Chat ([#585](https://github.com/SchmidtDSE/glen/issues/585)). A reader chooses a species from GBIF (or, with `obis`, a marine species from OBIS), or uses an uploaded GeoJSON file of points, sets the study area, methods, predictors and an optional future climate, and fits a model on the [hexsdm](https://schmidtdse.github.io/hexsdm/) server. The suitability and range are drawn on the map, with the cross-validation, where the range lies, and code in Python and R that sends the same request. A GBIF or OBIS request is kept in the page's link (`?sdm=`), so the link reopens the model; the server returns its stored run for the same request.
+
+The tab calls the server's tools through the [MCP plugin](#mcp-servers), so list the SDM server among its `servers` (the agent can then fit models too), and the record preview and comparisons run as SQL on the app's SQL server:
+
+```json
+{ "url": "https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/core/plugins/mcp.js",
+  "options": { "servers": [
+    { "url": "https://duckdb-mcp.nrp-nautilus.io/mcp", "prompt": "geospatial-analyst" },
+    { "url": "https://global-30x30.nrp-nautilus.io/api/sdm", "optional": true } ] } },
+{ "url": "https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/core/plugins/sdm.js",
+  "options": {
+    "gbif": { "index": "s3://public-gbif/2026-09/species-h0-index.parquet", "hex": "s3://public-gbif/2026-09/hex/h0=*/data_0.parquet" },
+    "iucn": { "hex": "…", "index": "…", "taxonomy": "…" },
+    "protected_areas": [{ "label": "WDPA", "hex": "s3://public-wdpa/wdpa/hex/h0=*/data_0.parquet" }] } }
+```
+
+| Option | Description |
+|---|---|
+| `label` | The tab's name; `SDM` by default. |
+| `gbif` | `index` (species by `h0`) and `hex` (records by H3 cell): the species search and the record preview. Without it, only uploaded points. `note` replaces the line under the search box. |
+| `obis` | `hex`: offers marine species, named from WoRMS. |
+| `land` | A hex dataset of land cells (`h0`, `h8`), to warn before fitting a land model to a mostly offshore species. |
+| `iucn` | `hex`, `index` and `taxonomy`: draws the species' IUCN range, and after a fit gives the model's agreement with it. |
+| `protected_areas` | Hex datasets (`h0`, `h8`) of protected areas, each `{ "label", "hex" }`: the share of the modelled range inside any of them. `protected_label` names the figure. |
+| `methods_url` | The methods page the tab links to. |
+| `server_url` | The address the Python and R code sends to, if not the one the tools came from. |
+
+A dataset left out leaves its comparison out. Uploaded points come from the [upload plugin](#geojson-upload): a column such as `presence` with `0` marks a true absence, and "Only points where" keeps one value of a column, such as one species of several. An upload is too large to keep in a link.
+
 ### Writing a plugin
 
-A plugin is an ES module whose default export is `{ name, setup(ctx, options) }`. `setup` runs after the map and the map tools exist and before the agent is built. `ctx` holds the merged config, the `MapManager`, the catalog, the tool registry, `addPrompt(text)` and `onReady(fn)`; `core/README.md` lists them. Prompt text should stay the same for a deployment, so that providers can cache the prompt prefix (see `docs/design/prompt-prefix-stability.md`).
+A plugin is an ES module whose default export is `{ name, setup(ctx, options) }`. `setup` runs after the map and the map tools exist and before the agent is built. `ctx` holds the merged config, the `MapManager`, the catalog, the tool registry, `addPrompt(text)` and `onReady(fn)`, `query(sql)` and `callTool(name, args)` for the app's servers, and `addTab(name, label)` for a sidebar tab of the plugin's own; `core/README.md` lists them. Before writing one, see `docs/design/v5-extensions.md` for what belongs in a plugin and what in config. Prompt text should stay the same for a deployment, so that providers can cache the prompt prefix (see `docs/design/prompt-prefix-stability.md`).
 
 ## System prompt
 

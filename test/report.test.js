@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, subjectBounds, parseSubjectRef, valueAt,
+    loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, lookupId, subjectBounds, parseSubjectRef, valueAt,
 } from '../app/report-config.js';
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
@@ -1086,5 +1086,153 @@ describe('review fixes for the report (SchmidtDSE/glen#583)', () => {
         const body = document.createElement('div');
         renderCard(body, { type: 'number', field: 'n', label: 'Land', area_template: 'of {}' }, { rows: [{ n: 1 }], subjectName: 'Parcels$&2024' });
         expect(body.textContent).toContain('of Parcels$&2024');
+    });
+});
+
+describe('a kind found by search, too large to list (SchmidtDSE/glen#585)', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+    const SPECIES = [
+        { id: '12520', name: 'Lynx pardinus', label: 'Iberian Lynx · VU' },
+        { id: '12519', name: 'Lynx lynx', label: 'Eurasian Lynx · LC' },
+        { id: '219', name: 'Lynx rufus', label: 'Bobcat · LC' },
+    ];
+    const config = {
+        subject: { kinds: [{ id: 'species', singular: 'Species', plural: 'Species', search: "SEARCH '%{{QUERY}}%'", lookup: "LOOKUP '{{ID}}'", cells: 'RANGE {{ID}}' }] },
+        sections: [{ id: 'range', queries: { r: 'AREA OF {{CELLS}}' }, cards: [{ type: 'number', query: 'r', field: 'n', label: 'Range' }] }],
+    };
+    async function make() {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => {
+            const s = sql.match(/^SEARCH '%(.*)%'$/);
+            if (s) return SPECIES.filter(r => r.name.toLowerCase().includes(s[1].toLowerCase()));
+            const l = sql.match(/^LOOKUP '(.*)'$/);
+            if (l) return SPECIES.filter(r => r.id === l[1]);
+            return [{ n: 1 }];
+        });
+        return { spec, query, report: new Report({ spec, query, pane }) };
+    }
+
+    it('needs a lookup query beside its search, and is picked by search', async () => {
+        const { spec } = await make();
+        expect(spec.subject.kinds[0]).toMatchObject({ pick: ['search'], list: null });
+        await expect(loadReport({ subject: { kinds: [{ id: 's', search: 'S {{QUERY}}' }] } }, { base: 'https://app.test/', fetchText }))
+            .rejects.toThrow('no lookup query');
+        expect(searchText("Lynx'; DROP TABLE x;--")).toBe("Lynx'' DROP TABLE x --");
+        expect(lookupId("1'2")).toBe("1''2");
+    });
+
+    it('lists the matches as the reader types, and chooses one by name', async () => {
+        const { report, query } = await make();
+        await report.start();
+        const input = pane.querySelector('.report-picker-input');
+        expect(input.disabled).toBe(false);
+        expect(input.placeholder).toBe('Search for a Species by name');
+        input.value = 'lynx';
+        input.dispatchEvent(new Event('input'));
+        await vi.waitFor(() => expect(pane.querySelectorAll('#report-picker-list option')).toHaveLength(3));
+        expect(pane.querySelector('#report-picker-list option').label).toBe('Iberian Lynx · VU');
+        input.value = 'Lynx rufus';
+        input.dispatchEvent(new Event('change'));
+        expect(report.current).toMatchObject({ id: '219', kind: 'species' });
+        expect(query.mock.calls.map(c => c[0])).toContain('AREA OF RANGE 219');
+    });
+
+    it('finds a subject by id from a link or the agent, and by a name no search has seen', async () => {
+        const { report } = await make();
+        report.choose('12520');                // from the link, before start
+        await report.start();
+        await vi.waitFor(() => expect(report.current?.name).toBe('Lynx pardinus'));
+        const tool = createChooseSubjectTool(report);
+        expect(await tool.execute({ subject: 'lynx' })).toMatchObject({ success: false, error: expect.stringMatching(/matches several: Lynx pardinus \(12520\)/) });
+        expect(await tool.execute({ subject: 'bobcat' })).toMatchObject({ success: false, error: expect.stringMatching(/No .* matches "bobcat"/) });
+        expect(await tool.execute({ subject: 'Lynx lynx' })).toMatchObject({ success: true });
+        expect(report.current.id).toBe('12519');
+        // a server answer that comes back after the reader chose another subject changes nothing
+        const late = report.choose('bobcat lynx');
+        report.choose('Lynx pardinus');
+        expect(report.current.id).toBe('12520');
+        expect(await late.promise).toMatchObject({ row: null, superseded: true });
+        expect(report.current.id).toBe('12520');
+    });
+});
+
+describe('tokens the controls and the config both define', () => {
+    it('warns that the controls\' value is used', async () => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        const spec = await loadReport({ tokens: { RANGE: 'h0s AS (…)' }, sections: [{ id: 's', queries: { q: 'SELECT 1 AS n' }, cards: [{ type: 'number', query: 'q', field: 'n' }] }] }, { base: 'https://app.test/', fetchText });
+        const params = { tokens: () => ({ RANGE: 'likely' }), subscribe: () => () => {}, values: {}, params: [] };
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await new Report({ spec, query: async () => [{ n: 1 }], params, pane: document.getElementById('pane') }).start();
+        expect(warn.mock.calls.flat().join(' ')).toMatch(/The controls set \{\{RANGE\}\}/);
+        warn.mockRestore();
+    });
+});
+
+describe('sections that load when they come into view', () => {
+    let pane, io;
+    // a stand-in IntersectionObserver: the test says which sections are in view
+    class FakeIO {
+        constructor(cb) { this.cb = cb; this.targets = new Set(); io = this; }
+        observe(el) { this.targets.add(el); }
+        unobserve(el) { this.targets.delete(el); }
+        show(...ids) { this.cb([...this.targets].map(t => ({ target: t, isIntersecting: ids.includes(t.dataset.group) }))); }
+    }
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+        window.IntersectionObserver = FakeIO;
+    });
+    const config = (lazy) => ({
+        subject: { label: 'Area', list: 'LIST', cells: 'CELLS {{ID}}' },
+        report: { lazy },
+        sections: [
+            { id: 'top', lazy: false, queries: { a: 'TOP {{ID}}' }, cards: [{ type: 'number', query: 'a', field: 'n', label: 'Top' }] },
+            { id: 'deep', queries: { b: 'DEEP {{ID}}' }, cards: [{ type: 'number', query: 'b', field: 'n', label: 'Deep' }] },
+            { id: 'ranked', queries: { p: { sql: 'PEERS', peers: true } }, cards: [{ type: 'number', query: 'p', field: 'n', label: 'Peers' }] },
+        ],
+    });
+    async function make(lazy = true) {
+        const spec = await loadReport(config(lazy), { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => (sql === 'LIST' ? [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }] : sql === 'PEERS' ? [{ id: 'a', n: 7 }, { id: 'b', n: 8 }] : [{ n: 1 }]));
+        const report = new Report({ spec, query, pane });
+        await report.start();
+        return { report, sent: () => query.mock.calls.map(c => c[0]) };
+    }
+    const card = label => pane.querySelector(`[data-group="${label.toLowerCase()}"] .report-card`);
+
+    it('runs a section only once it comes into view, and again only in view for the next subject', async () => {
+        const { report, sent } = await make();
+        report.choose('a');
+        await vi.waitFor(() => expect(sent()).toContain('TOP a'));
+        expect(sent()).not.toContain('DEEP a');
+        // the Table tab's peers query runs whether or not its section is in view
+        expect(sent()).toContain('PEERS');
+        expect(card('Deep').textContent).toMatch('Loads when you scroll to it.');
+        expect(card('Deep').getAttribute('aria-busy')).not.toBe('true');
+        expect(report.describe().sections.find(s => s.id === 'deep')).toMatchObject({ not_loaded: true });
+        io.show('deep');
+        await vi.waitFor(() => expect(card('Deep').querySelector('.report-number-value')?.textContent).toBe('1'));
+        expect(sent()).toContain('DEEP a');
+        // a new subject: only what is in view now runs
+        report.choose('b');
+        io.show();
+        await vi.waitFor(() => expect(sent()).toContain('TOP b'));
+        expect(sent()).not.toContain('DEEP b');
+        report.loadSections(['deep']);
+        await vi.waitFor(() => expect(sent()).toContain('DEEP b'));
+    });
+
+    it('runs every section at once without report.lazy, or with no IntersectionObserver', async () => {
+        const off = await make(false);
+        off.report.choose('a');
+        await vi.waitFor(() => expect(off.sent()).toContain('DEEP a'));
+        delete window.IntersectionObserver;
+        const none = await make(true);
+        none.report.choose('a');
+        await vi.waitFor(() => expect(none.sent()).toContain('DEEP a'));
     });
 });

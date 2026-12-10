@@ -26,7 +26,7 @@
 
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen } from './params.js';
-import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
+import { resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, lookupId, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
 import { shapeAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, filterExpression, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
 import { renderCard, pickRow } from './report-cards.js';
 import { escapeHtml, fmt } from './chart-format.js';
@@ -53,6 +53,9 @@ export class Report {
         this.params = params;
         this.pane = pane;
         this.lists = new Map();
+        this.found = new Map();       // kind → Map(id → row): subjects a search or lookup found
+        this._searchSeq = 0;
+        this._picks = 0;              // bumped by every choice, so a late server answer cannot undo a newer one
         this.shapeSources = {};       // { draw?: () => void, upload?: () => void }, from core/report.js
         this._shapeRun = 0;
         this._shapeFilterFns = [];    // (layerId, MapLibre filter | null), for the upload's layer on the map
@@ -69,10 +72,13 @@ export class Report {
         this._custom = new Map();   // a custom card's figure → its loaded data
         this._runs = new Map();     // SQL → its rows' promise, shared by every query the report runs
         this.off = new Set();       // sections the reader turned off in the section menu
+        this._seen = new Set();     // lazy sections that came into view for this subject
+        this._io = null;            // watches lazy sections come into view
         this._sectionListeners = new Set();
         this.doc = pane.ownerDocument;
         this._addCardCss();
         this._build(title || 'Report');
+        this._watchSections();
         params?.subscribe?.((changed) => {
             this._onTokens(changed);
             // a control's value may show or hide sections and cards
@@ -143,7 +149,59 @@ export class Report {
 
     /** The rows of a kind's list, each with its kind; empty until it loads. */
     rowsOf(kind) {
-        return this.lists.get(kind)?.rows || [];
+        const listed = this.lists.get(kind)?.rows || [];
+        const found = this.found.get(kind);
+        return found?.size ? [...listed, ...found.values()] : listed;
+    }
+
+    // ── A kind too large to list: found by search (SchmidtDSE/glen#585) ───
+
+    _keep(kind, rows) {
+        if (!this.found.has(kind)) this.found.set(kind, new Map());
+        const m = this.found.get(kind);
+        return rows.map(r => {
+            const row = { ...r, id: String(r.id), name: String(r.name ?? r.id), kind };
+            m.set(row.id, row);
+            return row;
+        });
+    }
+
+    /** The subjects of a search kind whose names match what was typed. */
+    async searchKind(kind, text) {
+        const k = this.kindOf(kind);
+        if (!k?.search || searchText(text).length < 3) return [];
+        const rows = await this.query(expand(k.search, { ...this.tokens(), QUERY: searchText(text) }, `the ${k.singular} search`));
+        return this._keep(kind, rows);
+    }
+
+    /** One subject of a search kind by its id, or null. */
+    async lookupKind(kind, id) {
+        const k = this.kindOf(kind);
+        if (!k?.lookup || !lookupId(id)) return null;
+        const rows = await this.query(expand(k.lookup, { ...this.tokens(), ID: lookupId(id) }, `the ${k.singular} lookup`));
+        return rows.length ? this._keep(kind, rows.slice(0, 1))[0] : null;
+    }
+
+    /** choose() for a subject no list holds: by id, then by name, from the server. */
+    _remoteChoose(kinds, text, source) {
+        const pick = this._picks;
+        const promise = (async () => {
+            for (const k of kinds) {
+                const row = await this.lookupKind(k.id, text).catch(() => null);
+                if (row) return { row, matches: [row] };
+            }
+            const rows = (await Promise.all(kinds.map(k => this.searchKind(k.id, text).catch(() => [])))).flat();
+            return findSubject(rows, text);
+        })().then(found => {
+            // the reader chose something else while the server answered
+            if (pick !== this._picks) return { ...found, row: null, superseded: true };
+            if (found.row) {
+                if (found.row.kind !== this.kind) this._selectKind(found.row.kind);
+                this._setCurrent(found.row, source);
+            }
+            return found;
+        });
+        return { row: null, matches: [], pending: true, promise };
     }
 
     /** The subject's id among the peers queries' rows, which are the first kind's; null for another kind or the region. */
@@ -324,8 +382,8 @@ export class Report {
             body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(data, this.spec.subject))}</p>`;
             return;
         }
-        if (!this.current) {
-            body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage({ state: 'none' }, this.spec.subject))}</p>`;
+        if (!this.current || this.waiting(section)) {
+            body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage({ state: this.current ? 'waiting' : 'none' }, this.spec.subject))}</p>`;
             return;
         }
         // an upload broken down another way keeps its id, so its breakdown is part of the key
@@ -445,6 +503,9 @@ export class Report {
      * in, else the config's default; with a region and neither, the region.
      */
     async start({ initial = null } = {}) {
+        // a control's token wins over the config's own of the same name, which is easy to miss
+        const clash = Object.keys(this.params?.tokens?.() || {}).filter(k => k in (this.spec.tokens || {}));
+        if (clash.length) console.warn(`[report] The controls set ${clash.map(k => `{{${k}}}`).join(', ')}, which the config's tokens also define; the controls' values are used. Rename one.`);
         const subj = this.spec.subject;
         if (!subj) {
             this._runAll();
@@ -496,8 +557,8 @@ export class Report {
         const have = this.lists.get(kind);
         if (have) return have.promise;
         const k = this.kindOf(kind);
-        if (isShapePick(k.pick)) {
-            // a drawn or uploaded area: nothing to list
+        if (isShapePick(k.pick) || !k.list) {
+            // a drawn or uploaded area, or a kind found by search: nothing to list
             const done = { rows: [], error: null, done: true, promise: Promise.resolve() };
             this.lists.set(kind, done);
             return done.promise;
@@ -538,6 +599,7 @@ export class Report {
      * @returns {{row: Object|null, matches: Object[], pending?: boolean}}
      */
     choose(text, { source = 'reader', kind = null } = {}) {
+        this._picks++;
         const subj = this.spec.subject;
         if (!subj) return { row: null, matches: [] };
         if (!this._started) {
@@ -562,6 +624,11 @@ export class Report {
             return { row: null, matches: [], pending: true };
         }
         const found = findSubject(kinds.flatMap(k => this.rowsOf(k.id)), ref.text);
+        const searched = kinds.filter(k => k.search);
+        // the few subjects a search kind has seen decide only an exact id or name; the server holds the rest
+        const t = ref.text.toLowerCase();
+        const sure = found.row && (!this.kindOf(found.row.kind)?.search || found.row.id === ref.text || found.row.name.toLowerCase() === t);
+        if (!sure && searched.length && ref.text) return this._remoteChoose(searched, ref.text, source);
         if (!found.row) return found;
         if (found.row.kind !== this.kind) this._selectKind(found.row.kind);
         this._setCurrent(found.row, source);
@@ -811,6 +878,7 @@ export class Report {
     }
 
     _setCurrent(row, source) {
+        this._picks++;
         // the same area drawn after it was uploaded keeps its cells but takes its new name
         const c = this.current;
         if (c && c.kind === row.kind && c.id === row.id && c.name === row.name && c.shape_groups === row.shape_groups) return;
@@ -822,6 +890,7 @@ export class Report {
         }
         this.current = row;
         this._showSubject();
+        this._rewatchSections();
         this._runAll();
         this._renderAll();
         if (source !== 'start') noteViewNews(this.pane, 'report');
@@ -885,9 +954,63 @@ export class Report {
                     }
                 }
             }
+            if (this.waiting(section)) {
+                out.sections.push({ id: section.id, label: section.label, not_loaded: true, values: [] });
+                continue;
+            }
             out.sections.push({ id: section.id, label: section.label, ...(loading && { loading: true }), values });
         }
         return out;
+    }
+
+    // ── Sections that load when they come into view ────────────────────
+
+    /** Whether a section waits to be seen before it runs (`lazy`, or `report.lazy`). */
+    isLazy(section) {
+        return Boolean(section.lazy ?? this.spec.report?.lazy);
+    }
+
+    /** Whether a lazy section has not come into view yet, so its queries have not run. */
+    waiting(section) {
+        return Boolean(this._io) && this.isLazy(section) && !this._seen.has(section.id);
+    }
+
+    /** Run lazy sections now, seen or not: for the saved report, say. */
+    loadSections(ids = this.spec.sections.map(s => s.id)) {
+        for (const id of [].concat(ids)) this._seen.add(String(id));
+        this._runAll();
+        this._renderAll();
+    }
+
+    /** Watch the lazy sections, so each runs as it comes within a screen of the view. */
+    _watchSections() {
+        const win = this.doc.defaultView;
+        const lazy = this.spec.sections.filter(sec => this.isLazy(sec) && this.groups?.get(sec.id));
+        if (!lazy.length || typeof win?.IntersectionObserver !== 'function') return;
+        this._io = new win.IntersectionObserver((entries) => {
+            const seen = entries.filter(e => e.isIntersecting).map(e => e.target.dataset.group).filter(id => id && !this._seen.has(id));
+            if (!seen.length) return;
+            for (const id of seen) this._seen.add(id);
+            for (const id of seen) {
+                const sec = this.spec.sections.find(x => x.id === id);
+                for (const q of Object.values(sec.queries)) this._run(sec, q);
+                this._renderSection(sec);
+            }
+        }, { root: scrollParent(this.pane), rootMargin: '100% 0px' });
+        for (const sec of lazy) this._io.observe(this.groups.get(sec.id).group);
+    }
+
+    /** A new subject: lazy sections wait again, and those in view run at once. */
+    _rewatchSections() {
+        if (!this._io) return;
+        this._seen.clear();
+        for (const sec of this.spec.sections) {
+            const g = this.isLazy(sec) && this.groups.get(sec.id)?.group;
+            if (!g) continue;
+            // observing again reports whether it is in view now
+            this._io.unobserve(g);
+            this._io.observe(g);
+        }
     }
 
     // ── Queries ────────────────────────────────────────────────────────
@@ -906,6 +1029,11 @@ export class Report {
         // the Table tab ranks every subject whichever sections are on show
         if (!this.applies(section, { menu: readers.length > 0 })) return;
         if (readers.length && !readers.some(c => this.applies(c))) return;
+        // the Table tab ranks with a peers query whether or not its section is in view
+        if (this.waiting(section) && !q.peers) {
+            this.results.delete(key);
+            return;
+        }
         this._runRefs(section, q, readers);
         if (this.needsSubject(q) && !this.current) {
             this.results.delete(key);
@@ -948,6 +1076,7 @@ export class Report {
      * all, error }. A peers query's rows are filtered to the subject.
      */
     _cardData(section, q) {
+        if (this.waiting(section) && !q.peers) return { state: 'waiting' };
         const entry = this.results.get(`${section.id}/${q.name}`);
         if (!entry) return { state: 'none' };
         if (entry.error) return { state: 'error', error: entry.error };
@@ -1035,6 +1164,26 @@ export class Report {
                     const found = this.choose(input.value, { kind: k?.id || null });
                     input.setCustomValidity(found.row || found.pending ? '' : `No ${k?.singular || subj.label} is called that.`);
                     input.reportValidity?.();
+                });
+                // a kind found by search: its matches as the reader types
+                let timer = null;
+                input.addEventListener('input', () => {
+                    const k = this.kindOf(this.kind);
+                    if (!k?.search) return;
+                    clearTimeout(timer);
+                    const text = input.value;
+                    timer = setTimeout(async () => {
+                        const seq = ++this._searchSeq;
+                        let rows = [];
+                        try { rows = await this.searchKind(k.id, text); } catch (err) { console.warn(`[report] The ${k.singular} search failed:`, err?.message || err); }
+                        if (seq !== this._searchSeq) return;
+                        list.replaceChildren(...rows.map(r => {
+                            const o = doc.createElement('option');
+                            o.value = r.name;
+                            if (r.label) o.label = r.label;
+                            return o;
+                        }));
+                    }, 300);
                 });
                 picker.append(label, input, list);
                 this.input = input;
@@ -1238,7 +1387,7 @@ export class Report {
                     this.input.placeholder = 'The list did not load';
                 } else {
                     this.input.disabled = !entry?.done;
-                    this.input.placeholder = entry?.done ? `Find ${article(k.singular)} ${k.singular}` : 'Loading the list…';
+                    this.input.placeholder = entry?.done ? (k.search ? `Search for ${article(k.singular)} ${k.singular} by name` : `Find ${article(k.singular)} ${k.singular}`) : 'Loading the list…';
                 }
                 this.datalist.replaceChildren(...(entry?.rows || []).map(r => {
                     const o = this.doc.createElement('option');
@@ -1313,8 +1462,19 @@ export class Report {
     }
 }
 
+/** The nearest ancestor that scrolls, so a lazy section starts loading a screen before it is in view; null for the page. */
+function scrollParent(el) {
+    const win = el?.ownerDocument?.defaultView;
+    for (let e = el?.parentElement; e && win; e = e.parentElement) {
+        const y = win.getComputedStyle(e).overflowY;
+        if (y === 'auto' || y === 'scroll') return e;
+    }
+    return null;
+}
+
 function cardMessage(data, subject) {
     if (data.state === 'loading') return 'Loading…';
+    if (data.state === 'waiting') return 'Loads when you scroll to it.';
     if (data.state === 'error') return `This did not load: ${data.error}`;
     return subject ? `Choose ${article(subject.label)} ${subject.label} to see this.` : '';
 }

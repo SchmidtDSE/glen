@@ -29,7 +29,7 @@ import { mountDataPage, dataFooterLinks } from '../app/data-page.js';
 import { layerDetails } from '../app/layer-info.js';
 import { mountH3GridToggle } from '../app/h3-grid.js';
 import { chatEnabled, loadHarness } from './chat.js';
-import { createQuery, queryLimit } from './run-query.js';
+import { createQuery, createCallTool, queryLimit } from './run-query.js';
 import { PortolanCatalog, exportCatalogView } from './portolan-catalog.js';
 import { createCoreMapTools } from './map-tools.js';
 import { loadPrompts } from './prompt.js';
@@ -249,6 +249,8 @@ async function boot(extraPlugins, progress, given = {}) {
         chat: hasChat,
         /** Run a SELECT outside the chat and get its rows (run-query.js). */
         query: createQuery(tools, { maxInFlight: queryLimit(appConfig) }),
+        /** Call a tool a plugin registered (an MCP server's), outside the chat; resolves to its text (run-query.js). */
+        callTool: createCallTool(tools),
         layout: layoutRefs,
         /** Add a section to the system prompt (keep it static per deployment). */
         addPrompt: (text) => { if (text) promptParts.push(String(text)); },
@@ -263,6 +265,15 @@ async function boot(extraPlugins, progress, given = {}) {
         reportExtensions: reportExt,
         cardType: (name, def) => { reportExt.cards.set(String(name), def); },
         reportToken: (name, fn) => { reportExt.tokens.set(String(name), fn); },
+        /**
+         * A sidebar tab of the plugin's own, before Chat (SchmidtDSE/glen#585):
+         * addTab(name, label) gives its pane to fill, or null when the name
+         * is taken or the page has no sidebar; noteTabNews(name) marks it.
+         */
+        addTab: (name, label) => sidebarHooks.tabs?.addTab(name, label) ?? null,
+        /** h3-js, the page's one copy, loaded with SRI on first use (app/h3-grid.js). */
+        loadH3: () => import('../app/h3-grid.js').then(m => m.loadH3()),
+        noteTabNews: (name) => sidebarHooks.tabs?.noteNews(name),
         agent: null,
         ui: null,
     };

@@ -14,6 +14,10 @@
  * agent starting) shows a spinner.
  *
  * An app may rename any tab with `tabs`, as in `"tabs": {"table": "Leaderboard"}`.
+ *
+ * A plugin may add a tab of its own (`addTab`, as `ctx.addTab` in glen core),
+ * such as the SDM tab (SchmidtDSE/glen#585): it goes before Chat, and gets a
+ * pane of its own that shows when the tab is open.
  */
 
 import { findSection, panelViews, VIEWS } from './panel-sections.js';
@@ -75,7 +79,8 @@ export function openingTab({ stored, chat, view }) {
  * @param {Object} [opts]
  * @param {boolean} [opts.chat] - false for an app with no chat: no Chat tab
  * @param {Object<string, string>} [opts.labels] - the app's own tab labels, by tab name
- * @returns {{ readonly active: string, setTab: (name: string, opts?: {chosen?: boolean}) => void, bar: HTMLElement }}
+ * @returns {{ readonly active: string, setTab: (name: string, opts?: {chosen?: boolean}) => void,
+ *   addTab: (name: string, label: string) => HTMLElement|null, noteNews: (name: string) => void, bar: HTMLElement }}
  */
 export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
     const doc = sidebar.ownerDocument;
@@ -88,9 +93,10 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
     bar.setAttribute('role', 'tablist');
     bar.setAttribute('aria-label', 'Sidebar');
     const buttons = {};
+    const panes = {};        // plugins' tabs: name → pane
+    const news = new Set();  // plugins' tabs that gained something while closed
     const named = (name, label) => (typeof labels?.[name] === 'string' && labels[name].trim()) || label;
-    for (const [name, label] of TABS) {
-        if (name === 'chat' && !chat) continue;
+    const makeButton = (name, label) => {
         const b = doc.createElement('button');
         b.type = 'button';
         b.className = 'sidebar-tab';
@@ -99,7 +105,11 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
         b.textContent = named(name, label);
         b.addEventListener('click', () => tabs.setTab(name, { chosen: true }));
         buttons[name] = b;
-        bar.appendChild(b);
+        return b;
+    };
+    for (const [name, label] of TABS) {
+        if (name === 'chat' && !chat) continue;
+        bar.appendChild(makeButton(name, label));
     }
     const header = sidebar.querySelector(':scope > #sidebar-header');
     if (header) header.after(bar); else sidebar.prepend(bar);
@@ -113,6 +123,7 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
             if (!(name in buttons)) return;
             if (name in VIEWS && !views.has(name)) name = 'layers';
             active = name;
+            news.delete(name);
             if (chosen) writeTab(win, name);
             if (name in VIEWS) {
                 views.setCovered(false);
@@ -125,20 +136,51 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
             buttons[name].scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
             doc.dispatchEvent(new win.CustomEvent(TAB_EVENT, { detail: { tab: name } }));
         },
+        /**
+         * Add a plugin's tab before Chat, and return its pane to fill; null
+         * for a name already taken. A tab the visitor last had open opens again.
+         */
+        addTab(name, label) {
+            if (!name || name in buttons || name in VIEWS) return null;
+            const b = makeButton(name, label || name);
+            bar.insertBefore(b, buttons.chat || null);
+            const p = doc.createElement('div');
+            p.className = 'sidebar-tab-pane';
+            p.id = `sidebar-tab-${name}`;
+            p.dataset.tab = name;
+            p.setAttribute('role', 'tabpanel');
+            p.hidden = true;
+            // after the layer panel and any earlier plugin's pane
+            const last = Object.values(panes).filter(x => x.isConnected).pop() || pane;
+            last.after(p);
+            panes[name] = p;
+            if (readTab(win) === name) tabs.setTab(name);
+            else render();
+            return p;
+        },
+        /** Mark a plugin's tab as having something new, unless it is open. */
+        noteNews(name) {
+            if (!(name in panes) || name === active) return;
+            news.add(name);
+            render();
+        },
     };
 
     // Whether a tab has something still loading in it.
     function busy(name) {
         if (name === 'chat') return doc.getElementById('chat-messages')?.getAttribute('aria-busy') === 'true';
+        if (name in panes) return Boolean(panes[name].querySelector('[aria-busy="true"]'));
         return VIEWS[name].some(s => findSection(pane, s)?.querySelector('[aria-busy="true"]'));
     }
 
     function render() {
         doc.body.dataset.tab = active;
+        doc.body.classList.toggle('plugin-tab', active in panes);
+        for (const [name, p] of Object.entries(panes)) p.hidden = name !== active;
         for (const [name, b] of Object.entries(buttons)) {
             b.setAttribute('aria-selected', String(name === active));
             b.tabIndex = name === active ? 0 : -1;
-            b.classList.toggle('has-news', name in VIEWS && views.news.has(name));
+            b.classList.toggle('has-news', name in VIEWS ? views.news.has(name) : news.has(name));
             const loading = busy(name);
             b.classList.toggle('is-busy', loading);
             if (loading) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
@@ -170,7 +212,8 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
     // Arrow keys move between tabs, as in any tab list.
     bar.addEventListener('keydown', e => {
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-        const shown = Object.values(buttons).filter(b => !b.hidden);
+        // in the bar's order: a plugin's tab sits before Chat
+        const shown = [...bar.querySelectorAll('.sidebar-tab')].filter(b => !b.hidden);
         const i = shown.findIndex(b => b.dataset.tab === active);
         const next = shown[(i + (e.key === 'ArrowRight' ? 1 : shown.length - 1)) % shown.length];
         if (!next) return;

@@ -147,7 +147,7 @@ async function loadSubject(s, base, fetchText) {
         if (!/^[\w-]+$/.test(id) || id === REGION) throw new Error(`Subject kind ${i + 1} needs an id of letters, digits, - and _, other than "${REGION}".`);
         if (kinds.some(x => x.id === id)) throw new Error(`Two subject kinds have the id "${id}".`);
         const singular = k.singular || k.label || 'Subject';
-        const pick = [].concat(k.pick || s.pick || ['list']);
+        const pick = [].concat(k.pick || s.pick || (k.search ? ['search'] : ['list']));
         const shape = isShapePick(pick);
         const kind = {
             id,
@@ -157,12 +157,17 @@ async function loadSubject(s, base, fetchText) {
             pick,
             shape,
             list: k.list ? await textOf(k.list, base, fetchText) : null,
+            // too many to list (98,000 species): found by a query as the reader types
+            search: k.search ? await textOf(k.search, base, fetchText) : null,
+            lookup: k.lookup ? await textOf(k.lookup, base, fetchText) : null,
             // a drawn or uploaded area's cells are its own unless the kind says how to use them
             cells: k.cells ? await textOf(k.cells, base, fetchText) : (shape ? '{{SHAPE}}' : null),
             boundary: k.boundary || null,
             hint: k.hint || null,
         };
-        if (!kind.list && !shape) throw new Error(one ? 'subject needs a list query (id, name and a bounding box).' : `Subject kind "${id}" needs a list query (id, name and a bounding box).`);
+        if (!kind.list && !kind.search && !shape) throw new Error(one ? 'subject needs a list query (id, name and a bounding box).' : `Subject kind "${id}" needs a list query (id, name and a bounding box).`);
+        if (kind.search && !kind.lookup) throw new Error(`Subject kind "${id}" has a search query but no lookup query to find one by {{ID}} (for links and the agent).`);
+        if (kind.search && !pick.includes('search')) pick.push('search');
         kinds.push(kind);
     }
     if (!kinds.length) throw new Error('subject needs a list query, or kinds.');
@@ -234,6 +239,8 @@ async function loadSection(spec, base, fetchText) {
         when: spec.when || null,
         // with report.section_menu, false keeps the section out of the menu and always shown
         in_menu: spec.in_menu !== false,
+        // true: its queries wait until it comes into view; report.lazy sets it for every section
+        lazy: typeof spec.lazy === 'boolean' ? spec.lazy : null,
         queries,
         cards,
     };
@@ -304,6 +311,20 @@ export function subjectTokens(row, cells) {
     if (row.kind != null) out.KIND = String(row.kind);
     if (cells) out.CELLS = cells;
     return out;
+}
+
+/**
+ * What a reader typed, as `{{QUERY}}` in a kind's search query: letters,
+ * digits, spaces and . ' - only, at most 80 characters, with quotes doubled
+ * for use inside an SQL string ('%{{QUERY}}%').
+ */
+export function searchText(text) {
+    return String(text ?? '').replace(/[^\p{L}\p{N} .'-]/gu, ' ').trim().replace(/\s+/g, ' ').slice(0, 80).replace(/'/g, "''");
+}
+
+/** A subject's id as `{{ID}}` in a kind's lookup query, quotes doubled. */
+export function lookupId(id) {
+    return String(id ?? '').trim().slice(0, 120).replace(/'/g, "''");
 }
 
 /**
