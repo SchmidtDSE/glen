@@ -748,7 +748,7 @@ A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's 
   "cells": "…{{ID}}…" }
 ```
 
-**A drawn or uploaded area.** A kind with `"pick": ["draw", "upload"]` (or either one) is an area the reader draws on the map or uploads as a GeoJSON file of polygons or points, and needs no list ([#585](https://github.com/SchmidtDSE/glen/issues/585)). With the kind on show, the picker offers Draw an area and Upload GeoJSON, which start the [draw](#plugins) and [uploads](#geojson-upload) plugins; a button whose plugin the app does not load is left out. The polygons are filled with H3 resolution-10 cells once, and the cells listed compacted when that is shorter SQL than the polygons, so each section reads the same cells without filling again. The area is given to queries as `{{SHAPE}}`, SQL with `h0`, `h8` and `h10`, and the kind's `cells` is `{{SHAPE}}` unless it says how to use it, for example joined to the land grid:
+**A drawn or uploaded area.** A kind with `"pick": ["draw", "upload"]` (or either one) is an area the reader draws on the map or uploads as a GeoJSON file of polygons or points, or a CSV file of points, and needs no list ([#585](https://github.com/SchmidtDSE/glen/issues/585)). With the kind on show, the picker offers Draw an area and Upload a file, which start the [draw](#plugins) and [uploads](#geojson-upload) plugins; a button whose plugin the app does not load is left out. The polygons are filled with H3 resolution-10 cells once, and the cells listed compacted when that is shorter SQL than the polygons, so each section reads the same cells without filling again. The area is given to queries as `{{SHAPE}}`, SQL with `h0`, `h8` and `h10`, and the kind's `cells` is `{{SHAPE}}` unless it says how to use it, for example joined to the land grid:
 
 ```json
 { "id": "area", "label": "Your area", "singular": "Area", "pick": ["draw", "upload"],
@@ -1352,7 +1352,7 @@ The agent receives a `get_drawn_region` tool that returns the polygon as WKT alo
 
 `plugins/uploads.js` lets a user drop a small polygon boundary (a study area, a parcel, a district) or a set of points (their own occurrence records, survey sites) onto the map and ask questions about it.
 
-An **Upload** button appears in the layer panel's action row, and a `.geojson` file can also be dragged onto the map. The file is validated in the browser, put where the app's SQL can read it, and drawn on the map. The file never passes through the model. The agent gets only where the file is, through the `get_uploaded_dataset` tool, and reads it with DuckDB `ST_Read(...)` in an ordinary `query`.
+An **Upload a file** button appears in the layer panel's action row, and a file can also be dragged onto the map. The file is validated in the browser, put where the app's SQL can read it, and drawn on the map. The file never passes through the model. The agent gets only where the file is, through the `get_uploaded_dataset` tool, and reads it with DuckDB `ST_Read(...)` in an ordinary `query`.
 
 Where the file goes depends on where the app's SQL runs (SchmidtDSE/glen#463):
 
@@ -1378,6 +1378,8 @@ Its options:
 ```
 
 A file holds either polygons (Polygon, MultiPolygon) or points (Point, MultiPoint), not both, and keeps every property as an attribute column; the agent gets the columns with their types. Polygons are simplified as they are read, at a quarter of an H3 resolution-10 cell's edge (about 19 m; 133 m for a part of 1,000 km² or more), with rings that would cross themselves repaired, and the simplified file is what SQL reads. The report's drawn or uploaded area reads files the same way ([#585](https://github.com/SchmidtDSE/glen/issues/585)). Coordinates must be longitude and latitude (WGS84, EPSG:4326), as GeoJSON requires. A file in Web Mercator (EPSG:3857, which ArcGIS often exports) is converted in the browser; a file naming any other projection, or whose coordinates are out of longitude/latitude range, is refused with a message asking for a WGS84 export. Lines and larger data are out of scope by design; the error message points to `ingest_url`.
+
+A **CSV file of points** works too, such as an occurrence download from GBIF or OBIS ([#585](https://github.com/SchmidtDSE/glen/issues/585)). Its columns may be separated by commas, tabs (GBIF's "simple CSV" download is tab-separated) or semicolons, and its longitude and latitude columns are found by name: `decimalLongitude` and `decimalLatitude`, `longitude` and `latitude`, `lon` (or `lng`, `long`) and `lat`, or `x` and `y`, in any case. Every other column is kept as an attribute: as numbers when every value in it is a number, else as text, so a code such as `06037` keeps its leading zero. A row with no coordinates is left out, and the upload's note says how many; coordinates that are not decimal degrees are refused with the line they are on. The points then go the way a GeoJSON file of points goes, with the same cap, and SQL reads them as GeoJSON.
 
 #### Boundaries
 

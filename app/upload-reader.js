@@ -6,7 +6,8 @@
  * same messages.
  *
  * Reading a file:
- *   1. size cap, then parse;
+ *   1. size cap, then parse: GeoJSON, or a CSV of points with longitude and
+ *      latitude columns (an occurrence download, say), made into Point features;
  *   2. Web Mercator converted to longitude/latitude, another projection refused;
  *   3. polygons or points, not a mix; coordinates in longitude/latitude range;
  *      a MultiPoint split into Points, each keeping its feature's properties;
@@ -375,11 +376,116 @@ export function uploadNote({ from, vertices }) {
     return parts.join('; ');
 }
 
+/** Longitude and latitude column names, as GBIF, OBIS, GIS tools and spreadsheets write them, most specific first. */
+const LON_NAMES = ['decimallongitude', 'longitude', 'lon', 'lng', 'long', 'x'];
+const LAT_NAMES = ['decimallatitude', 'latitude', 'lat', 'y'];
+
 /**
- * Read a GeoJSON text into what every consumer uses.
+ * Whether a file looks like delimited text rather than JSON: by its name,
+ * else by its first line, which holds a tab, comma or semicolon and does not
+ * open a JSON object or array.
+ */
+export function isDelimitedText(text, name = '') {
+    if (/\.(csv|tsv|txt)$/i.test(name)) return true;
+    if (/\.(geo)?json$/i.test(name)) return false;
+    const first = String(text).replace(/^\uFEFF/, '').trimStart().split(/\r?\n/, 1)[0];
+    return !/^[{[]/.test(first) && /[\t,;]/.test(first);
+}
+
+/** The delimiter of a header line: tab, comma or semicolon, whichever it has most of. */
+function delimiterOf(header) {
+    const count = ch => header.split(ch).length - 1;
+    return ['\t', ',', ';'].reduce((best, ch) => (count(ch) > count(best) ? ch : best), ',');
+}
+
+/**
+ * Rows of delimited text (RFC 4180: fields in double quotes may hold the
+ * delimiter, line breaks and doubled quotes). Blank lines are skipped.
+ * @returns {string[][]}
+ */
+export function parseDelimited(text, delimiter) {
+    const rows = [];
+    let row = [], field = '', quoted = false, i = 0;
+    const t = String(text).replace(/^\uFEFF/, '');
+    const endRow = () => {
+        row.push(field);
+        if (row.length > 1 || row[0] !== '') rows.push(row);
+        row = []; field = '';
+    };
+    while (i < t.length) {
+        const c = t[i];
+        if (quoted) {
+            if (c === '"' && t[i + 1] === '"') { field += '"'; i += 2; continue; }
+            if (c === '"') { quoted = false; i++; continue; }
+            field += c; i++; continue;
+        }
+        if (c === '"' && field === '') { quoted = true; i++; continue; }
+        if (c === delimiter) { row.push(field); field = ''; i++; continue; }
+        if (c === '\r') { i++; continue; }
+        if (c === '\n') { endRow(); i++; continue; }
+        field += c; i++;
+    }
+    if (field !== '' || row.length) endRow();
+    return rows;
+}
+
+const NUMERIC = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
+/**
+ * Points from a CSV (or tab- or semicolon-separated) text with longitude and
+ * latitude columns, every other column kept as a property: as numbers where
+ * every value in it is one, else as text; an empty value is null. A row with
+ * no coordinates is left out and counted; one whose coordinates are not
+ * numbers is an error naming its line.
+ *
+ * @returns {{ok: true, geojson: Object, dropped: number, columns: {lon: string, lat: string}} | {ok: false, error: string}}
+ */
+export function csvToGeoJSON(text) {
+    const firstLine = String(text).replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] || '';
+    const rows = parseDelimited(text, delimiterOf(firstLine));
+    if (rows.length < 2) return { ok: false, error: 'The file has no rows below its header.' };
+    const header = rows[0].map(h => h.trim());
+    const find = names => {
+        for (const n of names) {
+            const i = header.findIndex(h => h.toLowerCase() === n);
+            if (i >= 0) return i;
+        }
+        return -1;
+    };
+    const xi = find(LON_NAMES), yi = find(LAT_NAMES);
+    if (xi < 0 || yi < 0) {
+        return { ok: false, error: `The file needs a longitude and a latitude column (such as decimalLongitude and decimalLatitude, or longitude and latitude). Its columns are: ${header.slice(0, 12).join(', ')}${header.length > 12 ? ', …' : ''}.` };
+    }
+    const body = rows.slice(1);
+    // a column is numeric when every value in it that is not empty is a number
+    const numeric = header.map((_, j) => body.every(r => (r[j] ?? '').trim() === '' || NUMERIC.test(r[j].trim())));
+    const features = [];
+    let dropped = 0;
+    for (const [n, r] of body.entries()) {
+        const xs = (r[xi] ?? '').trim(), ys = (r[yi] ?? '').trim();
+        if (xs === '' || ys === '') { dropped++; continue; }
+        const x = Number(xs), y = Number(ys);
+        if (!NUMERIC.test(xs) || !NUMERIC.test(ys)) {
+            return { ok: false, error: `Line ${n + 2} has coordinates that are not numbers (${header[xi]} "${xs}", ${header[yi]} "${ys}"). Use decimal degrees.` };
+        }
+        const properties = {};
+        header.forEach((h, j) => {
+            if (j === xi || j === yi || !h) return;
+            const v = (r[j] ?? '').trim();
+            properties[h] = v === '' ? null : numeric[j] ? Number(v) : r[j];
+        });
+        features.push({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: [x, y] } });
+    }
+    if (!features.length) return { ok: false, error: `No row has both a ${header[xi]} and a ${header[yi]}.` };
+    return { ok: true, geojson: { type: 'FeatureCollection', features }, dropped, columns: { lon: header[xi], lat: header[yi] } };
+}
+
+/**
+ * Read a GeoJSON, or a CSV of points, into what every consumer uses.
  *
  * @param {string} text
- * @param {{maxFeatures?: number|null, maxPointFeatures?: number, res?: number}} [opts]
+ * @param {{maxFeatures?: number|null, maxPointFeatures?: number, res?: number, name?: string}} [opts]
+ *   `name`, the file's name, tells a CSV from GeoJSON when given
  * @returns {{ok: false, error: string} | {ok: true, kind: 'polygon'|'point',
  *   geojson: Object, features: Array, geometryTypes: string[],
  *   attributes: Array<{name: string, type: string}>, from: string|null,
@@ -387,11 +493,24 @@ export function uploadNote({ from, vertices }) {
  *   changed: boolean}}
  *   `geojson` is a FeatureCollection in longitude/latitude, polygons
  *   simplified, every property kept; `changed` says whether it differs from
- *   the text given.
+ *   the text given (always, for a CSV).
  */
-export function readUpload(text, { maxFeatures, maxPointFeatures, res = 10 } = {}) {
+export function readUpload(text, { maxFeatures, maxPointFeatures, res = 10, name = '' } = {}) {
+    if (isDelimitedText(text, name)) {
+        const csv = csvToGeoJSON(text);
+        if (!csv.ok) return csv;
+        const r = readParsed(csv.geojson, { maxFeatures, maxPointFeatures, res });
+        if (!r.ok) return r;
+        const from = `${csv.columns.lon} and ${csv.columns.lat} columns`;
+        const left = csv.dropped ? `; ${csv.dropped.toLocaleString('en-US')} ${csv.dropped === 1 ? 'row' : 'rows'} without coordinates left out` : '';
+        return { ...r, changed: true, note: `points from the ${from}${left}`, dropped: csv.dropped };
+    }
     let parsed;
     try { parsed = JSON.parse(text); } catch { return { ok: false, error: 'File is not valid JSON/GeoJSON.' }; }
+    return readParsed(parsed, { maxFeatures, maxPointFeatures, res });
+}
+
+function readParsed(parsed, { maxFeatures, maxPointFeatures, res }) {
     const projected = toLonLat(parsed);
     if (!projected.ok) return projected;
     const v = validateUploadGeoJSON(projected.geojson, { maxFeatures, maxPointFeatures });
@@ -432,7 +551,7 @@ export async function readUploadFile(file, { maxBytes = READER_DEFAULTS.maxBytes
     }
     let text;
     try { text = await file.text(); } catch { return { ok: false, error: 'Could not read the file.' }; }
-    const r = readUpload(text, opts);
+    const r = readUpload(text, { name: file.name || '', ...opts });
     if (!r.ok) return r;
     return { ...r, text: r.changed ? JSON.stringify(r.geojson) : text };
 }

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     readUpload, readUploadFile, attributeColumns, simplifyPolygon, toleranceForRes,
     vertexCount, uploadNote, toLonLat, READER_DEFAULTS,
+    csvToGeoJSON, parseDelimited, isDelimitedText,
 } from '../app/upload-reader.js';
 import { polygonAoi, compactAoi, listBeatsFill, MAX_COMPACT_CELLS, featureColumns, filterFeatures, filterText, groupedAoi, compactGroups, MAX_GROUPS } from '../app/shape-area.js';
 
@@ -243,5 +244,82 @@ describe('an upload\'s columns (SchmidtDSE/glen#585)', () => {
         expect(out).toMatch(/VALUES \('Burn', \[617733120275513343\]::UBIGINT\[\]\), \('O''Neil', \[617733120275513344\]::UBIGINT\[\]\)/);
         expect(out).toMatch(/AS h10, grp FROM/);
         await expect(compactGroups(async () => [{ grp: 'x', c: '1; DROP' }], g)).rejects.toThrow(/not an H3 index/);
+    });
+});
+
+describe('a CSV of points (SchmidtDSE/glen#585)', () => {
+    it('reads GBIF\'s tab-separated download, numbers as numbers and text as text', () => {
+        const text = 'gbifID\tspecies\tdecimalLatitude\tdecimalLongitude\tyear\tbasisOfRecord\n'
+            + '1\tLynx pardinus\t37.5\t-5.9\t2019\tHUMAN_OBSERVATION\n'
+            + '2\tLynx pardinus\t38.1\t-3.6\t\tPRESERVED_SPECIMEN\n'
+            + '3\tLynx pardinus\t\t\t2001\tHUMAN_OBSERVATION\n';
+        const r = readUpload(text, { name: '0012345-occurrence.csv' });
+        expect(r.ok).toBe(true);
+        expect(r.kind).toBe('point');
+        expect(r.features.map(f => f.geometry.coordinates)).toEqual([[-5.9, 37.5], [-3.6, 38.1]]);
+        expect(r.features[0].properties).toEqual({ gbifID: 1, species: 'Lynx pardinus', year: 2019, basisOfRecord: 'HUMAN_OBSERVATION' });
+        // an empty value is null, so the column stays numeric
+        expect(r.features[1].properties.year).toBeNull();
+        expect(r.attributes).toEqual([
+            { name: 'gbifID', type: 'number' }, { name: 'species', type: 'string' },
+            { name: 'year', type: 'number' }, { name: 'basisOfRecord', type: 'string' },
+        ]);
+        // what SQL reads is GeoJSON, and the note says what happened
+        expect(r.changed).toBe(true);
+        expect(r.geojson.type).toBe('FeatureCollection');
+        expect(r.note).toBe('points from the decimalLongitude and decimalLatitude columns; 1 row without coordinates left out');
+        expect(r.dropped).toBe(1);
+    });
+
+    it('finds the coordinate columns by their usual names, in any case', () => {
+        for (const [lon, lat] of [['longitude', 'latitude'], ['Lon', 'Lat'], ['lng', 'lat'], ['X', 'Y'], ['LONG', 'LAT']]) {
+            const r = csvToGeoJSON(`site,${lon},${lat}\nA,-120.5,37.25\n`);
+            expect(r.ok, `${lon}/${lat}`).toBe(true);
+            expect(r.geojson.features[0].geometry.coordinates).toEqual([-120.5, 37.25]);
+            expect(r.geojson.features[0].properties).toEqual({ site: 'A' });
+        }
+        // decimalLongitude wins over a plain x column
+        expect(csvToGeoJSON('x,decimalLongitude,decimalLatitude\n1,-120,37\n').geojson.features[0]).toMatchObject({ properties: { x: 1 }, geometry: { coordinates: [-120, 37] } });
+    });
+
+    it('takes commas, semicolons, quotes, CRLF and a byte-order mark', () => {
+        const text = '﻿name;lat;lon;note\r\n"Smith; J.";37.1;-120.2;"said ""hi""\r\nthen left"\r\n';
+        const r = csvToGeoJSON(text);
+        expect(r.ok).toBe(true);
+        expect(r.geojson.features[0].properties).toEqual({ name: 'Smith; J.', note: 'said "hi"\r\nthen left' });
+        expect(parseDelimited('a,b\n\n1,2\n', ',')).toEqual([['a', 'b'], ['1', '2']]);
+        expect(parseDelimited('a,"b,c"', ',')).toEqual([['a', 'b,c']]);
+    });
+
+    it('keeps a code with leading zeros or letters as text', () => {
+        const r = csvToGeoJSON('fips,lat,lon\n06037,34,-118\nCA-1,35,-119\n');
+        expect(r.geojson.features.map(f => f.properties.fips)).toEqual(['06037', 'CA-1']);
+    });
+
+    it('says what is wrong: no coordinate columns, coordinates that are not numbers, no rows', () => {
+        expect(csvToGeoJSON('site,easting,northing\nA,1,2\n').error).toMatch(/needs a longitude and a latitude column.*Its columns are: site, easting, northing/);
+        expect(csvToGeoJSON('lat,lon\n37,-120\n37°N,120°W\n').error).toMatch(/^Line 3 has coordinates that are not numbers/);
+        expect(csvToGeoJSON('lat,lon\n').error).toMatch(/no rows/);
+        expect(csvToGeoJSON('lat,lon\n,\n').error).toMatch(/No row has both/);
+        // and the reader's own checks still apply
+        expect(readUpload('lat,lon\n137,-120\n', { name: 'a.csv' }).error).toMatch(/outside longitude\/latitude range/);
+        expect(readUpload('lat,lon\n' + '1,1\n'.repeat(3), { name: 'a.csv', maxPointFeatures: 2 }).error).toMatch(/Too many points \(3 > 2\)/);
+    });
+
+    it('tells a CSV from GeoJSON by name, else by its first character', () => {
+        expect(isDelimitedText('{"type":"FeatureCollection"}', 'a.csv')).toBe(true);
+        expect(isDelimitedText('lat,lon', 'a.geojson')).toBe(false);
+        expect(isDelimitedText('  {"type":"Feature"}')).toBe(false);
+        expect(isDelimitedText('lat,lon\n1,2')).toBe(true);
+        expect(isDelimitedText('﻿[1]')).toBe(false);
+        // a GeoJSON file read with no name is still GeoJSON
+        expect(readUpload(JSON.stringify(fc([feature(SQUARE)]))).kind).toBe('polygon');
+    });
+
+    it('reads a CSV File, its GeoJSON as the text SQL gets', async () => {
+        const file = new File(['species,lat,lon\nA,37,-120\n'], 'records.csv', { type: 'text/csv' });
+        const r = await readUploadFile(file);
+        expect(r.ok).toBe(true);
+        expect(JSON.parse(r.text)).toEqual({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: { species: 'A' }, geometry: { type: 'Point', coordinates: [-120, 37] } }] });
     });
 });

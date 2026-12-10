@@ -235,7 +235,7 @@ export class UploadManager {
 
         const input = document.createElement('input');
         input.type = 'file';
-        input.accept = '.geojson,.json,application/geo+json,application/json';
+        input.accept = '.geojson,.json,.csv,.tsv,application/geo+json,application/json,text/csv,text/tab-separated-values';
         input.style.display = 'none';
         input.addEventListener('change', () => {
             if (input.files && input.files[0]) this.handleFile(input.files[0]);
@@ -246,8 +246,8 @@ export class UploadManager {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'upload-btn';
-        btn.textContent = '+ Upload GeoJSON';
-        btn.title = 'Upload a GeoJSON of polygons or points to show on the map and query';
+        btn.textContent = '+ Upload a file';
+        btn.title = 'Upload a GeoJSON file of polygons or points, or a CSV file of points with longitude and latitude columns, to show on the map and query';
         btn.addEventListener('click', () => input.click());
 
         this._status = document.createElement('div');
@@ -321,7 +321,7 @@ export class UploadManager {
         const v = r;
 
         const hash = await contentHash(text);
-        const displayName = file.name.replace(/\.(geo)?json$/i, '') || 'Uploaded layer';
+        const displayName = file.name.replace(/\.((geo)?json|csv|tsv|txt)$/i, '') || 'Uploaded layer';
         const bounds = computeBounds(parsed);
         const propertyKeys = pickTooltipFields(v.features);
 

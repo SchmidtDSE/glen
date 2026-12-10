@@ -1197,7 +1197,7 @@ export class Report {
                 row.className = 'panel-actions report-shape-actions';
                 this.shapeButtons = new Map();
                 const want = new Set(this.shapeKinds.flatMap(k => k.pick));
-                for (const [id, text] of [['draw', 'Draw an area'], ['upload', 'Upload GeoJSON']]) {
+                for (const [id, text] of [['draw', 'Draw an area'], ['upload', 'Upload a file']]) {
                     if (!want.has(id)) continue;
                     const b = doc.createElement('button');
                     b.type = 'button';
@@ -1483,9 +1483,9 @@ function cardMessage(data, subject) {
 function shapeHint(k, sources) {
     const draw = k.pick.includes('draw') && sources.draw;
     const upload = k.pick.includes('upload') && sources.upload;
-    if (draw && upload) return 'Draw an area on the map, or upload a GeoJSON file of polygons or points.';
+    if (draw && upload) return 'Draw an area on the map, or upload a GeoJSON file of polygons or points, or a CSV file of points.';
     if (draw) return 'Draw an area on the map.';
-    if (upload) return 'Upload a GeoJSON file of polygons or points.';
+    if (upload) return 'Upload a GeoJSON file of polygons or points, or a CSV file of points.';
     return '';
 }
 
