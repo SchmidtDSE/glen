@@ -212,3 +212,23 @@ describe('the report\'s opening', () => {
         expect(reportTurns(r, { now, opening: { appTitle: 'X' } }).map(t => t.prompt)).toEqual(['California', 'California: Land']);
     });
 });
+
+describe('an uploaded area in the saved report', () => {
+    it('names the area {{SHAPE}} in each query, and gives its SQL once', async () => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        const spec = await loadReport({
+            subject: { kinds: [{ id: 'area', singular: 'Area', pick: ['upload'] }] },
+            sections: [{ id: 'land', label: 'Land', queries: { a: 'A OF {{CELLS}}', b: 'B OF {{CELLS}}' }, cards: [{ type: 'number', query: 'a', field: 'n' }, { type: 'number', query: 'b', field: 'n' }] }],
+        }, { base: 'https://app.test/', fetchText: async () => '' });
+        const big = 'SELECT 1 AS h10 FROM (VALUES ' + Array.from({ length: 400 }, (_, i) => `(${i})`).join(', ') + ')';
+        const report = new Report({ spec, query: async () => [{ n: 1 }], pane: document.getElementById('pane') });
+        await report.start();
+        report._setCurrent({ id: 'poly:x', name: 'parcels', kind: 'area', shape: big }, 'reader');
+        await vi.waitFor(() => expect([...report.results.values()].every(e => e.rows)).toBe(true));
+        const turns = reportTurns(report);
+        const area = turns.find(t => t.prompt === 'parcels: the area');
+        expect(area.intro).toContain('SELECT 1 AS h10');
+        const land = turns.find(t => t.prompt === 'parcels: Land');
+        expect(land.steps.map(s => s.sqlQuery)).toEqual(['A OF {{SHAPE}}', 'B OF {{SHAPE}}']);
+    });
+});

@@ -45,6 +45,11 @@ export class ControlPanel {
         this.list.style.order = String(SETTING.PARAMS);
         list.prepend(this.list);
         this._unsub = bus.subscribe(() => this.sync());
+        // one listener for every menu control: a click elsewhere closes an open menu
+        this._closeMenus = (e) => {
+            for (const m of this.list.querySelectorAll('details.param-menu[open]')) if (!m.contains(e.target)) m.open = false;
+        };
+        this.doc.addEventListener('click', this._closeMenus);
         this.render();
     }
 
@@ -75,6 +80,7 @@ export class ControlPanel {
 
     destroy() {
         this._unsub?.();
+        if (this._closeMenus) this.doc.removeEventListener('click', this._closeMenus);
         this.list?.remove();
         if (this.section) refreshSettings(this.doc, this.section);
     }
@@ -170,7 +176,11 @@ export class ControlPanel {
                         label.className = 'param-menu-item';
                         const cb = d.createElement('input');
                         cb.type = 'checkbox';
-                        cb.addEventListener('change', () => set(toggleValue(p, cur(), optionValue(o))));
+                        cb.addEventListener('change', () => {
+                            set(toggleValue(p, cur(), optionValue(o)));
+                            // a toggle the control refuses (the last pick, or the lone "any") changes no token, so no sync follows
+                            sync(cur());
+                        });
                         label.append(cb, d.createTextNode(optionLabel(p, o)));
                         list.appendChild(label);
                         boxes.push([optionValue(o), cb]);
@@ -191,8 +201,6 @@ export class ControlPanel {
                     }
                 });
                 menu.append(summary, panel);
-                // a click elsewhere closes the menu
-                d.addEventListener('click', (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
                 row.appendChild(menu);
                 readout.hidden = true;
                 sync = (v) => {

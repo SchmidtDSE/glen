@@ -98,14 +98,14 @@ function drawNumber(body, card, { rows, references = [], subjectName = '' }) {
     if (card.area_template && subjectName) {
         const area = doc.createElement('div');
         area.className = 'report-number-area';
-        area.textContent = card.area_template.replace('{}', subjectName);
+        area.textContent = card.area_template.replace('{}', () => subjectName);
         body.appendChild(area);
     }
     if (card.detail_field && row && !isMissing(row[card.detail_field])) {
         const detail = doc.createElement('div');
         detail.className = 'report-number-detail';
         const text = fmt(row[card.detail_field], card.detail_format || 'num');
-        detail.textContent = (card.detail_template || '{}').replace('{}', text);
+        detail.textContent = (card.detail_template || '{}').replace('{}', () => text);
         body.appendChild(detail);
     }
     for (const ref of references) {

@@ -392,7 +392,11 @@ export class PeersTable {
                 return;
             }
             const tr = e.target.closest('tr[data-id]');
-            if (tr && e.target.closest('.peers-name')) this.report.choose(tr.dataset.id, { source: 'table' });
+            if (tr && e.target.closest('.peers-name')) {
+                // the table ranks the first kind: its ids, so only that kind's list is needed
+                const kind = this.report.kinds?.[0]?.id;
+                this.report.choose(tr.dataset.id, { source: 'table', ...(kind && { kind }) });
+            }
         });
         this.report.subscribe(() => this._markChosen());
         this._drawRows();
@@ -536,7 +540,7 @@ export class PeersTable {
             if (vb == null) return -1;
             return (typeof va === 'string' ? va.localeCompare(vb) : va - vb) * dir;
         });
-        const chosen = this.report.current?.id;
+        const chosen = this.report.peerId ? this.report.peerId() : this.report.current?.id;
         this.table.innerHTML = head + `<tbody>${shown.map(r => `
             <tr data-id="${escapeHtml(r.id)}"${r.id === chosen ? ' class="is-chosen"' : ''}>
                 <td class="num">${r.rank ?? ''}</td>
@@ -555,7 +559,7 @@ export class PeersTable {
     }
 
     _markChosen() {
-        const id = this.report.current?.id;
+        const id = this.report.peerId ? this.report.peerId() : this.report.current?.id;
         let row = null;
         for (const tr of this.table.querySelectorAll('tbody tr')) {
             const on = tr.dataset.id === id;

@@ -66,6 +66,12 @@ export function subjectSql(sql, idField, id) {
     return `SELECT * FROM (\n${String(sql).replace(/;\s*$/, '')}\n) WHERE ${col} = '${String(id).replace(/'/g, "''")}'`;
 }
 
+/** An area's SQL longer than this is named in each query rather than written out. */
+const AREA_INLINE = 2000;
+
+/** An area's SQL longer than this is left out of the saved report altogether. */
+const AREA_SQL_MAX = 200000;
+
 /** A query step, recorded as the chat records the agent's. */
 function queryStep(sql, rows) {
     return {
@@ -96,6 +102,17 @@ export function reportTurns(report, { table = null, now = new Date(), opening = 
         const first = reportOpening(report, { ...opening, now });
         if (first) turns.push(first);
     }
+    // A drawn or uploaded area's cells run to megabytes of SQL: each query
+    // names them {{SHAPE}}, and the area's SQL is given once, when it is short.
+    const area = [['{{SHAPE}}', subject?.shape], ['{{SHAPE_GROUPS}}', subject?.shape_groups]]
+        .filter(([, text]) => typeof text === 'string' && text.length > AREA_INLINE);
+    const named = sql => area.reduce((out, [token, text]) => out.split(text).join(token), String(sql));
+    if (area.length) {
+        const parts = area.map(([token, text]) => (text.length <= AREA_SQL_MAX
+            ? `<p><code>${token}</code> is the area's H3 cells:</p><pre>${escapeHtml(text)}</pre>`
+            : `<p><code>${token}</code> is the area's H3 cells, ${Math.round(text.length / 1000).toLocaleString('en-US')} kB of SQL, left out here.</p>`));
+        turns.push({ origin: 'app', prompt: `${subject.name}: the area`, startedAt, steps: [], intro: parts.join('') });
+    }
     for (const section of report.spec.sections) {
         const cards = report.cardsOf ? report.cardsOf(section) : section.cards;
         if (!cards.length) continue;
@@ -107,8 +124,10 @@ export function reportTurns(report, { table = null, now = new Date(), opening = 
             const entry = report.results.get(`${section.id}/${name}`);
             if (!q || !entry || entry.error) continue;
             if (!entry.rows) { loading = true; continue; }
-            const rows = q.peers ? entry.rows.filter(r => String(r[q.id]) === subject?.id) : entry.rows;
-            steps.push(queryStep(q.peers && subject ? subjectSql(entry.sql, q.id, subject.id) : entry.sql, rows.slice(0, OUTPUT_ROWS)));
+            // peers rows are the first kind's (report.peerId)
+            const pid = report.peerId ? report.peerId() : subject?.id ?? null;
+            const rows = q.peers ? entry.rows.filter(r => pid !== null && String(r[q.id]) === pid) : entry.rows;
+            steps.push(queryStep(named(q.peers && pid !== null ? subjectSql(entry.sql, q.id, pid) : entry.sql), rows.slice(0, OUTPUT_ROWS)));
         }
         if (loading) continue;
         const intro = [

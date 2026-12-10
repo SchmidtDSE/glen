@@ -146,6 +146,12 @@ export class Report {
         return this.lists.get(kind)?.rows || [];
     }
 
+    /** The subject's id among the peers queries' rows, which are the first kind's; null for another kind or the region. */
+    peerId(row = this.current) {
+        if (!row) return null;
+        return !this.kinds.length || row.kind === this.kinds[0].id ? String(row.id) : null;
+    }
+
     /** The first kind's rows: the subjects the Table tab ranks. */
     get subjects() {
         return this.kinds.length ? this.rowsOf(this.kinds[0].id) : [];
@@ -322,7 +328,8 @@ export class Report {
             body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage({ state: 'none' }, this.spec.subject))}</p>`;
             return;
         }
-        const key = JSON.stringify([this.current.kind, this.current.id, this.params?.values || {}]);
+        // an upload broken down another way keeps its id, so its breakdown is part of the key
+        const key = JSON.stringify([this.current.kind, this.current.id, this.current.group_by || null, this.params?.values || {}]);
         let st = this._custom.get(fig);
         if (!st || st.key !== key) {
             st = { key, state: 'loading', data: null, error: null };
@@ -947,8 +954,9 @@ export class Report {
         if (!entry.rows) return { state: 'loading' };
         if (q.peers) {
             if (!this.current) return { state: 'none', all: entry.rows };
-            const id = this.current.id;
-            return { state: 'ready', rows: entry.rows.filter(r => String(r[q.id]) === id), all: entry.rows };
+            // peers rows are the first kind's: another kind's subject may share an id with one
+            const id = this.peerId();
+            return { state: 'ready', rows: id === null ? [] : entry.rows.filter(r => String(r[q.id]) === id), all: entry.rows };
         }
         return { state: 'ready', rows: entry.rows };
     }
@@ -1237,7 +1245,8 @@ export class Report {
                     o.value = r.name;
                     return o;
                 }));
-                this.input.value = this.current?.kind === k.id ? this.current.name : '';
+                // not while the reader is typing in it
+                if (this.doc.activeElement !== this.input) this.input.value = this.current?.kind === k.id ? this.current.name : '';
             }
         }
         if (this.hint) {

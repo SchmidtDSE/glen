@@ -1609,6 +1609,11 @@ export class MapManager {
         const coerced = filter ? coerceFilter(filter, (f) => kinds.get(f) || null) : { filter, notes: [] };
         filter = coerced.filter;
 
+        // The controls' filter (param_filters) stays on top of this one: each
+        // part is kept, and the layer shows what passes both.
+        const own = filter;
+        filter = bothFilters(own, state.paramFilter);
+
         // MapLibre rejects an invalid expression through its `error` event and
         // keeps the old filter, so report that instead of success (#409).
         const filterErrors = this._mapErrorsDuring(() => this.map.setFilter(state.mapLayerId, filter));
@@ -1620,6 +1625,7 @@ export class MapManager {
             };
         }
         if (state.outlineLayerId) this.map.setFilter(state.outlineLayerId, filter);
+        state.ownFilter = own;
         state.filter = filter;
 
         // featuresInView counts the features in the tiles loaded for this view
@@ -1632,8 +1638,9 @@ export class MapManager {
             success: true,
             layer: layerId,
             displayName: state.displayName,
-            filter,
-            filterDescription: filter ? this.describeFilter(filter) : 'No filter (showing all)',
+            filter: own,
+            filterDescription: own ? this.describeFilter(own) : 'No filter (showing all)',
+            ...(state.paramFilter ? { settingsFilter: this.describeFilter(state.paramFilter) } : {}),
             ...(inView === null ? {} : { featuresInView: inView }),
             ...(coerced.notes.length ? { adjusted: coerced.notes } : {}),
         };
@@ -1670,8 +1677,14 @@ export class MapManager {
     applyParamFilter(layerId, expr) {
         const state = this.layers.get(layerId);
         if (!state || state.type !== 'vector') return;
-        const base = state.defaultFilter || null;
-        const combined = expr ? (base ? ['all', base, expr] : expr) : base;
+        // literals matched to the tiles' field types, as set_filter does
+        if (expr) {
+            const kinds = new Map((state.columns || []).map(c => [c.name, fieldKind(c.type)]));
+            expr = coerceFilter(expr, (f) => kinds.get(f) || null).filter;
+        }
+        // with whatever else filters the layer: the agent's, the visitor's, a style's, or its default
+        const base = state.ownFilter !== undefined ? state.ownFilter : (state.defaultFilter || null);
+        const combined = bothFilters(base, expr);
         for (const id of [state.mapLayerId, state.outlineLayerId]) {
             if (id && this.map?.getLayer(id)) this.map.setFilter(id, combined);
         }
@@ -1692,10 +1705,8 @@ export class MapManager {
     resetFilter(layerId) {
         const state = this.layers.get(layerId);
         if (!state) return { success: false, error: `Unknown layer: ${layerId}` };
-        // the controls' filter (param_filters) is part of the layer's default
-        const base = state.defaultFilter || null;
-        const p = state.paramFilter || null;
-        return this.setFilter(layerId, p ? (base ? ['all', base, p] : p) : base);
+        // setFilter keeps the controls' filter (param_filters) on top
+        return this.setFilter(layerId, state.defaultFilter || null);
     }
 
     // ---- Tooltip ----
@@ -2038,7 +2049,7 @@ export class MapManager {
         const prev = state.styleFilter || null;
         if (JSON.stringify(prev) === JSON.stringify(next)) return;
         if (next) this.setFilter(layerId, next);
-        else if (prev && JSON.stringify(state.filter) === JSON.stringify(prev)) this.clearFilter(layerId);
+        else if (prev && JSON.stringify(state.ownFilter !== undefined ? state.ownFilter : state.filter) === JSON.stringify(prev)) this.clearFilter(layerId);
         state.styleFilter = next;
     }
 
@@ -3760,4 +3771,9 @@ export class MapManager {
         if (op === 'has') return `has '${filter[1]}'`;
         return JSON.stringify(filter);
     }
+}
+
+/** Two filters together: a feature shows when it passes both; either may be null. */
+function bothFilters(a, b) {
+    return a && b ? ['all', a, b] : (a || b || null);
 }

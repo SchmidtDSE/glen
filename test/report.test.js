@@ -1058,3 +1058,33 @@ describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
         expect(grouped).toMatch(/'Rana draytonii' AS grp FROM \(SELECT DISTINCT .*h3_latlng_to_cell/);
     });
 });
+
+describe('review fixes for the report (SchmidtDSE/glen#583)', () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="pane"></div>'; });
+
+    it('matches peers rows only for the first kind, whose ids they hold', async () => {
+        const spec = await loadReport({
+            subject: { kinds: [
+                { id: 'county', singular: 'County', list: 'COUNTIES', cells: 'C {{ID}}' },
+                { id: 'cd', singular: 'District', list: 'DISTRICTS', cells: 'D {{ID}}' },
+            ] },
+            sections: [{ id: 's', queries: { p: { sql: 'PEERS', peers: true } }, cards: [{ type: 'number', query: 'p', field: 'n', label: 'Score' }] }],
+        }, { base: 'https://app.test/', fetchText });
+        const query = async (sql) => (sql === 'COUNTIES' ? [{ id: '1', name: 'Alameda' }] : sql === 'DISTRICTS' ? [{ id: '1', name: 'CD 1' }] : sql === 'PEERS' ? [{ id: '1', n: 42 }] : [{ n: 1 }]);
+        const report = new Report({ spec, query, pane: document.getElementById('pane') });
+        await report.start();
+        report.choose('1', { kind: 'county' });
+        await vi.waitFor(() => expect(report.current?.kind).toBe('county'));
+        expect(report.peerId()).toBe('1');
+        report.choose('1', { kind: 'cd' });
+        await vi.waitFor(() => expect(report.current?.kind).toBe('cd'));
+        expect(report.peerId()).toBeNull();
+        await vi.waitFor(() => expect(report._cardData(spec.sections[0], spec.sections[0].queries.p)).toMatchObject({ state: 'ready', rows: [] }));
+    });
+
+    it('writes a subject name with $ as it is', () => {
+        const body = document.createElement('div');
+        renderCard(body, { type: 'number', field: 'n', label: 'Land', area_template: 'of {}' }, { rows: [{ n: 1 }], subjectName: 'Parcels$&2024' });
+        expect(body.textContent).toContain('of Parcels$&2024');
+    });
+});

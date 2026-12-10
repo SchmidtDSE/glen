@@ -171,3 +171,24 @@ describe('MapManager.setFilter against the fields in the tiles (SchmidtDSE/glen#
         expect(r.featuresInView).toBeUndefined();
     });
 });
+
+describe('the controls\' filter and any other filter on a layer (param_filters)', () => {
+    it('keeps both: an agent filter survives a control change, and the control filter survives set_filter and clear_filter', () => {
+        const mm = createManager(3, { mapLayerId: 'layer-vec', columns: [{ name: 'MNG_AG_LEV', type: 'number' }, { name: 'GAP', type: 'number' }], defaultFilter: null });
+        mm.map.getLayer = () => true;
+        const manager = ['in', ['get', 'MNG_AG_LEV'], ['literal', ['1', '2']]];
+        const gap = ['==', ['get', 'GAP'], 1];
+        mm.applyParamFilter('vec', manager);
+        // option values matched to the tiles' numbers, as set_filter does
+        expect(mm.layers.get('vec').paramFilter).toEqual(['in', ['get', 'MNG_AG_LEV'], ['literal', [1, 2]]]);
+        const r = mm.setFilter('vec', gap);
+        expect(r.filter).toEqual(gap);
+        expect(r.settingsFilter).toBeTruthy();
+        expect(mm._setFilterCalls.at(-1).f).toEqual(['all', gap, ['in', ['get', 'MNG_AG_LEV'], ['literal', [1, 2]]]]);
+        mm.applyParamFilter('vec', null);
+        expect(mm._setFilterCalls.at(-1).f).toEqual(gap);
+        mm.applyParamFilter('vec', manager);
+        mm.clearFilter('vec');
+        expect(mm._setFilterCalls.at(-1).f).toEqual(['in', ['get', 'MNG_AG_LEV'], ['literal', [1, 2]]]);
+    });
+});
