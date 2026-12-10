@@ -1153,3 +1153,15 @@ describe('a kind found by search, too large to list (SchmidtDSE/glen#585)', () =
         expect(report.current.id).toBe('12519');
     });
 });
+
+describe('tokens the controls and the config both define', () => {
+    it('warns that the controls\' value is used', async () => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        const spec = await loadReport({ tokens: { RANGE: 'h0s AS (…)' }, sections: [{ id: 's', queries: { q: 'SELECT 1 AS n' }, cards: [{ type: 'number', query: 'q', field: 'n' }] }] }, { base: 'https://app.test/', fetchText });
+        const params = { tokens: () => ({ RANGE: 'likely' }), subscribe: () => () => {}, values: {}, params: [] };
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await new Report({ spec, query: async () => [{ n: 1 }], params, pane: document.getElementById('pane') }).start();
+        expect(warn.mock.calls.flat().join(' ')).toMatch(/The controls set \{\{RANGE\}\}/);
+        warn.mockRestore();
+    });
+});

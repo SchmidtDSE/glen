@@ -496,6 +496,9 @@ export class Report {
      * in, else the config's default; with a region and neither, the region.
      */
     async start({ initial = null } = {}) {
+        // a control's token wins over the config's own of the same name, which is easy to miss
+        const clash = Object.keys(this.params?.tokens?.() || {}).filter(k => k in (this.spec.tokens || {}));
+        if (clash.length) console.warn(`[report] The controls set ${clash.map(k => `{{${k}}}`).join(', ')}, which the config's tokens also define; the controls' values are used. Rename one.`);
         const subj = this.spec.subject;
         if (!subj) {
             this._runAll();
