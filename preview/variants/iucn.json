@@ -684,7 +684,13 @@
           "iucn_hex": "s3://public-iucn/iucn-ranges-2025/hex/h0=*/data_0.parquet",
           "iucn_index": "s3://public-iucn/iucn-ranges-2025/species-h0-index.parquet",
           "gbif_hex": "s3://public-gbif/2026-09/hex/h0=*/data_0.parquet",
-          "gbif_index": "s3://public-gbif/2026-09/species-h0-index.parquet"
+          "gbif_index": "s3://public-gbif/2026-09/species-h0-index.parquet",
+          "wdpa_hex": "s3://public-wdpa/wdpa/hex/h0=*/data_0.parquet",
+          "oecm_hex": "s3://public-wdpa/wdoecm-may-2026/hex/h0=*/data_0.parquet",
+          "taxonomy": "s3://public-iucn/taxonomy/iucn-taxonomy.parquet",
+          "crosswalk": "s3://public-iucn/lumbierres-habitat-2021/crosswalk.parquet",
+          "habitat_map": "s3://public-iucn/lumbierres-habitat-2021/fractions/hex/h0=*/data_0.parquet",
+          "dem": "s3://public-dem/copernicus-glo90/hex/h0=*/data_0.parquet"
         }
       }
     }

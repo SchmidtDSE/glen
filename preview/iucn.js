@@ -2,15 +2,17 @@
  * iucn.js — What global-30x30's IUCN species explorer (/iucn/) adds to glen
  * v5's report, as a plugin the preview's iucn variant lists
  * (SchmidtDSE/glen#585): the species card, whose photo and description come
- * from web APIs rather than SQL, and the species' IUCN range and GBIF records
- * on the map. Everything else in the explorer is the variant's config.
+ * from web APIs rather than SQL, and the species on the map: its IUCN range,
+ * the protected cells and the area of habitat in it, and its GBIF records. Everything else in the explorer is the variant's config.
  *
  * This is app code (docs/design/v5-extensions.md): it moves to global-30x30's
  * repository when /iucn/ runs on v5, as preview/ca-30x30.js will to ca-30x30.
  * Ported from global-30x30's iucn/species.js.
  *
- * Options (from the variant's plugin entry): `paths` with the IUCN index and
- * hex, and the GBIF index and hex, as the variant's tokens give them.
+ * Options (from the variant's plugin entry): `paths` to the datasets, as the
+ * variant's tokens give them: the IUCN index and hex, the GBIF index and hex,
+ * WDPA and OECM hex, the taxonomy, the habitat map and its crosswalk, and the
+ * elevation model.
  */
 
 const H3_JS = 'https://unpkg.com/h3-js@4.1.0/dist/h3-js.umd.js';
@@ -30,7 +32,65 @@ const GBIF_FILTER = `NOT list_has_any(issue, ['ZERO_COORDINATE', 'COORDINATE_INV
   AND coalesce(occurrencestatus, 'PRESENT') <> 'ABSENT' AND basisofrecord NOT IN ('FOSSIL_SPECIMEN', 'LIVING_SPECIMEN')`;
 const SAFE_NAME = /^[A-Z][a-z]+( [a-z][a-z-]*){1,2}$/;
 const RANGE = 'iucn-range';
+const PROTECTED = 'protected-in-range';
+const HABITAT = 'area-of-habitat';
 const RECORDS = 'gbif-records';
+const COLORS = { strict: '#e8a33d', other: '#5b8cc0', oecm: '#4db6ac', aoh: '#1b5e20' };
+// cells drawn: the finest H3 resolution that keeps the range under this many
+const MAX_CELLS = 25000;
+const WDPA_FILTER = "STATUS <> 'Proposed' AND DESIG_ENG <> 'UNESCO-MAB Biosphere Reserve'";
+
+/** The range CTEs the cell queries share: h0s, src, nr (the range's resolution), rng, and dr (the drawing resolution). */
+export function rangeCtes(paths, id, presence) {
+    return `h0s AS (SELECT DISTINCT h0 FROM read_parquet('${paths.iucn_index}') WHERE id_no = ${id}),
+        src AS (SELECT native_res, h8, h6, h5 FROM read_parquet('${paths.iucn_hex}', hive_partitioning = true)
+                WHERE h0 IN (SELECT h0 FROM h0s) AND id_no = ${id} AND presence IN (${presence}) AND origin IN (1, 2)),
+        nr AS (SELECT CASE WHEN min(native_res) >= 8 THEN 8 WHEN min(native_res) >= 6 THEN 6 ELSE 5 END AS r FROM src),
+        rng AS (SELECT DISTINCT CASE (SELECT r FROM nr) WHEN 8 THEN h8 WHEN 6 THEN h6 ELSE h5 END AS cell FROM src),
+        dr AS (SELECT CASE WHEN n <= ${MAX_CELLS} THEN 8 WHEN n <= ${MAX_CELLS} * 7 THEN 7 WHEN n <= ${MAX_CELLS} * 49 THEN 6
+                           WHEN n <= ${MAX_CELLS} * 343 THEN 5 ELSE 4 END AS r
+               FROM (SELECT count(*) * pow(7, 8 - (SELECT r FROM nr)) AS n FROM rng))`;
+}
+const IN_RANGE = 'h0 IN (SELECT h0 FROM h0s) AND h3_cell_to_parent(h8, (SELECT r FROM nr)) IN (SELECT cell FROM rng)';
+
+/**
+ * The protected cells of the range at the drawing resolution: how many of
+ * each cell's resolution-8 children are in strict (s) or other (o)
+ * protected areas, or in OECMs outside them (e).
+ */
+export function protectedCellsSql(paths, id, presence, oecm) {
+    return `WITH ${rangeCtes(paths, id, presence)},
+        pa AS (SELECT h8, max(CASE WHEN IUCN_CAT IN ('Ia', 'Ib', 'II') THEN 2 ELSE 1 END) AS lvl
+               FROM read_parquet('${paths.wdpa_hex}', hive_partitioning = true) WHERE ${IN_RANGE} AND ${WDPA_FILTER} GROUP BY h8),
+        oe AS (SELECT DISTINCT h8 FROM read_parquet('${paths.oecm_hex}', hive_partitioning = true)
+               WHERE ${oecm ? 1 : 0} = 1 AND ${IN_RANGE} AND h8 NOT IN (SELECT h8 FROM pa)),
+        pc AS (SELECT h3_cell_to_parent(h8, (SELECT r FROM dr)) AS c, count(*) FILTER (lvl = 2) AS s, count(*) FILTER (lvl = 1) AS o, 0 AS e FROM pa GROUP BY 1
+               UNION ALL SELECT h3_cell_to_parent(h8, (SELECT r FROM dr)), 0, 0, count(*) FROM oe GROUP BY 1)
+        SELECT h3_h3_to_string(c) AS c, sum(s)::INT AS s, sum(o)::INT AS o, sum(e)::INT AS e, any_value((SELECT r FROM dr)) AS res
+        FROM pc GROUP BY c`;
+}
+
+/**
+ * The area of habitat at the drawing resolution: each cell's share that is
+ * the species' habitat (by the Lumbierres map and the IUCN habitat codes)
+ * within its elevation limits, as the Habitat section's figures count it.
+ */
+export function habitatCellsSql(paths, id, presence) {
+    const elev = col => `CASE WHEN isnan(try_cast(${col} AS DOUBLE)) THEN NULL ELSE try_cast(${col} AS DOUBLE) END`;
+    return `WITH ${rangeCtes(paths, id, presence)},
+        tx AS (SELECT habitat_codes, ${elev('elevation_lower_m')} AS lo, ${elev('elevation_upper_m')} AS hi
+               FROM read_parquet('${paths.taxonomy}') WHERE sis_taxon_id = ${id}),
+        cls AS (SELECT DISTINCT habitat_class FROM read_parquet('${paths.crosswalk}')
+                WHERE iucn_habitat_code IN (SELECT unnest(habitat_codes) FROM tx)),
+        hab AS (SELECT h9, coalesce(sum(frac) FILTER (habitat_class IN (SELECT habitat_class FROM cls)), 0) AS s
+                FROM read_parquet('${paths.habitat_map}', hive_partitioning = true) WHERE ${IN_RANGE} GROUP BY h9),
+        dem AS (SELECT h9, elevation FROM read_parquet('${paths.dem}', hive_partitioning = true) WHERE ${IN_RANGE}),
+        j AS (SELECT hab.h9, hab.s * h3_cell_area(hab.h9, 'km^2') AS hk FROM hab LEFT JOIN dem d USING (h9)
+              WHERE hab.s > 0 AND (d.elevation IS NULL OR (((SELECT lo FROM tx) IS NULL OR d.elevation >= (SELECT lo FROM tx))
+                                   AND ((SELECT hi FROM tx) IS NULL OR d.elevation <= (SELECT hi FROM tx))))),
+        disp AS (SELECT h3_cell_to_parent(h9, (SELECT r FROM dr)) AS c, sum(hk) AS k FROM j GROUP BY 1)
+        SELECT h3_h3_to_string(c) AS c, least(1, k / h3_cell_area(c, 'km^2')) AS f FROM disp`;
+}
 
 let h3Promise = null;
 function loadH3() {
@@ -111,58 +171,144 @@ export default {
             css: CSS,
         });
 
-        // The range and the records on the map, for the species chosen.
+        // The range, its protected cells, its area of habitat and the records
+        // on the map, for the species chosen. The protected cells and the
+        // habitat wait until their section has loaded, as its figures do, so
+        // a section that loads in view costs nothing before it is seen.
         ctx.onReady(() => {
             const report = ctx.report, mm = ctx.map, ml = mm?.map;
             if (!report || !ml || !paths.iucn_hex) return;
-            let seq = 0;
-            const setLayer = (id, geojson, opts) => {
+            const EMPTY = { type: 'FeatureCollection', features: [] };
+            const setLayer = (id, geojson, opts, paint = {}) => {
                 const lid = `upload-${id}`;
                 if (mm.layers.has(lid) && ml.getSource(lid)) ml.getSource(lid).setData(geojson);
-                else mm.addUploadedLayer({ id, geojson, fitBounds: false, ...opts });
+                else {
+                    mm.addUploadedLayer({ id, geojson, fitBounds: false, ...opts });
+                    for (const [layer, props] of Object.entries(paint)) {
+                        const target = layer === 'outline' ? `${lid}-outline` : lid;
+                        if (ml.getLayer(target)) for (const [k, v] of Object.entries(props)) ml.setPaintProperty(target, k, v);
+                    }
+                }
+                // the range at the bottom, then the habitat, the protected cells and the records on top
+                for (const l of [RANGE, HABITAT, PROTECTED, RECORDS]) {
+                    for (const x of [`upload-${l}`, `upload-${l}-outline`]) if (ml.getLayer(x)) ml.moveLayer(x);
+                }
             };
-            const draw = async (row) => {
-                const n = ++seq;
+            const settings = () => {
+                const t = ctx.params?.tokens?.() || {};
+                return {
+                    presence: /^[\d, ]+$/.test(t.PRESENCE || '') ? t.PRESENCE : '1, 2, 3',
+                    oecm: t.OECM === '1',
+                    since: Number(t.SINCE) || 0,
+                };
+            };
+            const sectionReady = id => {
+                const sec = report.spec.sections.find(x => x.id === id);
+                return Boolean(sec) && report.applies(sec) && !report.waiting?.(sec);
+            };
+            const drawn = new Map();   // layer → the key it was drawn for
+            let subjectKey = null;
+
+            const cellPolys = (h3, rows, props) => ({ type: 'FeatureCollection', features: rows.map(r => ({
+                type: 'Feature', properties: props(r), geometry: { type: 'Polygon', coordinates: [h3.cellToBoundary(r.c, true)] },
+            })) });
+
+            const layers = {
+                async [RANGE](row, st, h3) {
+                    const id = Number(row.id);
+                    const cells = await ctx.query(`
+                        WITH src AS (SELECT native_res, h7, h6, h5, h4 FROM read_parquet('${paths.iucn_hex}', hive_partitioning = true)
+                                     WHERE h0 IN (SELECT DISTINCT h0 FROM read_parquet('${paths.iucn_index}') WHERE id_no = ${id})
+                                       AND id_no = ${id} AND presence IN (${st.presence}) AND origin IN (1, 2)),
+                        k AS (SELECT min(native_res) AS m, count(DISTINCT h6) AS n6 FROM src)
+                        SELECT DISTINCT h3_h3_to_string(CASE
+                            WHEN (SELECT m FROM k) >= 8 AND (SELECT n6 FROM k) < 3000 THEN h7
+                            WHEN (SELECT m FROM k) >= 6 AND (SELECT n6 FROM k) < 20000 THEN h6
+                            WHEN (SELECT n6 FROM k) < 140000 THEN h5 ELSE h4 END) AS cell FROM src`);
+                    const coords = h3.cellsToMultiPolygon(cells.map(c => c.cell).filter(Boolean), true);
+                    const fc = { type: 'FeatureCollection', features: coords.length ? [{ type: 'Feature', properties: { layer: 'IUCN range' }, geometry: { type: 'MultiPolygon', coordinates: coords } }] : [] };
+                    return () => {
+                        setLayer(RANGE, fc, { displayName: 'IUCN range', fillColor: '#7cb342', outlineColor: '#33691e', opacity: 0.35, tooltipFields: ['layer'] });
+                        fitTo(ml, fc);
+                    };
+                },
+                async [PROTECTED](row, st, h3) {
+                    if (!sectionReady('protection') || !paths.wdpa_hex) return null;
+                    const rows = await ctx.query(protectedCellsSql(paths, Number(row.id), st.presence, st.oecm));
+                    const full = 7 ** (8 - Number(rows[0]?.res ?? 8));
+                    const fc = cellPolys(h3, rows.filter(r => r.s + r.o + r.e > 0), r => {
+                        const prot = Math.min(1, (r.s + r.o + r.e) / full);
+                        const cls = r.s >= r.o && r.s >= r.e ? 'strict' : r.o >= r.e ? 'other' : 'oecm';
+                        return {
+                            cls, cover: prot,
+                            protection: { strict: 'Mostly strict protected areas', other: 'Mostly other protected areas', oecm: 'Mostly OECMs' }[cls],
+                            'share of cell protected': `${Math.round(100 * prot)}%`,
+                        };
+                    });
+                    const color = ['match', ['get', 'cls'], 'strict', COLORS.strict, 'oecm', COLORS.oecm, COLORS.other];
+                    return () => setLayer(PROTECTED, fc, {
+                        displayName: 'Protected areas in the range', fillColor: COLORS.other, outlineColor: COLORS.other, opacity: 0.6,
+                        tooltipFields: ['protection', 'share of cell protected'],
+                    }, { fill: { 'fill-color': color, 'fill-opacity': ['+', 0.3, ['*', 0.45, ['get', 'cover']]] }, outline: { 'line-color': color, 'line-width': 0.3 } });
+                },
+                async [HABITAT](row, st, h3) {
+                    if (!sectionReady('habitat') || !paths.habitat_map) return null;
+                    const rows = await ctx.query(habitatCellsSql(paths, Number(row.id), st.presence));
+                    const fc = cellPolys(h3, rows, r => ({ share: Number(r.f), 'share of cell that is habitat': `${Math.round(100 * Number(r.f))}%` }));
+                    return () => setLayer(HABITAT, fc, {
+                        displayName: 'Area of habitat', fillColor: COLORS.aoh, outlineColor: COLORS.aoh, opacity: 0.5,
+                        tooltipFields: ['share of cell that is habitat'],
+                    }, { fill: { 'fill-opacity': ['+', 0.1, ['*', 0.5, ['get', 'share']]] }, outline: { 'line-opacity': 0 } });
+                },
+                async [RECORDS](row, st, h3) {
+                    if (!SAFE_NAME.test(row.name || '') || !paths.gbif_hex) return null;
+                    const name = row.name.replace(/'/g, "''");
+                    const recs = await ctx.query(`
+                        WITH r AS (SELECT h6, h5, h4 FROM read_parquet('${paths.gbif_hex}', hive_partitioning = true)
+                                   WHERE h0 IN (SELECT h0 FROM read_parquet('${paths.gbif_index}') WHERE species = '${name}')
+                                     AND species = '${name}' AND ${GBIF_FILTER} AND (${st.since} = 0 OR "year" >= ${st.since})),
+                        k AS (SELECT count(DISTINCT h6) AS n6, count(DISTINCT h5) AS n5 FROM r)
+                        SELECT h3_h3_to_string(CASE WHEN (SELECT n6 FROM k) <= 1500 THEN h6 WHEN (SELECT n5 FROM k) <= 1500 THEN h5 ELSE h4 END) AS c,
+                               count(*)::INT AS records
+                        FROM r GROUP BY 1`);
+                    const fc = cellPolys(h3, recs, r => ({ records: r.records }));
+                    return () => setLayer(RECORDS, fc, { displayName: 'GBIF records', fillColor: '#7b4fc9', outlineColor: '#7b4fc9', opacity: 0.6, tooltipFields: ['records'] });
+                },
+            };
+            // what each layer depends on, beyond the species
+            const keyOf = { [RANGE]: st => st.presence, [PROTECTED]: st => `${st.presence}|${st.oecm}`, [HABITAT]: st => st.presence, [RECORDS]: st => st.since };
+
+            const update = async () => {
+                const row = report.current;
                 if (!row || row.kind !== 'species') return;
-                const id = Number(row.id);
-                const tokens = ctx.params?.tokens?.() || {};
-                const presence = /^[\d, ]+$/.test(tokens.PRESENCE || '') ? tokens.PRESENCE : '1, 2, 3';
-                const since = Number(tokens.SINCE) || 0;
+                const st = settings();
+                const sk = `${row.kind}:${row.id}`;
+                if (sk !== subjectKey) {
+                    // a new species: nothing of the last one stays on the map
+                    subjectKey = sk;
+                    drawn.clear();
+                    for (const l of [PROTECTED, HABITAT, RECORDS]) if (mm.layers.has(`upload-${l}`)) setLayer(l, EMPTY, {});
+                }
                 const h3 = await loadH3();
-                const cells = await ctx.query(`
-                    WITH src AS (SELECT native_res, h7, h6, h5, h4 FROM read_parquet('${paths.iucn_hex}', hive_partitioning = true)
-                                 WHERE h0 IN (SELECT DISTINCT h0 FROM read_parquet('${paths.iucn_index}') WHERE id_no = ${id})
-                                   AND id_no = ${id} AND presence IN (${presence}) AND origin IN (1, 2)),
-                    k AS (SELECT min(native_res) AS m, count(DISTINCT h6) AS n6 FROM src)
-                    SELECT DISTINCT h3_h3_to_string(CASE
-                        WHEN (SELECT m FROM k) >= 8 AND (SELECT n6 FROM k) < 3000 THEN h7
-                        WHEN (SELECT m FROM k) >= 6 AND (SELECT n6 FROM k) < 20000 THEN h6
-                        WHEN (SELECT n6 FROM k) < 140000 THEN h5 ELSE h4 END) AS cell FROM src`);
-                if (n !== seq) return;
-                const coords = h3.cellsToMultiPolygon(cells.map(c => c.cell).filter(Boolean), true);
-                const range = { type: 'FeatureCollection', features: coords.length ? [{ type: 'Feature', properties: { layer: 'IUCN range' }, geometry: { type: 'MultiPolygon', coordinates: coords } }] : [] };
-                setLayer(RANGE, range, { displayName: 'IUCN range', fillColor: '#7cb342', outlineColor: '#33691e', opacity: 0.35, tooltipFields: ['layer'] });
-                fitTo(ml, range);
-                if (!SAFE_NAME.test(row.name || '') || !paths.gbif_hex) return;
-                const name = row.name.replace(/'/g, "''");
-                const recs = await ctx.query(`
-                    WITH r AS (SELECT h6, h5, h4 FROM read_parquet('${paths.gbif_hex}', hive_partitioning = true)
-                               WHERE h0 IN (SELECT h0 FROM read_parquet('${paths.gbif_index}') WHERE species = '${name}')
-                                 AND species = '${name}' AND ${GBIF_FILTER} AND (${since} = 0 OR "year" >= ${since})),
-                    k AS (SELECT count(DISTINCT h6) AS n6, count(DISTINCT h5) AS n5 FROM r)
-                    SELECT h3_h3_to_string(CASE WHEN (SELECT n6 FROM k) <= 1500 THEN h6 WHEN (SELECT n5 FROM k) <= 1500 THEN h5 ELSE h4 END) AS cell,
-                           count(*)::INT AS records
-                    FROM r GROUP BY 1`);
-                if (n !== seq) return;
-                setLayer(RECORDS, { type: 'FeatureCollection', features: recs.map(r => ({
-                    type: 'Feature', properties: { records: r.records },
-                    geometry: { type: 'Polygon', coordinates: [h3.cellToBoundary(r.cell, true)] },
-                })) }, { displayName: 'GBIF records', fillColor: '#7b4fc9', outlineColor: '#7b4fc9', opacity: 0.6, tooltipFields: ['records'] });
+                for (const [name, make] of Object.entries(layers)) {
+                    const key = `${sk}|${keyOf[name](st)}`;
+                    if (drawn.get(name) === key) continue;
+                    drawn.set(name, key);
+                    make(row, st, h3).then(paint => {
+                        // drawn only if nothing newer was asked for meanwhile
+                        if (paint && drawn.get(name) === key) paint();
+                        else if (!paint && drawn.get(name) === key) drawn.delete(name);
+                    }, err => {
+                        if (drawn.get(name) === key) drawn.delete(name);
+                        console.warn(`[iucn] Could not draw ${name}:`, err?.message || err);
+                    });
+                }
             };
-            const redraw = () => draw(report.current).catch(err => console.warn('[iucn] Could not draw the range:', err?.message || err));
-            report.subscribe(redraw);
-            ctx.params?.subscribe?.(redraw);
-            redraw();
+            const run = () => { update().catch(err => console.warn('[iucn]', err?.message || err)); };
+            report.subscribe(run);
+            report.onResults?.(run);
+            ctx.params?.subscribe?.(run);
+            run();
         });
     },
 };
