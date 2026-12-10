@@ -180,16 +180,20 @@ module the app lists like any other plugin:
 ```js
 export default {
   name: 'ca-30x30',
-  async register(ctx) {
-    ctx.report.cardType('representation', {
+  setup(ctx) {
+    ctx.cardType('representation', {
       // which rows the card needs; default: its query's rows
       async load({ card, run, subject, references, settings }) { … },
       render(el, card, data, { subject, references, settings, format }) { … },
+      describe(card, data) { … },   // optional: what choose_subject reports
       css: '…',
     });
   },
 };
 ```
+
+Plugins start before the report, so the registry is on `ctx` itself
+(`ctx.cardType`, `ctx.reportToken`), not on `ctx.report`.
 
 - `run(query, { subject })` runs a section query for the subject or for a
   reference subject, with the current filters, through `ctx.query`.
@@ -198,7 +202,7 @@ export default {
 - The export takes the card's HTML as drawn, and its `css`, as it does for
   glen's own cards.
 - A token that needs code, such as ca-30x30's `{{LAND}}` with its manager
-  weights, comes from `ctx.report.token('LAND', ({ subject, settings }) => sql)`.
+  weights, comes from `ctx.reportToken('LAND', ({ subject, settings }) => sql)`.
 
 ca-30x30's `represent.js` and `tokens.js` would move into such a plugin with
 small changes; its overlay becomes a layer with `param_filters` and its
@@ -269,6 +273,24 @@ glen keeps no precompute option until an app shows it cannot do without one.
   the report; its design is still a sketch, so this note does not settle it.
 - **The high-seas app:** one kind, no region, peers and a Table tab. Its
   config keeps working unchanged.
+
+## As built
+
+Steps 1 to 9 are on the `v5-kinds` branch, and `preview/variants/ca-30x30.json`
+runs the explorer in the Report tab. Where the build differs from the above:
+
+- Plugins start before the report, so a plugin registers card types and code
+  tokens on `ctx` (`ctx.cardType`, `ctx.reportToken`), not on `ctx.report`.
+- The report's title is a template or a list of `{ when, text }`, the first
+  that applies, so "30x30 in …", "Federal land in …" and "BLM land in …"
+  need no code.
+- ca-30x30's `{{LAND}}` is the plugin's only token; each kind's `cells` is the
+  app's `land_cells` around that kind's own cells, so it is plain config.
+- Live, with no precomputed files and at most three queries at once, the
+  whole report takes about 70 seconds for California and 55 to 90 for an
+  ecoregion on the preview, against an instant California in the live app,
+  which serves precomputed files. Every card loads, but this is the cost the
+  precompute question below has to weigh.
 
 ## Open questions
 

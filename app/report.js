@@ -3,6 +3,10 @@
  * docs/design/v5-blocks.md): a subject the reader chooses, and sections of
  * cards over the sections' queries.
  *
+ * A subject has kinds, each with its own list, and may have a region, which
+ * is the subject whenever no area is chosen (docs/design/v5-subjects.md).
+ * A kind's list loads when the reader or the agent first needs it.
+ *
  * A query marked `peers` returns every subject's rows with an `id` column. It
  * runs once, before a subject is chosen, and a subject's cards show the rows
  * whose id is the subject's, so choosing another subject re-runs nothing.
@@ -10,16 +14,22 @@
  * column) runs when a subject is chosen. Every query re-runs when a control
  * changes a token it uses.
  *
+ * A section, a card or a bar card's series may carry `when`, as controls do:
+ * `{ "manager": "all" }` shows it only at that setting, and `kind` names
+ * kinds of subject (`{ "kind": ["county", "region"] }`). What does not apply
+ * is hidden, its queries are not run, and the export leaves it out.
+ *
  * Queries run through `ctx.query` (core/run-query.js), at most three at once.
  * A card shows that it is loading with `aria-busy`, which the sidebar's tab
  * shows too (sidebar-tabs.js).
  */
 
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
-import { expand } from './params.js';
-import { resolveTokens, tokensUsed, subjectTokens, findSubject } from './report-config.js';
-import { renderCard } from './report-cards.js';
-import { escapeHtml } from './chart-format.js';
+import { expand, matchesWhen } from './params.js';
+import { resolveTokens, tokensUsed, subjectTokens, findSubject, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
+import { shapeAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, filterExpression, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
+import { renderCard, pickRow } from './report-cards.js';
+import { escapeHtml, fmt } from './chart-format.js';
 
 const RESIZE_MS = 150;
 
@@ -31,28 +41,132 @@ export class Report {
      * @param {Object|null} [opts.params] - the controls' ParamBus
      * @param {Element} opts.pane - the layer panel
      * @param {string} [opts.title] - the section's heading
+     * @param {Object} [opts.extensions] - { cards, tokens }: card types and
+     *   tokens an app's plugin adds (ctx.cardType, ctx.reportToken)
      */
-    constructor({ spec, query, params = null, pane, title }) {
-        this.spec = spec;
+    constructor({ spec, query, params = null, pane, title, extensions = null }) {
+        // A subject written as one kind, as loadReport() gave before kinds.
+        this.spec = spec.subject && !spec.subject.kinds
+            ? { ...spec, subject: { ...spec.subject, kinds: [{ id: 'subject', label: spec.subject.plural || spec.subject.label, singular: spec.subject.label, plural: spec.subject.plural || spec.subject.label, pick: [].concat(spec.subject.pick || ['list']), list: spec.subject.list, cells: spec.subject.cells || null, boundary: spec.subject.boundary || null, hint: spec.subject.hint || null }], region: null } }
+            : spec;
         this.query = query;
         this.params = params;
         this.pane = pane;
-        this.subjects = [];
+        this.lists = new Map();
+        this.shapeSources = {};       // { draw?: () => void, upload?: () => void }, from core/report.js
+        this._shapeRun = 0;
+        this._shapeFilterFns = [];    // (layerId, MapLibre filter | null), for the upload's layer on the map
+        this._filteredLayer = null;
         this.current = null;
-        this.listError = null;
+        this.kind = null;
         this.results = new Map();
+        this.refResults = new Map();   // `${ref}|${section}/${query}` → a subject reference's rows
         this._listeners = new Set();
+        this._kindListeners = new Set();
         this._resultListeners = new Set();
-        this._waitingFor = null;
+        this._pending = null;
+        this.ext = extensions || { cards: new Map(), tokens: new Map() };
+        this._custom = new Map();   // a custom card's figure → its loaded data
+        this._runs = new Map();     // SQL → its rows' promise, shared by every query the report runs
+        this.off = new Set();       // sections the reader turned off in the section menu
+        this._sectionListeners = new Set();
         this.doc = pane.ownerDocument;
-        this._build(title || spec.subject?.label || 'Report');
-        params?.subscribe?.((changed) => this._onTokens(changed));
+        this._addCardCss();
+        this._build(title || 'Report');
+        params?.subscribe?.((changed) => {
+            this._onTokens(changed);
+            // a control's value may show or hide sections and cards
+            this._runAll();
+            this._renderAll();
+        });
+    }
+
+    /** The sections the section menu offers: none without report.section_menu. */
+    menuSections() {
+        return this.spec.report?.section_menu ? this.spec.sections.filter(s => s.in_menu !== false && s.label) : [];
+    }
+
+    /** The ids of the menu's sections on show, in the config's order. */
+    shownSections() {
+        return this.menuSections().filter(s => !this.off.has(s.id)).map(s => s.id);
+    }
+
+    /**
+     * Show only these of the menu's sections (ids not in the menu are
+     * ignored); a section turned on runs its queries. fn(ids) of
+     * onSections() hears of it.
+     */
+    showSections(ids, { source = 'reader' } = {}) {
+        const want = new Set([].concat(ids || []).map(String));
+        const off = new Set(this.menuSections().filter(s => !want.has(s.id)).map(s => s.id));
+        if (off.size === this.off.size && [...off].every(id => this.off.has(id))) return;
+        this.off = off;
+        this._showMenu();
+        this._runAll();
+        this._renderAll();
+        this._resultsChanged();
+        for (const fn of this._sectionListeners) fn(this.shownSections(), { source });
+    }
+
+    /** onSections(fn) → unsubscribe; fn(ids, { source }) when the reader shows or hides a section. */
+    onSections(fn) {
+        this._sectionListeners.add(fn);
+        return () => this._sectionListeners.delete(fn);
+    }
+
+    _showMenu() {
+        for (const [id, b] of this.menuButtons || []) b.setAttribute('aria-pressed', String(!this.off.has(id)));
+        if (this.menuNote) this.menuNote.hidden = this.menuSections().some(s => !this.off.has(s.id));
     }
 
     /** subscribe(fn) → unsubscribe; fn(row, { source }) when the subject changes. */
     subscribe(fn) {
         this._listeners.add(fn);
         return () => this._listeners.delete(fn);
+    }
+
+    /** onKind(fn) → unsubscribe; fn(kind id) when the reader picks a kind of subject. */
+    onKind(fn) {
+        this._kindListeners.add(fn);
+        return () => this._kindListeners.delete(fn);
+    }
+
+    /** The subject's kinds, or none. */
+    get kinds() {
+        return this.spec.subject?.kinds || [];
+    }
+
+    /** A kind by its id. */
+    kindOf(id) {
+        return this.kinds.find(k => k.id === id) || null;
+    }
+
+    /** The rows of a kind's list, each with its kind; empty until it loads. */
+    rowsOf(kind) {
+        return this.lists.get(kind)?.rows || [];
+    }
+
+    /** The subject's id among the peers queries' rows, which are the first kind's; null for another kind or the region. */
+    peerId(row = this.current) {
+        if (!row) return null;
+        return !this.kinds.length || row.kind === this.kinds[0].id ? String(row.id) : null;
+    }
+
+    /** The first kind's rows: the subjects the Table tab ranks. */
+    get subjects() {
+        return this.kinds.length ? this.rowsOf(this.kinds[0].id) : [];
+    }
+
+    /** Why the first kind's list did not load, or null. */
+    get listError() {
+        return this.kinds.length ? (this.lists.get(this.kinds[0].id)?.error || null) : null;
+    }
+
+    /** The cells query of a subject: its kind's, or the region's. */
+    _cellsFor(row) {
+        if (!row) return null;
+        if (row.kind === REGION) return this.spec.subject?.region?.cells || null;
+        return this.kindOf(row.kind)?.cells || null;
     }
 
     /** onResults(fn) → unsubscribe; fn() when the list or a query's rows arrive. */
@@ -67,81 +181,657 @@ export class Report {
         }
     }
 
-    /** The tokens queries expand with now. */
-    tokens() {
-        return resolveTokens(this._rawTokens());
+    /**
+     * Whether a section, card or series applies now: its `when` matches the
+     * controls' values, and its `kind` the subject's kind.
+     */
+    applies(item, { menu = true } = {}) {
+        if (menu && item?.cards && this.off.has(item.id)) return false;
+        const when = item?.when;
+        if (!when) return true;
+        const { kind, grouped, ...rest } = when;
+        // a breakdown of an uploaded area by one of its columns (SchmidtDSE/glen#585)
+        if (grouped !== undefined && Boolean(this.current?.shape_groups) !== (grouped === true || grouped === 'true')) return false;
+        if (kind !== undefined) {
+            const k = this.current?.kind ?? null;
+            if (!(Array.isArray(kind) ? kind : [kind]).map(String).includes(String(k))) return false;
+        }
+        if (!Object.keys(rest).length) return true;
+        return matchesWhen(rest, this.params?.params || [], this.params?.values || {});
     }
 
-    _rawTokens() {
-        return {
+    /** The cards of a section that apply now. */
+    cardsOf(section) {
+        return this.applies(section) ? section.cards.filter(c => this.applies(c)) : [];
+    }
+
+    /** The tokens queries expand with now, for the subject or another row. */
+    tokens(row = this.current) {
+        return resolveTokens(this._rawTokens(row));
+    }
+
+    _rawTokens(row = this.current) {
+        const out = {
             ...this.spec.tokens,
             ...(this.params?.tokens?.() || {}),
-            ...subjectTokens(this.current, this.spec.subject?.cells),
+            ...subjectTokens(row, this._cellsFor(row)),
         };
+        // tokens an app builds in code, from the subject and the controls
+        for (const [name, fn] of this.ext.tokens) {
+            try {
+                const v = fn({ subject: row, settings: this.params?.values || {}, params: this.params?.params || [], tokens: { ...out } });
+                if (v !== undefined && v !== null) out[name] = String(v);
+            } catch (err) {
+                console.error(`[report] Token ${name} failed:`, err);
+            }
+        }
+        return out;
+    }
+
+    // ── Custom cards ───────────────────────────────────────────────────
+
+    /** Each custom card type's styles, once, in the page's head. */
+    _addCardCss() {
+        const head = this.doc.head;
+        if (!head) return;
+        for (const [name, def] of this.ext.cards) {
+            if (!def?.css || head.querySelector(`style[data-report-card="${name.replace(/["\\]/g, "")}"]`)) continue;
+            const style = this.doc.createElement('style');
+            style.dataset.reportCard = name;
+            style.textContent = def.css;
+            head.appendChild(style);
+        }
+    }
+
+    /** The references a custom card is given: every one that applies now. */
+    _customRefs() {
+        return this.references.filter(r => this.applies(r)).map(r => ({
+            id: r.id,
+            label: r.label,
+            chart_label: r.chart_label || r.label,
+            kind: r.kind,
+            title: r.title,
+            citation: r.citation,
+            url: r.url,
+            ...(r.kind === 'values' ? { values: r.values } : { subject: this._refRow(r), isSubject: this.current?.kind === r.subject }),
+        }));
+    }
+
+    /**
+     * Run a section's query for the subject, or with `{ subject: 'region' }`
+     * or a list row for another, with the controls' current values. `name` is
+     * a query of the card's section or "section/query".
+     */
+    run(section, name, { subject = null } = {}) {
+        let sec = section, qname = String(name);
+        if (qname.includes('/')) {
+            const [sid, n] = qname.split('/');
+            sec = this.spec.sections.find(x => x.id === sid);
+            qname = n;
+        }
+        const q = sec?.queries[qname];
+        if (!q) return Promise.reject(new Error(`No query "${name}".`));
+        const row = subject === REGION ? regionRow(this.spec.subject?.region) : (subject || this.current);
+        let sql;
+        try {
+            sql = expand(q.sql, this.tokens(row), `query "${name}"`);
+        } catch (err) {
+            return Promise.reject(err);
+        }
+        return this._sql(sql);
+    }
+
+    /**
+     * Run SQL once: a section's query, a reference's and a custom card's
+     * run() are often the same text, and each costs the server seconds, so
+     * all of them share one run, and a subject chosen again is drawn from its
+     * earlier rows. A failed run is forgotten, so the next asks again.
+     */
+    _sql(sql) {
+        if (!this._runs.has(sql)) {
+            if (this._runs.size > 200) this._runs.clear();
+            const p = this.query(sql);
+            p.catch(() => { if (this._runs.get(sql) === p) this._runs.delete(sql); });
+            this._runs.set(sql, p);
+        }
+        return this._runs.get(sql);
+    }
+
+    /** Draw a card of a type an app added. */
+    _renderCustom(section, card, fig, body, def) {
+        const helpers = {
+            subject: this.current,
+            references: this._customRefs(),
+            settings: this.params?.values || {},
+            format: fmt,
+            escapeHtml,
+        };
+        const draw = (data) => {
+            fig.setAttribute('aria-busy', 'false');
+            try {
+                body.replaceChildren();
+                def.render(body, card, data, helpers);
+            } catch (err) {
+                body.innerHTML = `<p class="report-card-empty">${escapeHtml(`This did not draw: ${err.message}`)}</p>`;
+            }
+        };
+        const q = card.query ? section.queries[card.query] : null;
+        if (!def.load) {
+            if (!q) return draw([]);
+            const data = this._cardData(section, q);
+            fig.setAttribute('aria-busy', String(data.state === 'loading'));
+            if (data.state === 'ready') return draw(data.rows);
+            body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(data, this.spec.subject))}</p>`;
+            return;
+        }
+        if (!this.current) {
+            body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage({ state: 'none' }, this.spec.subject))}</p>`;
+            return;
+        }
+        // an upload broken down another way keeps its id, so its breakdown is part of the key
+        const key = JSON.stringify([this.current.kind, this.current.id, this.current.group_by || null, this.params?.values || {}]);
+        let st = this._custom.get(fig);
+        if (!st || st.key !== key) {
+            st = { key, state: 'loading', data: null, error: null };
+            this._custom.set(fig, st);
+            Promise.resolve()
+                .then(() => def.load({ card, run: (name, opts) => this.run(section, name, opts), ...helpers }))
+                .then(d => { st.state = 'ready'; st.data = d; }, err => { st.state = 'error'; st.error = err?.message || String(err); })
+                .then(() => { if (this._custom.get(fig) === st) { this._renderSection(section); this._resultsChanged(); } });
+        }
+        if (st.state === 'ready') return draw(st.data);
+        fig.setAttribute('aria-busy', String(st.state === 'loading'));
+        body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(st, this.spec.subject))}</p>`;
+    }
+
+    // ── References ─────────────────────────────────────────────────────
+
+    get references() {
+        return this.spec.references || [];
+    }
+
+    /**
+     * The references a card shows now, as [{ ref, path }]: by default every
+     * subject reference; `"references": false` none; a list names subject
+     * references; an object maps a reference's id to true, or for a values
+     * reference to the path of its value. A reference whose `when` does not
+     * match, or that is the subject itself, is left out.
+     */
+    cardRefs(card) {
+        const want = card.references;
+        if (want === false) return [];
+        const out = [];
+        for (const ref of this.references) {
+            let path = null;
+            if (want === undefined || want === null) {
+                if (ref.kind !== 'subject') continue;
+            } else if (Array.isArray(want)) {
+                if (!want.includes(ref.id) || ref.kind !== 'subject') continue;
+            } else if (typeof want === 'object') {
+                const w = want[ref.id];
+                if (w === undefined || w === false) continue;
+                if (ref.kind === 'values') {
+                    if (typeof w !== 'string') continue;
+                    path = w;
+                }
+            }
+            if (!this.applies(ref)) continue;
+            if (ref.kind === 'subject' && this.current?.kind === ref.subject) continue;
+            out.push({ ref, path });
+        }
+        return out;
+    }
+
+    _refRow(ref) {
+        return ref.subject === REGION ? regionRow(this.spec.subject?.region) : null;
+    }
+
+    /** Run a query for the subject references its cards show, beside the subject's. */
+    _runRefs(section, q, readers) {
+        if (q.peers || !this.current) return;
+        const refs = new Set();
+        for (const c of readers) if (this.applies(c)) for (const { ref } of this.cardRefs(c)) if (ref.kind === 'subject') refs.add(ref);
+        for (const ref of refs) {
+            const key = `${ref.id}|${section.id}/${q.name}`;
+            let sql;
+            try {
+                sql = expand(q.sql, this.tokens(this._refRow(ref)), `query "${q.name}" for reference "${ref.id}"`);
+            } catch (err) {
+                this.refResults.set(key, { sql: null, rows: null, error: err.message });
+                continue;
+            }
+            const prev = this.refResults.get(key);
+            if (prev && prev.sql === sql) continue;
+            const entry = { sql, rows: null, error: null };
+            this.refResults.set(key, entry);
+            this._sql(sql).then(rows => { entry.rows = rows; }, err => { entry.error = err.message; }).then(() => {
+                if (this.refResults.get(key) === entry) this._renderSection(section);
+            });
+        }
+    }
+
+    /**
+     * A card's references with their values: [{ id, label, title, rows }]
+     * for a subject reference whose rows are in, and { …, value } or
+     * { …, rows: [object] } for a values reference's path.
+     */
+    _refData(section, q, card, rows) {
+        const out = [];
+        for (const { ref, path } of this.cardRefs(card)) {
+            const base = { id: ref.id, label: ref.label, chart_label: ref.chart_label || ref.label, title: ref.title || ref.citation || null };
+            if (ref.kind === 'subject') {
+                const entry = q && this.refResults.get(`${ref.id}|${section.id}/${q.name}`);
+                if (entry?.rows) out.push({ ...base, rows: entry.rows });
+            } else {
+                const v = valueAt(ref.values, path, pickRow(rows || [], card.row) || {});
+                if (v === undefined || v === null) continue;
+                out.push(v && typeof v === 'object' ? { ...base, rows: [v] } : { ...base, value: v });
+            }
+        }
+        return out;
     }
 
     /** Whether a query waits for a subject: it uses a token only a subject gives. */
     needsSubject(q) {
         const bound = { ...this.spec.tokens, ...(this.params?.tokens?.() || {}) };
-        const raw = { ...bound, ...(this.spec.subject?.cells && { CELLS: this.spec.subject.cells }) };
+        const cells = this.spec.subject?.cells || this.spec.subject?.region?.cells;
+        const raw = { ...bound, ...(cells && { CELLS: cells }) };
         return [...tokensUsed(q.sql, raw)].some(k => !(k in bound));
     }
 
     /**
-     * Load the subject list and run the queries that need no subject. Choose
-     * `initial` (an id or name) once the list is in, else the config's default.
+     * Load the list of the kind on show and run the queries that need no
+     * subject. Choose `initial` (`kind:id`, an id or a name) once its list is
+     * in, else the config's default; with a region and neither, the region.
      */
     async start({ initial = null } = {}) {
-        if (!this.spec.subject) {
+        const subj = this.spec.subject;
+        if (!subj) {
             this._runAll();
             return;
         }
-        this._setListBusy(true);
+        const ref = initial ? parseSubjectRef(initial, this.kinds) : null;
+        const region = regionRow(subj.region);
+        if (region) this.current = region;
+        const kind = ref?.kind || (region ? REGION : this.kinds[0].id);
         // The list is asked for first, so it is not queued behind the sections.
-        let listP;
-        try {
-            listP = this.query(expand(this.spec.subject.list, this.tokens(), 'the subject list'));
-        } catch (err) {
-            listP = Promise.reject(err);
-        }
+        this._selectKind(kind, { notify: false });
+        if (region) this._showSubject();
         this._runAll();
-        try {
-            const rows = await listP;
-            this.subjects = rows.map(r => ({ ...r, id: String(r.id), name: String(r.name ?? r.id) }));
-        } catch (err) {
-            this.listError = err.message;
-            console.error('[report] Subject list failed:', err);
-        }
-        this._setListBusy(false);
-        this._fillPicker();
-        this._resultsChanged();
-        const want = initial ?? this._waitingFor ?? this.spec.subject.default;
-        if (want != null) this.choose(want, { source: 'start' });
+        this._renderAll();
+        if (region) this._notify('start');
+        const want = ref && (ref.text || ref.kind === REGION) ? ref : (this._pending || (subj.default != null ? parseSubjectRef(subj.default, this.kinds) : null));
+        this._pending = null;
+        this._started = true;
+        if (kind !== REGION) await this._loadList(kind);
+        if (want && !(want.kind === REGION && region)) this.choose(want.text, { kind: want.kind, source: want.source || 'start' });
     }
 
     /**
-     * Choose a subject by id or name.
-     * @returns {{row: Object|null, matches: Object[]}}
+     * Show a kind of subject: its list in the picker and its outlines on the
+     * map. The region shows itself; another kind keeps the subject on show
+     * until the reader picks one of its own.
      */
-    choose(text, { source = 'reader' } = {}) {
-        if (!this.subjects.length && !this.listError) {
-            // the list is still loading: choose when it arrives
-            this._waitingFor = text;
-            return { row: null, matches: [], pending: true };
-        }
-        const found = findSubject(this.subjects, text);
-        if (!found.row) return found;
-        if (this.current?.id !== found.row.id) {
-            this.current = found.row;
-            this._showSubject();
-            this._runAll();
-            this._renderAll();
-            if (source !== 'start') noteViewNews(this.pane, 'report');
-            for (const fn of [...this._listeners]) {
-                try { fn(this.current, { source }); } catch (err) { console.error('[report] listener failed:', err); }
+    setKind(kind, { source = 'reader' } = {}) {
+        if (kind !== REGION && !this.kindOf(kind)) return false;
+        if (kind === REGION && !this.spec.subject?.region) return false;
+        this._selectKind(kind);
+        if (kind === REGION && this.current?.kind !== REGION) this._setCurrent(regionRow(this.spec.subject.region), source);
+        return true;
+    }
+
+    _selectKind(kind, { notify = true } = {}) {
+        this.kind = kind;
+        if (kind !== REGION) this._loadList(kind);
+        this._showKind();
+        if (notify) {
+            for (const fn of [...this._kindListeners]) {
+                try { fn(kind); } catch (err) { console.error('[report] kind listener failed:', err); }
             }
         }
+    }
+
+    /** Load a kind's list once; a choice waiting for it is made when it arrives. */
+    _loadList(kind) {
+        const have = this.lists.get(kind);
+        if (have) return have.promise;
+        const k = this.kindOf(kind);
+        if (isShapePick(k.pick)) {
+            // a drawn or uploaded area: nothing to list
+            const done = { rows: [], error: null, done: true, promise: Promise.resolve() };
+            this.lists.set(kind, done);
+            return done.promise;
+        }
+        const entry = { rows: [], error: null, done: false, promise: null };
+        this.lists.set(kind, entry);
+        let p;
+        try {
+            p = this.query(expand(k.list, this.tokens(), `the ${k.singular} list`));
+        } catch (err) {
+            p = Promise.reject(err);
+        }
+        this._showKind();
+        entry.promise = p.then(
+            rows => { entry.rows = rows.map(r => ({ ...r, id: String(r.id), name: String(r.name ?? r.id), kind })); },
+            err => { entry.error = err.message; console.error(`[report] The ${k.singular} list failed:`, err); },
+        ).then(() => {
+            entry.done = true;
+            this._showKind();
+            this._resultsChanged();
+            const w = this._pending;
+            if (w && this._listsFor(w.kind).every(x => this.lists.get(x.id)?.done)) {
+                this._pending = null;
+                this.choose(w.text, { kind: w.kind, source: w.source });
+            }
+        });
+        return entry.promise;
+    }
+
+    _listsFor(kind) {
+        return kind ? this.kinds.filter(k => k.id === kind) : this.kinds;
+    }
+
+    /**
+     * Choose a subject: by `kind:id`, or by id or name within `kind`, or in
+     * every kind's list when no kind is given. `region` (or the region's name)
+     * chooses the region.
+     * @returns {{row: Object|null, matches: Object[], pending?: boolean}}
+     */
+    choose(text, { source = 'reader', kind = null } = {}) {
+        const subj = this.spec.subject;
+        if (!subj) return { row: null, matches: [] };
+        if (!this._started) {
+            // before start(): chosen once the list is in, as the page's first subject
+            this._pending = { ...(kind ? { kind, text: String(text ?? '').trim() } : parseSubjectRef(text, this.kinds)), source: 'start' };
+            return { row: null, matches: [], pending: true };
+        }
+        const ref = kind ? { kind, text: String(text ?? '').trim() } : parseSubjectRef(text, this.kinds);
+        const region = regionRow(subj.region);
+        if (region && (ref.kind === REGION || (!ref.kind && ref.text && [region.id, region.name].some(v => v.toLowerCase() === ref.text.toLowerCase())))) {
+            if (this.kind !== REGION) this._selectKind(REGION);
+            this._setCurrent(region, source);
+            return { row: region, matches: [region] };
+        }
+        if (ref.kind && !this.kindOf(ref.kind)) return { row: null, matches: [] };
+        const kinds = this._listsFor(ref.kind);
+        const missing = kinds.filter(k => !this.lists.get(k.id)?.done);
+        if (missing.length) {
+            // a list is still loading: choose when it arrives
+            this._pending = { text: ref.text, kind: ref.kind, source };
+            for (const k of missing) this._loadList(k.id);
+            return { row: null, matches: [], pending: true };
+        }
+        const found = findSubject(kinds.flatMap(k => this.rowsOf(k.id)), ref.text);
+        if (!found.row) return found;
+        if (found.row.kind !== this.kind) this._selectKind(found.row.kind);
+        this._setCurrent(found.row, source);
         return found;
+    }
+
+    /** Back to the region, when there is one: what the page shows with no area chosen. */
+    clear({ source = 'reader' } = {}) {
+        const region = regionRow(this.spec.subject?.region);
+        if (region) this._setCurrent(region, source);
+    }
+
+    /** The kinds that are a drawn or uploaded area. */
+    get shapeKinds() {
+        return this.kinds.filter(k => isShapePick(k.pick));
+    }
+
+    /**
+     * Where the picker's Draw and Upload buttons go: `{ draw, upload }`, each
+     * a function that starts drawing or opens the file chooser, given by the
+     * page when the draw or uploads plugin is loaded.
+     */
+    setShapeSources(sources = {}) {
+        this.shapeSources = { ...sources };
+        this._showKind();
+    }
+
+    /**
+     * Make a drawn or uploaded area the subject (SchmidtDSE/glen#585). Its
+     * polygons are filled with H3 cells once, and the cells listed compacted
+     * when that is shorter SQL than the polygons, so every section reads the
+     * same cells without filling again; the subject's `{{SHAPE}}` token is
+     * that SQL (h0, h8, h10). An uploaded file of points is a subject too:
+     * the cells under its points.
+     *
+     * @param {Object[]} geometries - drawn GeoJSON Polygon or MultiPolygon geometries
+     * @param {{name?: string, kind?: string, source?: string}} [opts]
+     * @returns {Promise<Object|null>} the subject's row, or null when there
+     *   is no area kind, no polygon, or a newer area replaced this one
+     */
+    async chooseShape(geometries, { name = 'Drawn area', kind = null, source = 'reader', features = null, attributes = null, layerId = null } = {}) {
+        const k = kind ? this.kindOf(kind) : this.shapeKinds[0];
+        if (!k || !isShapePick(k.pick)) return null;
+        const isPoly = g => g && (g.type === 'Polygon' || g.type === 'MultiPolygon');
+        // an upload's features keep their columns, to filter and break down by
+        const feats = Array.isArray(features)
+            ? features.filter(f => isShapeGeometry(f?.geometry))
+            : (geometries || []).filter(isPoly).map(g => ({ type: 'Feature', properties: {}, geometry: g }));
+        if (!feats.length) return null;
+        this.shape = {
+            kind: k.id, name: String(name), features: feats,
+            columns: Array.isArray(features) && attributes ? featureColumns(feats, attributes) : [],
+            filter: null, groupBy: null,
+            points: !feats.some(f => isPoly(f.geometry)),
+            layerId,
+        };
+        this._showShapeAttrs();
+        return this._runShape(source);
+    }
+
+    /**
+     * Keep only the uploaded area's features that pass a filter on one of its
+     * columns: `{ column, values }` or `{ column, min, max }`, or null for
+     * every feature. The subject's cells are found again from those features.
+     */
+    setShapeFilter(filter, { source = 'reader' } = {}) {
+        if (!this.shape) return Promise.resolve(null);
+        this.shape.filter = filter?.column ? filter : null;
+        return this._runShape(source);
+    }
+
+    /** Break the uploaded area down by one of its columns, or by none: `{{SHAPE_GROUPS}}`. */
+    setShapeGroupBy(column, { source = 'reader' } = {}) {
+        if (!this.shape) return Promise.resolve(null);
+        const c = this.shape.columns.find(x => x.name === column && x.groups);
+        this.shape.groupBy = c ? c.name : null;
+        return this._runShape(source);
+    }
+
+    async _runShape(source) {
+        const sh = this.shape;
+        const k = this.kindOf(sh.kind);
+        const kept = filterFeatures(sh.features, sh.filter);
+        if (!kept.length) {
+            this._attrNote(`No ${sh.points ? 'point' : 'feature'} passes this filter, so the report still shows the last area.`);
+            return null;
+        }
+        this._attrNote(null);
+        this._mapFilter(sh.layerId, sh.filter);
+        const polys = kept.map(f => f.geometry);
+        const run = ++this._shapeRun;
+        if (this.kind !== k.id) this._selectKind(k.id);
+        const aoi = shapeAoi(polys, sh.name);
+        this._shapeStatus(sh.points ? 'Finding the points\u2019 cells\u2026' : 'Finding the area\u2019s cells\u2026');
+        const list = async (fn, fallback, what) => {
+            try {
+                return (await fn()) || fallback;
+            } catch (err) {
+                // the sections fill the polygons themselves instead
+                console.warn(`[report] Could not list ${what}; each query fills it:`, err?.message || err);
+                return fallback;
+            }
+        };
+        const grouped = sh.groupBy ? groupedAoi(kept, sh.groupBy) : null;
+        const [shape, groups] = await Promise.all([
+            list(() => compactAoi(sql => this.query(sql), aoi), aoi.sql10, 'the area\u2019s cells'),
+            grouped ? list(() => compactGroups(sql => this.query(sql), grouped), grouped.sql, 'each group\u2019s cells') : null,
+        ]);
+        if (run !== this._shapeRun) return null;
+        this._shapeStatus(null);
+        const b = geometryBounds(polys);
+        const ft = filterText(sh.filter);
+        const row = {
+            id: aoi.key, name: ft ? `${sh.name} (${ft})` : sh.name, kind: k.id, shape,
+            ...(groups ? { shape_groups: groups, group_by: sh.groupBy } : {}),
+            ...(b ? { xmin: b[0], ymin: b[1], xmax: b[2], ymax: b[3] } : {}),
+        };
+        this._setCurrent(row, source);
+        return row;
+    }
+
+    /**
+     * Call `fn(layerId, filter)` to show an uploaded file's layer filtered as
+     * the report filters it: a MapLibre expression, or null for every feature.
+     */
+    onShapeFilter(fn) {
+        this._shapeFilterFns.push(fn);
+    }
+
+    _mapFilter(layerId, filter) {
+        const calls = [];
+        if (this._filteredLayer && this._filteredLayer !== layerId) calls.push([this._filteredLayer, null]);
+        const expr = layerId ? filterExpression(filter) : null;
+        if (layerId && (expr || this._filteredLayer === layerId)) calls.push([layerId, expr]);
+        this._filteredLayer = expr ? layerId : null;
+        for (const [id, f] of calls) {
+            for (const fn of this._shapeFilterFns) {
+                try { fn(id, f); } catch (err) { console.warn('[report] could not filter the upload on the map:', err?.message || err); }
+            }
+        }
+    }
+
+    _attrNote(text) {
+        this._attrMsg = text;
+        const n = this.attrBox?.querySelector('.report-attr-note');
+        if (n) {
+            n.textContent = text || '';
+            n.hidden = !text;
+        }
+    }
+
+    /**
+     * The uploaded area's columns under the picker: "Only features where" a
+     * column has some values or lies in a range, and "Break down by" a column
+     * with 2 to MAX_GROUPS values. Rebuilt for a new file or filter column.
+     */
+    _showShapeAttrs(filterColumn) {
+        const box = this.attrBox;
+        if (!box) return;
+        const sh = this.shape;
+        const cols = sh?.columns || [];
+        box.hidden = !cols.length;
+        box.replaceChildren();
+        if (!cols.length) return;
+        const doc = this.doc;
+        const col = filterColumn !== undefined ? filterColumn : (sh.filter?.column || '');
+        const select = (cls, label, first, options, value) => {
+            const l = doc.createElement('label');
+            l.className = `report-attr ${cls}`;
+            const span = doc.createElement('span');
+            span.textContent = label;
+            const sel = doc.createElement('select');
+            for (const [v, t] of [['', first], ...options.map(o => [o, o])]) {
+                const o = doc.createElement('option');
+                o.value = v;
+                o.textContent = t;
+                o.selected = v === value;
+                sel.appendChild(o);
+            }
+            l.append(span, sel);
+            box.appendChild(l);
+            return sel;
+        };
+        const fsel = select('report-attr-filter', sh.points ? 'Only points where' : 'Only features where', sh.points ? 'every point' : 'every feature', cols.map(c => c.name), col);
+        fsel.addEventListener('change', () => {
+            this._showShapeAttrs(fsel.value);
+            if (!fsel.value && sh.filter) this.setShapeFilter(null);
+        });
+        const c = cols.find(x => x.name === col);
+        if (c) {
+            const vals = doc.createElement('div');
+            vals.className = 'report-attr-values';
+            const f = sh.filter?.column === c.name ? sh.filter : null;
+            if (c.type === 'number') {
+                const num = (end, text) => {
+                    const l = doc.createElement('label');
+                    const i = doc.createElement('input');
+                    i.type = 'number';
+                    i.dataset.end = end;
+                    i.placeholder = String(c[end]);
+                    i.step = 'any';
+                    if (f && Number.isFinite(f[end])) i.value = String(f[end]);
+                    l.append(doc.createTextNode(text + ' '), i);
+                    vals.appendChild(l);
+                    return i;
+                };
+                const lo = num('min', 'from'), hi = num('max', 'to');
+                const apply = () => {
+                    const [a, b] = [lo.value === '' ? null : Number(lo.value), hi.value === '' ? null : Number(hi.value)];
+                    this.setShapeFilter(a === null && b === null ? null : { column: c.name, ...(a !== null ? { min: a } : {}), ...(b !== null ? { max: b } : {}) });
+                };
+                lo.addEventListener('change', apply);
+                hi.addEventListener('change', apply);
+            } else {
+                const on = new Set(f ? f.values.map(String) : c.values);
+                for (const v of c.values) {
+                    const l = doc.createElement('label');
+                    const i = doc.createElement('input');
+                    i.type = 'checkbox';
+                    i.value = v;
+                    i.checked = on.has(v);
+                    i.addEventListener('change', () => {
+                        const keep = [...vals.querySelectorAll('input:checked')].map(x => x.value);
+                        this.setShapeFilter(keep.length === c.values.length ? null : { column: c.name, values: keep });
+                    });
+                    l.append(i, doc.createTextNode(' ' + v));
+                    vals.appendChild(l);
+                }
+            }
+            box.appendChild(vals);
+        }
+        const groupCols = cols.filter(x => x.groups).map(x => x.name);
+        if (groupCols.length) {
+            const gsel = select('report-attr-group', 'Break down by', 'nothing', groupCols, sh.groupBy || '');
+            gsel.addEventListener('change', () => this.setShapeGroupBy(gsel.value || null));
+        }
+        const note = doc.createElement('p');
+        note.className = 'report-attr-note';
+        box.appendChild(note);
+        this._attrNote(this._attrMsg);
+    }
+
+    _shapeStatus(text) {
+        this._shapeNote = text;
+        this.picker?.setAttribute('aria-busy', String(Boolean(text)));
+        this._showKind();
+    }
+
+    _setCurrent(row, source) {
+        // the same area drawn after it was uploaded keeps its cells but takes its new name
+        const c = this.current;
+        if (c && c.kind === row.kind && c.id === row.id && c.name === row.name && c.shape_groups === row.shape_groups) return;
+        // an area chosen otherwise drops the last upload's columns
+        if (this.shape && !(row.kind === this.shape.kind && row.shape)) {
+            this.shape = null;
+            this._mapFilter(null, null);
+            this._showShapeAttrs();
+        }
+        this.current = row;
+        this._showSubject();
+        this._runAll();
+        this._renderAll();
+        if (source !== 'start') noteViewNews(this.pane, 'report');
+        this._notify(source);
+    }
+
+    _notify(source) {
+        for (const fn of [...this._listeners]) {
+            try { fn(this.current, { source }); } catch (err) { console.error('[report] listener failed:', err); }
+        }
     }
 
     /**
@@ -150,11 +840,29 @@ export class Report {
      */
     describe() {
         if (!this.current) return null;
-        const out = { id: this.current.id, name: this.current.name, sections: [] };
+        const kind = this.current.kind === REGION ? null : this.kindOf(this.current.kind);
+        const out = {
+            id: this.current.id,
+            name: this.current.name,
+            ...(this.kinds.length > 1 || this.spec.subject?.region ? { kind: kind ? kind.singular : (this.spec.subject.region.kind_label || 'Region') } : {}),
+            sections: [],
+        };
         for (const section of this.spec.sections) {
             const values = [];
             let loading = false;
-            for (const card of section.cards) {
+            if (!this.applies(section)) continue;
+            for (const card of this.cardsOf(section)) {
+                const def = this.ext.cards.get(card.type);
+                if (def) {
+                    // a custom card says what it shows, if it can
+                    const fig = this.groups.get(section.id)?.cards.find(c => c.card === card)?.fig;
+                    const st = fig && this._custom.get(fig);
+                    if (st?.state === 'loading') loading = true;
+                    if (def.describe && st?.state === 'ready') {
+                        try { values.push(...[].concat(def.describe(card, st.data) || [])); } catch { /* not described */ }
+                    }
+                    continue;
+                }
                 const q = section.queries[card.query];
                 if (!q) continue;
                 const data = this._cardData(section, q);
@@ -162,7 +870,11 @@ export class Report {
                 if (data.state !== 'ready') continue;
                 if (card.type === 'number') {
                     const row = data.rows.find(r => !card.row || Object.entries(card.row).every(([k, v]) => String(r[k]) === String(v)));
-                    if (row) values.push({ label: card.label || card.field, value: row[card.field] ?? null });
+                    if (!row) continue;
+                    const refs = this._refData(section, q, card, data.rows)
+                        .map(r => ({ label: r.label, value: r.value ?? pickRow(r.rows || [], card.row)?.[card.field] ?? null }))
+                        .filter(r => r.value !== null);
+                    values.push({ label: card.label || card.field, value: row[card.field] ?? null, ...(refs.length && { references: refs }) });
                 } else if (card.type === 'strip') {
                     for (const r of data.rows) {
                         values.push({
@@ -188,6 +900,13 @@ export class Report {
 
     _run(section, q) {
         const key = `${section.id}/${q.name}`;
+        // a query whose cards are all hidden waits until one shows; one no
+        // card reads (the Table tab's) runs whenever its section applies
+        const readers = section.cards.filter(c => c.query === q.name);
+        // the Table tab ranks every subject whichever sections are on show
+        if (!this.applies(section, { menu: readers.length > 0 })) return;
+        if (readers.length && !readers.some(c => this.applies(c))) return;
+        this._runRefs(section, q, readers);
         if (this.needsSubject(q) && !this.current) {
             this.results.delete(key);
             return;
@@ -204,7 +923,7 @@ export class Report {
         if (prev && prev.sql === sql) return;
         const entry = { sql, rows: null, error: null };
         this.results.set(key, entry);
-        this.query(sql).then(
+        this._sql(sql).then(
             rows => { entry.rows = rows; },
             err => { entry.error = err.message; },
         ).then(() => {
@@ -235,8 +954,9 @@ export class Report {
         if (!entry.rows) return { state: 'loading' };
         if (q.peers) {
             if (!this.current) return { state: 'none', all: entry.rows };
-            const id = this.current.id;
-            return { state: 'ready', rows: entry.rows.filter(r => String(r[q.id]) === id), all: entry.rows };
+            // peers rows are the first kind's: another kind's subject may share an id with one
+            const id = this.peerId();
+            return { state: 'ready', rows: id === null ? [] : entry.rows.filter(r => String(r[q.id]) === id), all: entry.rows };
         }
         return { state: 'ready', rows: entry.rows };
     }
@@ -263,44 +983,150 @@ export class Report {
         this.body = body;
 
         if (this.spec.subject) {
-            const s = this.spec.subject;
+            // The picker has a section of its own, before Settings, so the
+            // reader picks an area and then narrows it with the controls.
+            const { body: subjectBody } = panelSection(this.pane, SECTION.SUBJECT, { title: this.spec.subject.label, className: 'report-subject-section' });
+            const subj = this.spec.subject;
             const picker = doc.createElement('div');
             picker.className = 'report-picker';
-            const pick = new Set(s.pick);
-            if (pick.has('list') || pick.has('search')) {
+            // The kinds, and the region first, as buttons when there is a choice.
+            if (subj.region || this.kinds.length > 1) {
+                const row = doc.createElement('div');
+                row.className = 'seg report-kinds';
+                row.setAttribute('role', 'radiogroup');
+                row.setAttribute('aria-label', subj.label);
+                this.kindButtons = new Map();
+                const add = (id, text) => {
+                    const b = doc.createElement('button');
+                    b.type = 'button';
+                    b.className = 'report-kind';
+                    b.setAttribute('role', 'radio');
+                    b.dataset.kind = id;
+                    b.textContent = text;
+                    b.setAttribute('aria-checked', 'false');
+                    b.addEventListener('click', () => this.setKind(id));
+                    this.kindButtons.set(id, b);
+                    row.appendChild(b);
+                };
+                if (subj.region) add(REGION, subj.region.name);
+                for (const k of this.kinds) add(k.id, k.label);
+                picker.appendChild(row);
+            }
+            if (this.kinds.some(k => k.pick.includes('list') || k.pick.includes('search'))) {
                 const id = 'report-picker-input';
                 const label = doc.createElement('label');
                 label.className = 'report-picker-label visually-hidden';
                 label.htmlFor = id;
-                label.textContent = s.label;
                 const input = doc.createElement('input');
                 input.type = 'search';
                 input.id = id;
                 input.className = 'report-picker-input';
                 input.autocomplete = 'off';
-                input.placeholder = `Find ${article(s.label)} ${s.label}`;
                 input.setAttribute('list', 'report-picker-list');
                 const list = doc.createElement('datalist');
                 list.id = 'report-picker-list';
                 input.addEventListener('change', () => {
-                    const found = this.choose(input.value);
-                    input.setCustomValidity(found.row || found.pending || !input.value ? '' : `No ${s.label} is called that.`);
+                    if (!input.value.trim()) {
+                        this.clear();
+                        input.setCustomValidity('');
+                        return;
+                    }
+                    const k = this.kindOf(this.kind);
+                    const found = this.choose(input.value, { kind: k?.id || null });
+                    input.setCustomValidity(found.row || found.pending ? '' : `No ${k?.singular || subj.label} is called that.`);
                     input.reportValidity?.();
                 });
                 picker.append(label, input, list);
                 this.input = input;
+                this.inputLabel = label;
                 this.datalist = list;
             }
-            const hint = doc.createElement('p');
-            hint.className = 'report-hint';
-            hint.textContent = s.hint || (pick.has('map') ? `Or click ${article(s.label)} ${s.label} on the map.` : '');
-            if (hint.textContent) picker.appendChild(hint);
-            body.appendChild(picker);
+            // A drawn or uploaded area: buttons that start the draw or
+            // uploads plugin, shown when that plugin is on the page.
+            if (this.shapeKinds.length) {
+                const row = doc.createElement('div');
+                row.className = 'panel-actions report-shape-actions';
+                this.shapeButtons = new Map();
+                const want = new Set(this.shapeKinds.flatMap(k => k.pick));
+                for (const [id, text] of [['draw', 'Draw an area'], ['upload', 'Upload GeoJSON']]) {
+                    if (!want.has(id)) continue;
+                    const b = doc.createElement('button');
+                    b.type = 'button';
+                    b.className = 'panel-btn report-shape-btn';
+                    b.dataset.source = id;
+                    b.textContent = text;
+                    b.addEventListener('click', () => this.shapeSources[id]?.());
+                    this.shapeButtons.set(id, b);
+                    row.appendChild(b);
+                }
+                picker.appendChild(row);
+                this.shapeRow = row;
+                // an upload's columns: a filter on one, and a breakdown by one
+                this.attrBox = doc.createElement('div');
+                this.attrBox.className = 'report-shape-attrs';
+                this.attrBox.hidden = true;
+                picker.appendChild(this.attrBox);
+            }
+            this.hint = doc.createElement('p');
+            this.hint.className = 'report-hint';
+            picker.appendChild(this.hint);
+            subjectBody.appendChild(picker);
+            this.picker = picker;
 
             this.heading = doc.createElement('h4');
             this.heading.className = 'report-subject';
             this.heading.hidden = true;
             body.appendChild(this.heading);
+        }
+        // The section menu: a chip per section, all on at first, as
+        // glen-charts' explorer offers its themes.
+        const menu = this.menuSections();
+        if (menu.length > 1) {
+            const opts = typeof this.spec.report.section_menu === 'object' ? this.spec.report.section_menu : {};
+            const wrap = doc.createElement('div');
+            wrap.className = 'report-menu';
+            const label = doc.createElement('div');
+            label.className = 'report-menu-label';
+            label.id = 'report-menu-label';
+            label.textContent = opts.label || 'Sections';
+            const row = doc.createElement('div');
+            row.className = 'report-menu-chips';
+            row.setAttribute('role', 'group');
+            row.setAttribute('aria-labelledby', label.id);
+            this.menuButtons = new Map();
+            for (const sec of menu) {
+                const b = doc.createElement('button');
+                b.type = 'button';
+                b.dataset.section = sec.id;
+                if (sec.color) b.style.setProperty('--report-c', sec.color);
+                if (sec.blurb) b.title = sec.blurb;
+                const dot = doc.createElement('span');
+                dot.className = 'report-menu-dot';
+                dot.setAttribute('aria-hidden', 'true');
+                b.append(dot, doc.createTextNode(sec.label));
+                b.addEventListener('click', () => {
+                    const on = new Set(this.shownSections());
+                    if (on.has(sec.id)) on.delete(sec.id);
+                    else on.add(sec.id);
+                    this.showSections([...on]);
+                });
+                this.menuButtons.set(sec.id, b);
+                row.appendChild(b);
+            }
+            this.menuNote = doc.createElement('p');
+            this.menuNote.className = 'report-hint report-menu-note';
+            this.menuNote.textContent = 'Choose one or more sections to add them to the report.';
+            wrap.append(label, row);
+            body.insertBefore(wrap, this.heading || null);
+            this.menu = wrap;
+        }
+        // the report's own buttons (Save report, core/report.js)
+        this.actions = doc.createElement('div');
+        this.actions.className = 'report-actions';
+        body.appendChild(this.actions);
+        if (this.menuNote) {
+            body.appendChild(this.menuNote);
+            this._showMenu();
         }
 
         this.groups = new Map();
@@ -389,31 +1215,48 @@ export class Report {
         }
     }
 
-    _setListBusy(busy) {
+    /** The picker for the kind on show: its buttons, its list and its hint. */
+    _showKind() {
+        const subj = this.spec.subject;
+        if (!subj) return;
+        for (const [id, b] of this.kindButtons || []) b.setAttribute('aria-checked', String(id === this.kind));
+        const k = this.kindOf(this.kind);
+        const entry = k ? this.lists.get(k.id) : null;
+        this.picker?.setAttribute('aria-busy', String(Boolean((entry && !entry.done) || this._shapeNote)));
+        const shape = Boolean(k && isShapePick(k.pick));
+        if (this.shapeRow) {
+            this.shapeRow.hidden = !shape;
+            for (const [id, b] of this.shapeButtons) b.hidden = !(shape && k.pick.includes(id) && typeof this.shapeSources[id] === 'function');
+        }
         if (this.input) {
-            this.input.disabled = busy;
-            if (busy) this.input.placeholder = 'Loading the list…';
-            else this.input.placeholder = `Find ${article(this.spec.subject.label)} ${this.spec.subject.label}`;
+            const searchable = Boolean(k && (k.pick.includes('list') || k.pick.includes('search')));
+            this.input.hidden = !searchable;
+            this.inputLabel.textContent = k?.singular || subj.label;
+            if (searchable) {
+                if (entry?.error) {
+                    this.input.disabled = true;
+                    this.input.placeholder = 'The list did not load';
+                } else {
+                    this.input.disabled = !entry?.done;
+                    this.input.placeholder = entry?.done ? `Find ${article(k.singular)} ${k.singular}` : 'Loading the list…';
+                }
+                this.datalist.replaceChildren(...(entry?.rows || []).map(r => {
+                    const o = this.doc.createElement('option');
+                    o.value = r.name;
+                    return o;
+                }));
+                // not while the reader is typing in it
+                if (this.doc.activeElement !== this.input) this.input.value = this.current?.kind === k.id ? this.current.name : '';
+            }
         }
-        this.section.querySelector('.report-picker')?.setAttribute('aria-busy', String(busy));
-    }
-
-    _fillPicker() {
-        if (this.datalist) {
-            this.datalist.replaceChildren(...this.subjects.map(r => {
-                const o = this.doc.createElement('option');
-                o.value = r.name;
-                return o;
-            }));
-        }
-        if (this.listError && this.input) {
-            this.input.disabled = true;
-            this.input.placeholder = 'The list did not load';
+        if (this.hint) {
+            this.hint.textContent = this._shapeNote || (k ? (k.hint || (shape ? shapeHint(k, this.shapeSources) : '') || subj.hint || (k.pick.includes('map') ? `Or click ${article(k.singular)} ${k.singular} on the map.` : '')) : '');
+            this.hint.hidden = !this.hint.textContent;
         }
     }
 
     _showSubject() {
-        if (this.input && this.current) this.input.value = this.current.name;
+        if (this.input && this.current && this.current.kind === this.kind) this.input.value = this.current.name;
         if (this.heading) {
             this.heading.hidden = !this.current;
             this.heading.textContent = this.current?.name || '';
@@ -428,7 +1271,24 @@ export class Report {
         const g = this.groups.get(section.id);
         if (!g) return;
         const s = this.spec.subject;
-        for (const { card, fig, body } of g.cards) {
+        g.group.hidden = !this.applies(section);
+        if (g.group.hidden) return;
+        for (let { card, fig, body } of g.cards) {
+            fig.hidden = !this.applies(card);
+            if (fig.hidden) continue;
+            // {group}: the column an uploaded area is broken down by
+            if (/\{group\}/.test(`${card.title || ''}${card.subtitle || ''}`)) {
+                const by = this.current?.group_by || '';
+                const t = fig.querySelector('.report-card-title'), st = fig.querySelector('.report-card-subtitle');
+                if (t && card.title) t.textContent = card.title.replaceAll('{group}', by);
+                if (st && card.subtitle) st.textContent = card.subtitle.replaceAll('{group}', by);
+            }
+            if (card.series) card = { ...card, series: card.series.filter(x => this.applies(x)) };
+            const def = this.ext.cards.get(card.type);
+            if (def) {
+                this._renderCustom(section, card, fig, body, def);
+                continue;
+            }
             const q = card.query ? section.queries[card.query] : null;
             if (!q) {
                 fig.setAttribute('aria-busy', 'false');
@@ -444,6 +1304,7 @@ export class Report {
                     idField: q.id,
                     subjectName: this.current?.name,
                     plural: s?.plural,
+                    references: this._refData(section, q, card, data.rows),
                 });
             } else {
                 body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(data, s))}</p>`;
@@ -456,6 +1317,16 @@ function cardMessage(data, subject) {
     if (data.state === 'loading') return 'Loading…';
     if (data.state === 'error') return `This did not load: ${data.error}`;
     return subject ? `Choose ${article(subject.label)} ${subject.label} to see this.` : '';
+}
+
+/** What the picker says for an area the reader draws or uploads. */
+function shapeHint(k, sources) {
+    const draw = k.pick.includes('draw') && sources.draw;
+    const upload = k.pick.includes('upload') && sources.upload;
+    if (draw && upload) return 'Draw an area on the map, or upload a GeoJSON file of polygons or points.';
+    if (draw) return 'Draw an area on the map.';
+    if (upload) return 'Upload a GeoJSON file of polygons or points.';
+    return '';
 }
 
 /** "a" or "an" before a word. */

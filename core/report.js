@@ -14,22 +14,54 @@
  *   "sections": ["sections/protection.json", …],
  *   "tokens": { "SOURCE": "s3://…" }
  *
- * The link keeps the chosen subject (`?subject=<id>`).
+ * A subject may have kinds and a region (docs/design/v5-subjects.md):
+ *
+ *   "subject": {
+ *     "label": "Area",
+ *     "region": { "id": "CA", "label": "California", "cells": "SELECT DISTINCT h0, h8 FROM …" },
+ *     "kinds": [
+ *       { "id": "county", "label": "Counties", "singular": "County", "pick": ["map", "search"],
+ *         "list": "…", "cells": "… '{{ID}}'", "boundary": { … } },
+ *       …
+ *     ]
+ *   }
+ *
+ * The link keeps the chosen subject: `?subject=<id>` for a subject of one
+ * kind, `?subject=<kind>:<id>` for one of several, and nothing for the region.
+ * With `report.section_menu`, `?sections=a,b` keeps the sections on show
+ * when the reader turned some off (`none` for none).
  *
  * The export (glen-harness's) puts the chosen subject's sections and the
  * ranking before the chat's questions (app/report-export.js). An app with no
  * chat gets an Export report button of its own.
  */
 
-import { loadReport, subjectBounds } from '../app/report-config.js';
+import { loadReport, subjectBounds, isShapePick, REGION } from '../app/report-config.js';
 import { Report } from '../app/report.js';
 import { updateLink, linkParams } from '../app/link-state.js';
-import { ensurePanelActions } from '../app/panel-actions.js';
 import { glenStylesheets } from './boot.js';
 import { loadExportBuilder } from './chat.js';
 
 /** The link key that holds the chosen subject. */
 export const SUBJECT_LINK_KEY = 'subject';
+
+/** The link key that holds the sections on show, when the reader turned some off. */
+export const SECTIONS_LINK_KEY = 'sections';
+
+/** The link's value for the sections on show: none when all are, `none` for none. */
+export function sectionsLinkValue(report, ids) {
+    if (ids.length === report.menuSections().length) return null;
+    return ids.length ? ids.join(',') : 'none';
+}
+
+/** The section ids a link's value names, or null when it names none of the menu's. */
+export function parseSectionsLink(report, value) {
+    if (value == null) return null;
+    if (value === 'none') return [];
+    const known = new Set(report.menuSections().map(s => s.id));
+    const ids = String(value).split(',').map(x => x.trim()).filter(x => known.has(x));
+    return ids.length ? ids : null;
+}
 
 /** The link key that holds the table's scoring, when the reader changed it. */
 export const RANK_LINK_KEY = 'rank';
@@ -54,26 +86,47 @@ export function smallestSubject(subjects, ids) {
     return best;
 }
 
+/** The link's value for a subject: none for the region, `kind:id` among several kinds. */
+export function subjectLinkValue(report, row) {
+    if (!row || row.kind === REGION) return null;
+    // a drawn or uploaded area lives in the page, not in a link
+    if (isShapePick(report.kindOf(row.kind)?.pick)) return null;
+    const several = report.kinds.length > 1 || Boolean(report.spec.subject?.region);
+    return several ? `${row.kind}:${row.id}` : row.id;
+}
+
 /** The `choose_subject` tool. */
 export function createChooseSubjectTool(report) {
     const s = report.spec.subject;
     const label = s.label;
+    const kinds = report.kinds;
+    const several = kinds.length > 1 || Boolean(s.region);
+    const kindIds = [...(s.region ? [REGION] : []), ...kinds.map(k => k.id)];
+    const kindWords = [...(s.region ? [`${REGION} (${s.region.name})`] : []), ...kinds.map(k => `${k.id} (${k.plural})`)].join(', ');
     return {
         name: 'choose_subject',
         description: `Choose the ${label} the page reports on, by its name or id. ` +
+            (several ? `The kinds are ${kindWords}; without a kind every kind's list is searched. ` : '') +
+            (s.region ? `With no area chosen the page reports on ${s.region.name}. ` : '') +
             `Returns the ${label} and its numbers in each section, with percentiles among all ${s.plural} where the page ranks them. ` +
             `A name that matches several returns the candidates instead.`,
         inputSchema: {
             type: 'object',
-            properties: { subject: { type: 'string', description: `The ${label}'s name, part of its name, or its id.` } },
+            properties: {
+                subject: { type: 'string', description: `The ${label}'s name, part of its name, or its id.` },
+                ...(several && { kind: { type: 'string', enum: kindIds, description: `The kind of ${label} to search.` } }),
+            },
             required: ['subject'],
         },
-        async execute({ subject } = {}) {
-            const found = report.choose(subject, { source: 'agent' });
-            if (found.pending) return { success: false, error: `The list of ${s.plural} is still loading. Try again in a moment.` };
+        async execute({ subject, kind } = {}) {
+            if (kind && !kindIds.includes(kind)) return { success: false, error: `No kind "${kind}". Give one of ${kindIds.join(', ')}.` };
+            const found = report.choose(subject, { source: 'agent', kind: kind || null });
+            const words = kind && kind !== REGION ? report.kindOf(kind).plural : s.plural;
+            if (found.pending) return { success: false, error: `The list of ${words} is still loading. Try again in a moment.` };
             if (!found.row) {
                 if (!found.matches.length) return { success: false, error: `No ${label} matches "${subject}".` };
-                return { success: false, error: `"${subject}" matches several: ${found.matches.map(m => `${m.name} (${m.id})`).join('; ')}. Give one of these.` };
+                const kindOf = (m) => (several ? `, ${report.kindOf(m.kind)?.singular || m.kind}` : '');
+                return { success: false, error: `"${subject}" matches several: ${found.matches.map(m => `${m.name} (${m.id}${kindOf(m)})`).join('; ')}. Give one of these.` };
             }
             return { success: true, ...report.describe() };
         },
@@ -116,35 +169,51 @@ export function createRankingTool(table, spec) {
  */
 export async function startReport(ctx, { base = document.baseURI, fetchText = defaultFetchText } = {}) {
     const spec = await loadReport(ctx.config, { base, fetchText });
+    // number formats for the whole app ({ "pct_decimals": 1 })
+    if (ctx.config.format && typeof ctx.config.format === 'object') {
+        const { setFormatOptions } = await import('../app/chart-format.js');
+        setFormatOptions(ctx.config.format);
+    }
     if (!spec.subject && !spec.sections.length) return null;
     const pane = document.getElementById(ctx.layout?.menuMountId || '');
     if (!pane) throw new Error('the page has no layer panel for the report');
-    const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane });
+    const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane, extensions: ctx.reportExtensions || null });
     ctx.report = report;
 
     if (spec.subject) {
         ctx.tools.registerLocal(createChooseSubjectTool(report));
-        ctx.map?.addStateSection?.('subject', () => (report.current ? { id: report.current.id, name: report.current.name } : null));
-        let outline = null;
-        if (spec.subject.boundary && ctx.map?.map) {
+        ctx.map?.addStateSection?.('subject', () => (report.current ? { id: report.current.id, name: report.current.name, ...(report.current.kind && { kind: report.current.kind }) } : null));
+        // Each kind's outlines; only the kind on show is drawn and clickable.
+        const outlines = new Map();
+        const kinds = report.kinds.filter(k => k.boundary);
+        if (kinds.length && ctx.map?.map) {
             ctx.map.ready.then(async () => {
                 const { addSubjectBoundary } = await import('../app/subject-map.js');
-                outline = addSubjectBoundary(ctx.map.map, spec.subject.boundary, {
-                    onPick: (ids) => {
-                        const row = smallestSubject(report.subjects, ids);
-                        if (row) report.choose(row.id, { source: 'map' });
-                    },
-                });
-                outline.select(report.current?.id ?? null);
+                for (const k of kinds) {
+                    const o = addSubjectBoundary(ctx.map.map, k.boundary, {
+                        key: k === report.kinds[0] ? null : k.id,
+                        onPick: (ids) => {
+                            const row = smallestSubject(report.rowsOf(k.id), ids);
+                            if (row) report.choose(row.id, { kind: k.id, source: 'map' });
+                        },
+                    });
+                    o.show(report.kind === k.id);
+                    o.select(report.current?.kind === k.id ? report.current.id : null);
+                    outlines.set(k.id, o);
+                }
                 ctx.repaintTable?.();
             }).catch(err => console.error('[report] Subject outlines failed:', err));
         }
+        if (report.shapeKinds.length) wireShapes(ctx, report);
+        report.onKind((kind) => {
+            for (const [id, o] of outlines) o.show(id === kind);
+        });
         report.subscribe((row, { source }) => {
-            outline?.select(row?.id ?? null);
+            for (const [id, o] of outlines) o.select(row?.kind === id ? row.id : null);
             // A click on the map keeps the view; a link that gives one keeps it too.
             const keepView = source === 'map' || (source === 'start' && linkParams().has('map'));
             if (!keepView) fitMap(ctx.map?.map, row);
-            updateLink({ [SUBJECT_LINK_KEY]: row?.id ?? null });
+            updateLink({ [SUBJECT_LINK_KEY]: subjectLinkValue(report, row) });
         });
     }
     if (ctx.config.table && spec.sections.length) {
@@ -155,7 +224,12 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
         }
     }
     ctx.reportExport = createReportExport(ctx, report);
-    if (!ctx.chat && exportOn(ctx.config)) mountReportExport(ctx, report);
+    // one button saves the report, chat or no chat; the chat's own export
+    // is the same document with the questions after it
+    if (exportOn(ctx.config)) mountReportExport(ctx, report);
+    const shown = parseSectionsLink(report, linkParams().get(SECTIONS_LINK_KEY));
+    if (shown) report.showSections(shown, { source: 'start' });
+    report.onSections((ids) => updateLink({ [SECTIONS_LINK_KEY]: sectionsLinkValue(report, ids) }));
     report.start({ initial: linkParams().get(SUBJECT_LINK_KEY) });
     return report;
 }
@@ -191,25 +265,31 @@ export function createReportExport(ctx, report, {
     return {
         async sections() {
             const { reportTurns, figureCss } = await load();
-            const turns = reportTurns(report, { table: ctx.table || null });
+            const turns = reportTurns(report, { table: ctx.table || null, opening: { appTitle: appName(ctx), url: (typeof location !== 'undefined' && location.href) || '' } });
             cssText ??= await fetchCss(cssUrl).catch(() => '');
-            css = figureCss(turns, cssText);
+            // custom cards' own styles go in whole, as their classes are theirs
+            const own = [...(ctx.reportExtensions?.cards.values() || [])].map(d => d.css || '').filter(Boolean).join('\n');
+            css = [figureCss(turns, cssText), own].filter(Boolean).join('\n');
             return turns;
         },
         css: () => css,
     };
 }
 
-/** Export report, in the panel's action row, for an app with no chat. */
+/** The app's name: its header's title, else the page's. */
+function appName(ctx) {
+    const h = ctx.config?.header;
+    return (h && typeof h === 'object' && h.title) || (typeof document !== 'undefined' && document.title) || '';
+}
+
+/** Save report, in the Report tab: the report as an HTML document, with no chat. */
 function mountReportExport(ctx, report) {
-    const controls = document.getElementById('layer-controls-container');
-    if (!controls) return;
+    if (!report.actions) return;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.id = 'export-btn';
-    btn.className = 'panel-btn';
-    btn.title = 'Save the report as a self-contained HTML document you can share or print, with the code behind it.';
-    btn.textContent = '\u{1F4BE} Export report';
+    btn.className = 'panel-btn report-save';
+    btn.title = 'Save this report as one HTML file, with the map and the code behind each number, to share or print as a PDF.';
+    btn.textContent = 'Save report';
     const refresh = () => { btn.disabled = !reportReady(report); };
     refresh();
     report.subscribe(refresh);
@@ -222,7 +302,7 @@ function mountReportExport(ctx, report) {
                 config: ctx.config,
                 mapManager: ctx.map,
                 catalog: ctx.catalog,
-                appTitle: document.title || 'GLEN',
+                appTitle: appName(ctx) || 'GLEN',
                 appUrl: window.location.href,
                 version: ctx.version,
                 extraCss: ctx.reportExport.css(),
@@ -234,7 +314,7 @@ function mountReportExport(ctx, report) {
             refresh();
         }
     });
-    ensurePanelActions(controls).appendChild(btn);
+    report.actions.appendChild(btn);
 }
 
 async function startTable(ctx, report, tableSpec, pane) {
@@ -272,6 +352,51 @@ async function startTable(ctx, report, tableSpec, pane) {
     ctx.tools.registerLocal(createRankingTool(table, report.spec));
     // An app may open on its table, unless the visitor chose a tab before.
     if (tableSpec.open && !storedTab()) sidebarHooks.tabs?.setTab('table');
+}
+
+/**
+ * A drawn or uploaded area as the subject (SchmidtDSE/glen#585): the picker's
+ * Draw and Upload buttons start the draw and uploads plugins, and a polygon
+ * drawn or uploaded, or a file of points uploaded, while an area kind is on
+ * show becomes the subject, as soon as the file is read: storing it is for
+ * the chat, and its failure does not hold the report back. The same region or file stays the chat's (`get_drawn_region`,
+ * `get_uploaded_dataset`), so a question about it uses what the report shows.
+ * @returns {() => void} removes the listeners
+ */
+export function wireShapes(ctx, report, win = window) {
+    report.setShapeSources({
+        ...(ctx.draw?.startDrawing ? { draw: () => ctx.draw.startDrawing() } : {}),
+        ...(ctx.uploads?.open ? { upload: () => ctx.uploads.open() } : {}),
+    });
+    const onShow = () => report.shapeKinds.some(k => k.id === report.kind);
+    // an uploaded file's layer shows only the features the report keeps
+    if (ctx.map?.setFilter) report.onShapeFilter((layerId, filter) => ctx.map.setFilter(layerId, filter));
+    let drawn = null;   // the row a drawing made, so clearing the drawing clears it
+    const onDrawn = async () => {
+        if (!onShow() || !ctx.draw?.getGeometries) return;
+        const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('draw'));
+        if (!k) return;
+        drawn = await report.chooseShape(ctx.draw.getGeometries(), { kind: k.id, name: 'Drawn area', source: 'draw' });
+    };
+    const onCleared = () => {
+        if (drawn && report.current === drawn) report.clear({ source: 'draw' });
+        drawn = null;
+    };
+    const onUploaded = (e) => {
+        const rec = e.detail;
+        if ((rec?.kind !== 'polygon' && rec?.kind !== 'point') || !rec.geojson?.features || !onShow()) return;
+        const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('upload'));
+        if (!k) return;
+        report.chooseShape(null, { features: rec.geojson.features, attributes: rec.attributes, kind: k.id, name: rec.displayName || (rec.kind === 'point' ? 'Uploaded points' : 'Uploaded area'), source: 'upload', layerId: rec.layerId || null });
+    };
+    win.addEventListener('region-drawn', onDrawn);
+    win.addEventListener('region-cleared', onCleared);
+    win.addEventListener('geojson-read', onUploaded);
+    return () => {
+        win.removeEventListener('region-drawn', onDrawn);
+        win.removeEventListener('region-cleared', onCleared);
+        win.removeEventListener('geojson-read', onUploaded);
+    };
 }
 
 function fitMap(map, row) {

@@ -43,3 +43,18 @@ describe('renderBarChart', () => {
         expect(niceTicks(9, 4)).toEqual([0, 2.5, 5, 7.5, 10]);
     });
 });
+
+describe('stacked bars that sum to 100%', () => {
+    const spec = { category: 'c', stacked: true, format: 'pct', series: [{ field: 'a', label: 'A' }, { field: 'b', label: 'B' }] };
+    const rows = [{ c: 'x', a: 0.26, b: 0.74 }];
+    const vals = (s) => {
+        const el = document.createElement('div');
+        renderBarChart(el, s, rows, { width: 480 });
+        return [...el.querySelectorAll('text.val')].map(t => t.textContent);
+    };
+
+    it('label the total by default, and the leading segment with show_total false', () => {
+        expect(vals(spec)).toEqual(['100%']);
+        expect(vals({ ...spec, show_total: false })).toEqual(['26%']);
+    });
+});

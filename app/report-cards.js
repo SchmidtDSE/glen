@@ -3,7 +3,9 @@
  * shows one query's rows for the chosen subject.
  *
  *   number  one field of one row, with a label, format and note
- *           { query, field, label, format?, note?, row?: { column: value } }
+ *           { query, field, label, format?, row?: { column: value },
+ *             area_template?: "of {}" (the subject's name under the label),
+ *             detail_field?, detail_format?, detail_template?: "{} in GAP 1–2" }
  *   bar     a horizontal bar chart (svg-bar-chart.js)
  *           { query, category, series: [{ field, label?, color? }], format?, domain_max?, sort?, limit? }
  *   strip   where the subject sits among all subjects, one row per variable;
@@ -18,6 +20,11 @@
  *
  * The strip is ported from glen-charts' charts/percentile-strip.js; the two
  * now change separately.
+ *
+ * References (`data.references`, from report.js) are drawn each card's way:
+ * a number card adds a line per reference ("California: 26.1%"), a bar card
+ * whose category is "__label" a row per reference beside the subject's, and
+ * a strip card a marker on each row.
  */
 
 import { fmt, escapeHtml, isMissing, ordinal } from './chart-format.js';
@@ -38,6 +45,7 @@ export const CARD_TYPES = ['number', 'bar', 'strip', 'table', 'text'];
  * @param {string} [data.idField] - the peers query's id column
  * @param {string} [data.subjectName] - the subject's name, for the strip
  * @param {string} [data.plural] - what the subjects are called, for the strip
+ * @param {Object[]} [data.references] - [{ label, chart_label, title, rows | value }]
  */
 export function renderCard(body, card, data) {
     body.replaceChildren();
@@ -66,22 +74,59 @@ export function pickRow(rows, want) {
     return rows.find(r => Object.entries(want).every(([k, v]) => String(r[k]) === String(v))) || null;
 }
 
-function drawNumber(body, card, { rows }) {
+/** A reference's value for one field: its own value, or its matching row's. */
+export function refValue(ref, card, field = card.field) {
+    if (ref.value !== undefined) return ref.value;
+    const row = pickRow(ref.rows || [], card.row);
+    return row ? row[field] : null;
+}
+
+function drawNumber(body, card, { rows, references = [], subjectName = '' }) {
     const doc = body.ownerDocument;
     const row = pickRow(rows, card.row);
-    const value = doc.createElement('div');
-    value.className = 'report-number-value';
-    value.textContent = fmt(row ? row[card.field] : null, card.format || 'num');
-    body.appendChild(value);
+    // label first, as glen-charts' headline tiles read: what it is, then how much
     if (card.label) {
         const label = doc.createElement('div');
         label.className = 'report-number-label';
         label.textContent = card.label;
         body.appendChild(label);
     }
+    const value = doc.createElement('div');
+    value.className = 'report-number-value';
+    value.textContent = fmt(row ? row[card.field] : null, card.format || 'num');
+    body.appendChild(value);
+    if (card.area_template && subjectName) {
+        const area = doc.createElement('div');
+        area.className = 'report-number-area';
+        area.textContent = card.area_template.replace('{}', () => subjectName);
+        body.appendChild(area);
+    }
+    if (card.detail_field && row && !isMissing(row[card.detail_field])) {
+        const detail = doc.createElement('div');
+        detail.className = 'report-number-detail';
+        const text = fmt(row[card.detail_field], card.detail_format || 'num');
+        detail.textContent = (card.detail_template || '{}').replace('{}', () => text);
+        body.appendChild(detail);
+    }
+    for (const ref of references) {
+        const v = refValue(ref, card);
+        if (isMissing(v)) continue;
+        const line = doc.createElement('div');
+        line.className = 'report-number-ref';
+        line.textContent = `${ref.label}: ${fmt(v, card.format || 'num')}`;
+        if (ref.title) line.title = ref.title;
+        body.appendChild(line);
+    }
 }
 
-function drawBar(body, card, { rows }) {
+function drawBar(body, card, { rows, references = [], subjectName = '' }) {
+    // "__label": one row for the subject and one per reference, each named
+    if (card.category === '__label') {
+        rows = [
+            ...rows.slice(0, 1).map(r => ({ ...r, __label: subjectName || 'This one' })),
+            ...references.filter(ref => ref.rows?.length).map(ref => ({ ...pickRow(ref.rows, card.row), __label: ref.chart_label || ref.label })),
+        ];
+    }
     const series = (card.series || []).map(s => ({ field: s.field, label: s.label || s.field, ...(s.color && { color: s.color }) }));
     renderBarChart(body, {
         category: card.category,
@@ -90,6 +135,9 @@ function drawBar(body, card, { rows }) {
         label_lines: card.label_lines || 2,
         title: card.title || '',
         ...(card.domain_max != null && { domain_max: Number(card.domain_max) }),
+        ...(card.stacked && { stacked: true }),
+        ...(card.show_total === false && { show_total: false }),
+        ...(card.label_width && { label_width: card.label_width }),
         ...(card.sort && { sort: card.sort }),
         ...(card.limit && { limit: card.limit }),
     }, rows, { width: body.clientWidth || undefined });
@@ -186,7 +234,7 @@ export function stripRank(card, row, v, vals) {
     return Math.round(p);
 }
 
-function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '', plural = '' }) {
+function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '', plural = '', references = [] }) {
     const doc = body.ownerDocument;
     const key = card.key;
     const valueCol = card.value;
@@ -220,9 +268,23 @@ function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '
         const vals = byKey.get(String(r[key])) || [];
         const rank = stripRank(card, r, v, vals);
         svg.appendChild(el(doc, 'line', { x1: x0, x2: x1, y1: cy, y2: cy, class: 'report-strip-track' }));
+        // each reference's value for this row's variable
+        const marks = references.map(ref => {
+            const rr = (ref.rows || []).find(x => String(x[key]) === String(r[key]));
+            const rv = rr ? rr[valueCol] : null;
+            return isMissing(rv) ? null : { ref, v: Number(rv) };
+        }).filter(Boolean);
         if (vals.length) {
-            const sc = scale(vals.concat(v ?? []), log, x0, x1);
+            const sc = scale(vals.concat(v ?? [], marks.map(m => m.v)), log, x0, x1);
             for (const x of vals) svg.appendChild(el(doc, 'line', { x1: sc(x), x2: sc(x), y1: cy - 6, y2: cy + 6, class: 'report-strip-peer' }));
+            for (const m of marks) {
+                const x = sc(m.v);
+                const mark = el(doc, 'path', { d: `M${x} ${cy - 6}L${x + 5} ${cy}L${x} ${cy + 6}L${x - 5} ${cy}Z`, class: 'report-strip-ref' });
+                const t = el(doc, 'title', {});
+                t.textContent = `${m.ref.label}: ${fmt(m.v, format)}`;
+                mark.appendChild(t);
+                svg.appendChild(mark);
+            }
             if (v !== null) {
                 const dot = el(doc, 'circle', { cx: sc(v), cy, r: 5.5, class: 'report-strip-me' });
                 const t = el(doc, 'title', {});
@@ -242,8 +304,9 @@ function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '
 
     const foot = doc.createElement('p');
     foot.className = 'report-card-note';
+    const refNames = references.map(r => r.label).join(', ');
     foot.textContent = ids.size
-        ? `Ticks: all ${ids.size} ${plural || 'others'}. Dot: ${subjectName || 'this one'}.`
+        ? `Ticks: all ${ids.size} ${plural || 'others'}. Dot: ${subjectName || 'this one'}.${refNames ? ` Diamond: ${refNames}.` : ''}`
         : `The others are still loading.`;
     body.appendChild(foot);
 }

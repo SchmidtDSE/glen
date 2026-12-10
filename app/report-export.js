@@ -15,6 +15,7 @@
  */
 
 import { escapeHtml } from './chart-format.js';
+import { paramDefault, paramValueLabel } from './params.js';
 
 /** Rows in a query's output, as many as the export shows. */
 const OUTPUT_ROWS = 20;
@@ -65,6 +66,12 @@ export function subjectSql(sql, idField, id) {
     return `SELECT * FROM (\n${String(sql).replace(/;\s*$/, '')}\n) WHERE ${col} = '${String(id).replace(/'/g, "''")}'`;
 }
 
+/** An area's SQL longer than this is named in each query rather than written out. */
+const AREA_INLINE = 2000;
+
+/** An area's SQL longer than this is left out of the saved report altogether. */
+const AREA_SQL_MAX = 200000;
+
 /** A query step, recorded as the chat records the agent's. */
 function queryStep(sql, rows) {
     return {
@@ -82,24 +89,45 @@ function queryStep(sql, rows) {
  * @param {Object} [opts]
  * @param {Object} [opts.table] - the Table tab (peers-table.js)
  * @param {Date} [opts.now]
+ * @param {Object} [opts.opening] - { appTitle, url }: open with reportOpening()
  * @returns {Object[]} turns with `origin: 'app'`
  */
-export function reportTurns(report, { table = null, now = new Date() } = {}) {
+export function reportTurns(report, { table = null, now = new Date(), opening = null } = {}) {
     const subject = report.current;
     if (report.spec.subject && !subject) return [];
     const startedAt = now.toISOString();
     const turns = [];
+    // the title, filters, byline and citation, when the caller asks for them
+    if (opening) {
+        const first = reportOpening(report, { ...opening, now });
+        if (first) turns.push(first);
+    }
+    // A drawn or uploaded area's cells run to megabytes of SQL: each query
+    // names them {{SHAPE}}, and the area's SQL is given once, when it is short.
+    const area = [['{{SHAPE}}', subject?.shape], ['{{SHAPE_GROUPS}}', subject?.shape_groups]]
+        .filter(([, text]) => typeof text === 'string' && text.length > AREA_INLINE);
+    const named = sql => area.reduce((out, [token, text]) => out.split(text).join(token), String(sql));
+    if (area.length) {
+        const parts = area.map(([token, text]) => (text.length <= AREA_SQL_MAX
+            ? `<p><code>${token}</code> is the area's H3 cells:</p><pre>${escapeHtml(text)}</pre>`
+            : `<p><code>${token}</code> is the area's H3 cells, ${Math.round(text.length / 1000).toLocaleString('en-US')} kB of SQL, left out here.</p>`));
+        turns.push({ origin: 'app', prompt: `${subject.name}: the area`, startedAt, steps: [], intro: parts.join('') });
+    }
     for (const section of report.spec.sections) {
+        const cards = report.cardsOf ? report.cardsOf(section) : section.cards;
+        if (!cards.length) continue;
         const steps = [];
         let loading = false;
-        const used = [...new Set(section.cards.map(c => c.query).filter(Boolean))];
+        const used = [...new Set(cards.map(c => c.query).filter(Boolean))];
         for (const name of used) {
             const q = section.queries[name];
             const entry = report.results.get(`${section.id}/${name}`);
             if (!q || !entry || entry.error) continue;
             if (!entry.rows) { loading = true; continue; }
-            const rows = q.peers ? entry.rows.filter(r => String(r[q.id]) === subject?.id) : entry.rows;
-            steps.push(queryStep(q.peers && subject ? subjectSql(entry.sql, q.id, subject.id) : entry.sql, rows.slice(0, OUTPUT_ROWS)));
+            // peers rows are the first kind's (report.peerId)
+            const pid = report.peerId ? report.peerId() : subject?.id ?? null;
+            const rows = q.peers ? entry.rows.filter(r => pid !== null && String(r[q.id]) === pid) : entry.rows;
+            steps.push(queryStep(named(q.peers && pid !== null ? subjectSql(entry.sql, q.id, pid) : entry.sql), rows.slice(0, OUTPUT_ROWS)));
         }
         if (loading) continue;
         const intro = [
@@ -121,6 +149,77 @@ export function reportTurns(report, { table = null, now = new Date() } = {}) {
     return turns;
 }
 
+/**
+ * The controls away from their defaults, as [{ id, label, value }], in
+ * order: what the report's numbers are filtered by.
+ */
+export function reportSettings(params) {
+    if (!params) return [];
+    const out = [];
+    for (const p of params.params) {
+        if (!params.active(p)) continue;
+        const v = params.values[p.id];
+        const def = paramDefault(p);
+        if (String(v) === String(def)) continue;
+        out.push({ id: p.id, label: p.label || p.id, value: paramValueLabel(p, v) });
+    }
+    return out;
+}
+
+/**
+ * The report's title, from the config's `report.title`: a template, or a
+ * list of { when, text } of which the first that applies is used.
+ * Placeholders: {subject}, {kind}, {app}, {date}, and each control's value
+ * as {<control id>}.
+ */
+export function reportTitle(report, { appTitle = '', now = new Date() } = {}) {
+    return fillReport(pickText(report, report.spec.report?.title) || '{subject}', reportVars(report, { appTitle, now }));
+}
+
+function pickText(report, value) {
+    if (!Array.isArray(value)) return value || null;
+    const hit = value.find(v => v && (!v.when || report.applies(v)));
+    return hit ? hit.text : null;
+}
+
+function reportVars(report, { appTitle, now, url = '' }) {
+    const subject = report.current;
+    const kind = subject?.kind === 'region' ? null : report.kindOf?.(subject?.kind);
+    const vars = {
+        subject: subject?.name || '',
+        kind: kind?.singular || '',
+        app: appTitle,
+        date: now.toISOString().slice(0, 10),
+        url,
+    };
+    for (const p of report.params?.params || []) vars[p.id] = paramValueLabel(p, report.params.values[p.id]);
+    return vars;
+}
+
+function fillReport(text, vars) {
+    return String(text).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+}
+
+/**
+ * The report's opening, before its sections: its title, the controls it is
+ * filtered by, and the config's `report.byline` and `report.citation`
+ * (with {title} too). Null before a subject is chosen.
+ */
+export function reportOpening(report, { appTitle = '', url = '', now = new Date() } = {}) {
+    if (report.spec.subject && !report.current) return null;
+    const block = report.spec.report || {};
+    const vars = reportVars(report, { appTitle, now, url });
+    const title = reportTitle(report, { appTitle, now });
+    vars.title = title;
+    const settings = reportSettings(report.params);
+    const intro = [
+        settings.length ? `<p class="report-settings">${settings.map(s => `${escapeHtml(s.label)}: <b>${escapeHtml(s.value)}</b>`).join(' · ')}</p>` : '',
+        block.byline ? `<p class="report-byline">${escapeHtml(fillReport(block.byline, vars))}</p>` : '',
+        block.citation ? `<p class="report-citation">Cite as: ${escapeHtml(fillReport(block.citation, vars))}</p>` : '',
+    ].join('');
+    return { origin: 'app', prompt: title, startedAt: now.toISOString(), steps: [], intro };
+}
+
 /** A section's cards as the page shows them, without its heading, blurb and method. */
 function sectionFigure(report, section) {
     const group = report.groups?.get(section.id)?.group;
@@ -130,6 +229,8 @@ function sectionFigure(report, section) {
     // the card's own busy state and anything interactive stay on the page
     copy.querySelectorAll('[aria-busy]').forEach(el => el.removeAttribute('aria-busy'));
     copy.querySelectorAll('button, input, select').forEach(el => el.remove());
+    // cards that do not apply now
+    copy.querySelectorAll('[hidden]').forEach(el => el.remove());
     // the section's colour, which the page sets on the group left behind
     const color = section.color && /^[#\w(),.%\s-]+$/.test(section.color) ? section.color : null;
     return color ? `<div style="--report-c: ${color}">${copy.innerHTML.trim()}</div>` : copy.innerHTML.trim();

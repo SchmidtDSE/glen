@@ -27,8 +27,21 @@ export async function runQuery(tools, sql, extra = null) {
     return res.result;
 }
 
-/** How many of a page's own queries go to the SQL engine at once. */
+/** How many of a page's own queries go to the SQL engine at once, unless the app sets `max_queries_in_flight`. */
 export const QUERY_MAX_IN_FLIGHT = 3;
+
+/** The most an app may set: the shared MCP server runs 16 queries at once for every app. */
+export const QUERY_MAX_IN_FLIGHT_CAP = 16;
+
+/**
+ * The app's `max_queries_in_flight`: a whole number from 1 to 16, or the
+ * default of 3 for anything else. A report whose queries each take seconds
+ * loads in fewer rounds with more, at the cost of more of the server at once.
+ */
+export function queryLimit(config = {}) {
+    const n = config?.max_queries_in_flight;
+    return Number.isInteger(n) && n >= 1 ? Math.min(n, QUERY_MAX_IN_FLIGHT_CAP) : QUERY_MAX_IN_FLIGHT;
+}
 
 /**
  * `ctx.query`: run a SELECT outside the chat and get its rows, for a plugin

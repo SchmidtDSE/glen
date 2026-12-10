@@ -3,6 +3,8 @@
  * app's params as controls (SchmidtDSE/glen#426). The markup and its styles
  * are glen-charts' settings controls: pill buttons, a slider over clickable
  * stops, a two-handle range over the same stops, and a menu for long lists.
+ * A control that takes several picks is toggle pills, or past eight options
+ * a menu with a checklist, grouped, and a filter box past twelve.
  * It goes first in the layer panel, in the floating and sidebar layouts alike,
  * and shares the section with the map's filter sliders and players
  * (settings-section.js).
@@ -13,11 +15,14 @@
  * drill-down whose `when` stops matching, redraws here from the bus.
  */
 
-import { optionValue, optionLabel, controlKind, paramValueLabel, rangeValue } from './params.js';
+import { optionValue, optionLabel, controlKind, paramValueLabel, rangeValue, optionGroups, toggleValue, toggleGroup } from './params.js';
 import { settingsList, refreshSettings, SETTING } from './settings-section.js';
 
 /** Past this many stops, label only every few, so the labels do not collide. */
 const MAX_STOP_LABELS = 7;
+
+/** Past this many options, a menu's checklist has a filter box. */
+const FILTER_AT = 12;
 
 export class ControlPanel {
     /**
@@ -40,6 +45,11 @@ export class ControlPanel {
         this.list.style.order = String(SETTING.PARAMS);
         list.prepend(this.list);
         this._unsub = bus.subscribe(() => this.sync());
+        // one listener for every menu control: a click elsewhere closes an open menu
+        this._closeMenus = (e) => {
+            for (const m of this.list.querySelectorAll('details.param-menu[open]')) if (!m.contains(e.target)) m.open = false;
+        };
+        this.doc.addEventListener('click', this._closeMenus);
         this.render();
     }
 
@@ -70,6 +80,7 @@ export class ControlPanel {
 
     destroy() {
         this._unsub?.();
+        if (this._closeMenus) this.doc.removeEventListener('click', this._closeMenus);
         this.list?.remove();
         if (this.section) refreshSettings(this.doc, this.section);
     }
@@ -95,7 +106,114 @@ export class ControlPanel {
         const kind = controlKind(p);
         let sync;
 
-        if (kind === 'segmented') {
+        if (kind === 'pills' || kind === 'menu') {
+            const has = (v, x) => (v || []).some(y => String(y) === String(x));
+            const cur = () => this.bus.values[p.id];
+            if (kind === 'pills') {
+                const box = d.createElement('div');
+                box.className = 'param-pills';
+                box.setAttribute('role', 'group');
+                box.setAttribute('aria-label', name);
+                const pills = [];
+                for (const g of optionGroups(p)) {
+                    let seg = box;
+                    if (g.group) {
+                        const head = d.createElement('button');
+                        head.type = 'button';
+                        head.className = 'param-group-btn';
+                        head.textContent = g.group;
+                        head.addEventListener('click', () => set(toggleGroup(p, cur(), g.group)));
+                        box.appendChild(head);
+                    }
+                    seg = d.createElement('div');
+                    seg.className = 'seg';
+                    box.appendChild(seg);
+                    for (const o of g.options) {
+                        const b = d.createElement('button');
+                        b.type = 'button';
+                        b.textContent = optionLabel(p, o);
+                        b.addEventListener('click', () => set(toggleValue(p, cur(), optionValue(o))));
+                        seg.appendChild(b);
+                        pills.push([optionValue(o), b]);
+                    }
+                }
+                row.appendChild(box);
+                readout.hidden = true;
+                sync = (v) => pills.forEach(([x, b]) => b.setAttribute('aria-pressed', String(has(v, x))));
+            } else {
+                const menu = d.createElement('details');
+                menu.className = 'param-menu';
+                const summary = d.createElement('summary');
+                summary.className = 'param-menu-btn';
+                summary.setAttribute('aria-label', name);
+                const panel = d.createElement('div');
+                panel.className = 'param-menu-panel';
+                let filter = null;
+                if (p.options.length > FILTER_AT) {
+                    filter = d.createElement('input');
+                    filter.type = 'search';
+                    filter.className = 'param-menu-filter';
+                    filter.placeholder = 'Filter';
+                    filter.setAttribute('aria-label', `Filter ${name}`);
+                    panel.appendChild(filter);
+                }
+                const list = d.createElement('div');
+                list.className = 'param-menu-list';
+                panel.appendChild(list);
+                const boxes = [];
+                const groups = [];
+                for (const g of optionGroups(p)) {
+                    let head = null;
+                    if (g.group) {
+                        head = d.createElement('button');
+                        head.type = 'button';
+                        head.className = 'param-group-btn';
+                        head.addEventListener('click', () => set(toggleGroup(p, cur(), g.group)));
+                        list.appendChild(head);
+                    }
+                    const items = g.options.map(o => {
+                        const label = d.createElement('label');
+                        label.className = 'param-menu-item';
+                        const cb = d.createElement('input');
+                        cb.type = 'checkbox';
+                        cb.addEventListener('change', () => {
+                            set(toggleValue(p, cur(), optionValue(o)));
+                            // a toggle the control refuses (the last pick, or the lone "any") changes no token, so no sync follows
+                            sync(cur());
+                        });
+                        label.append(cb, d.createTextNode(optionLabel(p, o)));
+                        list.appendChild(label);
+                        boxes.push([optionValue(o), cb]);
+                        return { label, text: optionLabel(p, o).toLowerCase() };
+                    });
+                    groups.push({ g, head, items });
+                }
+                filter?.addEventListener('input', () => {
+                    const t = filter.value.trim().toLowerCase();
+                    for (const { g, head, items } of groups) {
+                        const inGroup = Boolean(t && g.group && g.group.toLowerCase().includes(t));
+                        let any = false;
+                        for (const it of items) {
+                            it.label.hidden = Boolean(t) && !inGroup && !it.text.includes(t);
+                            any ||= !it.label.hidden;
+                        }
+                        if (head) head.hidden = !any;
+                    }
+                });
+                menu.append(summary, panel);
+                row.appendChild(menu);
+                readout.hidden = true;
+                sync = (v) => {
+                    summary.textContent = paramValueLabel(p, v);
+                    boxes.forEach(([x, cb]) => { cb.checked = has(v, x); });
+                    for (const { g, head } of groups) {
+                        if (!head) continue;
+                        const n = g.options.filter(o => has(v, optionValue(o))).length;
+                        head.textContent = n ? `${g.group} (${n} of ${g.options.length})` : g.group;
+                    }
+                };
+            }
+        } else if (kind === 'segmented') {
             const group = d.createElement('div');
             group.className = 'seg';
             group.setAttribute('role', 'radiogroup');

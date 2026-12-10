@@ -1,10 +1,16 @@
 import { ensurePanelActions } from './panel-actions.js';
+import { READER_DEFAULTS, readUploadFile, allPropertyKeys } from './upload-reader.js';
+
+// The reader's checks, kept importable from here for the plugin and its tests.
+export { validateUploadGeoJSON, explodeMultiPoints, allPropertyKeys, toLonLat } from './upload-reader.js';
 /**
  * UploadManager — user-uploaded GeoJSON polygons or points as agent-addressable layers
  *
  * Opt-in only (never loaded unless `upload_enabled` is set in config). Lets a
  * user drop a small polygon or point GeoJSON on the map. The file is:
- *   1. parsed + validated + size/feature-capped entirely in the browser,
+ *   1. read in the browser by upload-reader.js, shared with the report's
+ *      uploaded area (SchmidtDSE/glen#585): size cap, projection, polygons or
+ *      points, polygons simplified, attribute columns kept,
  *   2. handed to a store, which puts it where the SQL can read it:
  *      - s3UploadStore PUTs it to the public-output S3 bucket (browser → S3,
  *        a plain fetch PUT — NOT an SDK chunked upload, which the anonymous
@@ -25,11 +31,7 @@ import { ensurePanelActions } from './panel-actions.js';
 const DEFAULTS = {
     bucketUrl: 'https://s3-west.nrp-nautilus.io/public-output',
     prefix: 'uploads',
-    maxBytes: 20 * 1024 * 1024, // 20 MB; parsed and drawn on the main thread, so keep it modest
-    maxFeatures: 1000,
-    // Points are small and come in quantity (occurrence records), so they get
-    // their own cap; the byte cap above still applies (#435).
-    maxPointFeatures: 50000,
+    ...READER_DEFAULTS,
     ingestUrl: null,
 };
 
@@ -40,155 +42,6 @@ const DEFAULTS = {
  */
 export const POINT_RESOLUTION = 10;
 export const POINT_CELL_COLUMNS = Array.from({ length: POINT_RESOLUTION + 1 }, (_, i) => `h${POINT_RESOLUTION - i}`);
-
-const POLYGON_TYPES = new Set(['Polygon', 'MultiPolygon']);
-const POINT_TYPES = new Set(['Point', 'MultiPoint']);
-
-/* ── Pure helpers (unit-tested in test/upload-manager.test.js) ─────────────── */
-
-/**
- * Validate an upload: polygons (boundaries) or points (records such as
- * occurrences), not a mix, within the feature cap for that kind.
- *
- * @returns {{ok: boolean, error?: string, kind?: 'polygon'|'point',
- *            features?: Array, geometryTypes?: string[]}}
- */
-export function validateUploadGeoJSON(obj, {
-    maxFeatures = DEFAULTS.maxFeatures,
-    maxPointFeatures = DEFAULTS.maxPointFeatures,
-} = {}) {
-    if (!obj || typeof obj !== 'object') return { ok: false, error: 'Not valid JSON.' };
-    let features;
-    if (obj.type === 'FeatureCollection') features = Array.isArray(obj.features) ? obj.features : [];
-    else if (obj.type === 'Feature') features = [obj];
-    else return { ok: false, error: 'Expected a GeoJSON Feature or FeatureCollection.' };
-    if (features.length === 0) return { ok: false, error: 'GeoJSON contains no features.' };
-
-    const geometryTypes = [];
-    for (const f of features) {
-        const t = f?.geometry?.type;
-        if (!t) return { ok: false, error: 'A feature is missing geometry.' };
-        if (!POLYGON_TYPES.has(t) && !POINT_TYPES.has(t)) {
-            return { ok: false, error: `Only polygons or points are supported here (found ${t}). File a data-ingest request for other data.` };
-        }
-        if (!geometryTypes.includes(t)) geometryTypes.push(t);
-    }
-    const hasPoints = geometryTypes.some(t => POINT_TYPES.has(t));
-    const hasPolygons = geometryTypes.some(t => POLYGON_TYPES.has(t));
-    if (hasPoints && hasPolygons) {
-        return { ok: false, error: 'The file mixes points and polygons. Upload them as separate files.' };
-    }
-
-    if (hasPolygons) {
-        if (features.length > maxFeatures) {
-            return { ok: false, error: `Too many features (${features.length} > ${maxFeatures}). Please file a data-ingest request for large datasets.` };
-        }
-        for (const f of features) {
-            const bad = outOfRange(f.geometry.coordinates);
-            if (bad) {
-                return { ok: false, error: `A polygon lies outside longitude/latitude range (${bad[0]}, ${bad[1]}). GeoJSON coordinates are [longitude, latitude] in WGS84 (EPSG:4326); the file may be in a projected coordinate system. Export it in WGS84 and upload it again.` };
-            }
-        }
-        return { ok: true, kind: 'polygon', features, geometryTypes };
-    }
-
-    const points = explodeMultiPoints(features);
-    if (points.length === 0) return { ok: false, error: 'GeoJSON contains no points.' };
-    if (points.length > maxPointFeatures) {
-        return { ok: false, error: `Too many points (${points.length} > ${maxPointFeatures}). Please file a data-ingest request for large datasets.` };
-    }
-    for (const f of points) {
-        const [lon, lat] = f.geometry.coordinates || [];
-        if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
-            return { ok: false, error: 'A point has no valid coordinates.' };
-        }
-        if (Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-            return { ok: false, error: `A point lies outside longitude/latitude range (${lon}, ${lat}). GeoJSON coordinates are [longitude, latitude] in WGS84; check they are not swapped or projected.` };
-        }
-    }
-    return { ok: true, kind: 'point', features: points, geometryTypes };
-}
-
-/** The first position outside longitude/latitude range in some coordinates, or null. */
-function outOfRange(coords) {
-    if (!Array.isArray(coords)) return null;
-    if (typeof coords[0] === 'number') {
-        const [lon, lat] = coords;
-        return Math.abs(lat) > 90 || Math.abs(lon) > 180 ? coords : null;
-    }
-    for (const c of coords) {
-        const bad = outOfRange(c);
-        if (bad) return bad;
-    }
-    return null;
-}
-
-// A GeoJSON `crs` naming longitude/latitude, or Web Mercator (EPSG:3857 and
-// the older codes for it), in any of its spellings: "EPSG:3857",
-// "urn:ogc:def:crs:EPSG::3857", "urn:ogc:def:crs:OGC:1.3:CRS84".
-const LONLAT_CRS = /(^|:)(CRS84|4326)$/i;
-const WEB_MERCATOR_CRS = /(^|:)(3857|900913|102100|102113)$/;
-const EARTH_RADIUS = 6378137;
-
-function mercatorToLonLat([x, y, ...rest]) {
-    const lon = (x / EARTH_RADIUS) * 180 / Math.PI;
-    const lat = (2 * Math.atan(Math.exp(y / EARTH_RADIUS)) - Math.PI / 2) * 180 / Math.PI;
-    return [lon, lat, ...rest];
-}
-
-function mapPositions(coords, fn) {
-    return typeof coords[0] === 'number' ? fn(coords) : coords.map(c => mapPositions(c, fn));
-}
-
-/**
- * Bring a GeoJSON to longitude/latitude, the only coordinates GeoJSON allows
- * (RFC 7946) and the only ones the map and the H3 SQL read. A file in Web
- * Mercator, as ArcGIS often exports it, is converted in place and its `crs`
- * removed. A file naming any other projection is refused with a message
- * saying how to export it; one naming none is left as it is.
- *
- * @returns {{ok: true, geojson: Object, from: string|null} | {ok: false, error: string}}
- */
-export function toLonLat(obj) {
-    const name = obj?.crs?.properties?.name;
-    if (typeof name !== 'string' || LONLAT_CRS.test(name.trim())) return { ok: true, geojson: obj, from: null };
-    if (!WEB_MERCATOR_CRS.test(name.trim())) {
-        return { ok: false, error: `The file's coordinates are in ${name}. Export it in longitude/latitude (WGS84, EPSG:4326) and upload it again.` };
-    }
-    const features = obj.type === 'FeatureCollection' ? (obj.features || []) : [obj];
-    for (const f of features) {
-        const g = f?.geometry;
-        if (Array.isArray(g?.coordinates)) g.coordinates = mapPositions(g.coordinates, mercatorToLonLat);
-    }
-    delete obj.crs;
-    return { ok: true, geojson: obj, from: name };
-}
-
-/**
- * Split each MultiPoint into one Point feature per point, keeping its
- * properties, so every row in the uploaded file has one coordinate — the
- * shape `ST_X`/`ST_Y` and the cell columns need. Points pass through.
- */
-export function explodeMultiPoints(features) {
-    const out = [];
-    for (const f of features) {
-        if (f?.geometry?.type !== 'MultiPoint') { out.push(f); continue; }
-        for (const c of f.geometry.coordinates || []) {
-            out.push({ type: 'Feature', properties: f.properties ?? {}, geometry: { type: 'Point', coordinates: c } });
-        }
-    }
-    return out;
-}
-
-/** Every property key across the features, uncapped, in first-seen order. */
-export function allPropertyKeys(features) {
-    const keys = new Set();
-    for (const f of features) {
-        const props = f?.properties;
-        if (props && typeof props === 'object') for (const k of Object.keys(props)) keys.add(k);
-    }
-    return [...keys];
-}
 
 /** A string as a single-quoted SQL literal. */
 function sqlString(s) {
@@ -456,65 +309,49 @@ export class UploadManager {
     }
 
     async _handleFile(file) {
-        if (file.size > this.cfg.maxBytes) {
-            const mb = (this.cfg.maxBytes / 1024 / 1024).toFixed(0);
-            return this._fail(
-                `File is too large (${(file.size / 1024 / 1024).toFixed(1)} MB > ${mb} MB limit). ` +
-                (this.cfg.ingestUrl ? `Please file a data-ingest request: ${this.cfg.ingestUrl}` : 'Please file a data-ingest request for large datasets.'),
-            );
-        }
-
-        let text;
-        try { text = await file.text(); } catch { return this._fail('Could not read the file.'); }
-
-        let parsed;
-        try { parsed = JSON.parse(text); } catch { return this._fail('File is not valid JSON/GeoJSON.'); }
-
-        const projected = toLonLat(parsed);
-        if (!projected.ok) return this._fail(projected.error);
-        if (projected.from) {
-            parsed = projected.geojson;
-            text = JSON.stringify(parsed);
-        }
-
-        const v = validateUploadGeoJSON(parsed, {
+        const r = await readUploadFile(file, {
+            maxBytes: this.cfg.maxBytes, ingestUrl: this.cfg.ingestUrl,
             maxFeatures: this.cfg.maxFeatures, maxPointFeatures: this.cfg.maxPointFeatures,
         });
-        if (!v.ok) return this._fail(v.error);
+        if (!r.ok) return this._fail(r.error);
+        // The file goes up byte for byte as the user gave it, unless reading
+        // changed it: converted from Web Mercator, polygons simplified, or
+        // MultiPoints split so every row has one coordinate.
+        const { text, geojson: parsed } = r;
+        const v = r;
 
-        // A MultiPoint is split into Points so every row has one coordinate;
-        // the split file is what gets uploaded. Otherwise the file goes up
-        // byte for byte as the user gave it.
-        if (v.kind === 'point' && v.geometryTypes.includes('MultiPoint')) {
-            parsed = { type: 'FeatureCollection', features: v.features };
-            text = JSON.stringify(parsed);
-        }
-
-        this._setStatus(`${this.store.verb} "${file.name}"…`);
         const hash = await contentHash(text);
-        let stored;
-        try {
-            stored = await this.store.put({ text, hash });
-        } catch (err) {
-            return this._fail(`Upload failed: ${err.message}`);
-        }
-        const { url } = stored;
-
         const displayName = file.name.replace(/\.(geo)?json$/i, '') || 'Uploaded layer';
         const bounds = computeBounds(parsed);
         const propertyKeys = pickTooltipFields(v.features);
 
+        // Drawn and handed to the page before it is stored: the map and the
+        // report's uploaded area need only the features, so a store that
+        // fails costs the chat its copy and nothing else (SchmidtDSE/glen#585).
         const added = this.mapManager.addUploadedLayer({
             id: hash, geojson: parsed, displayName, tooltipFields: propertyKeys, bounds,
             geometryKind: v.kind,
         });
         if (!added.success) return this._fail(added.error || 'Could not add layer to map.');
+        window.dispatchEvent(new CustomEvent('geojson-read', {
+            detail: { id: hash, displayName, kind: v.kind, geojson: parsed, attributes: r.attributes, layerId: added.layer_id },
+        }));
+
+        this._setStatus(`${this.store.verb} "${file.name}"…`);
+        let stored;
+        try {
+            stored = await this.store.put({ text, hash });
+        } catch (err) {
+            return this._fail(`"${displayName}" is on the map, but the chat cannot read it: upload failed (${err.message}).`);
+        }
+        const { url } = stored;
 
         const record = {
             url, layerId: added.layer_id, displayName,
             kind: v.kind,
             geometryType: v.kind === 'point' ? 'Point' : v.geometryTypes.join('+'),
             propertyKeys, featureCount: v.features.length,
+            attributes: r.attributes,
         };
         if (stored.columns) record.columns = stored.columns;
         if (v.kind === 'point') record.sqlSource = pointHexSql(url, allPropertyKeys(v.features));
@@ -523,10 +360,15 @@ export class UploadManager {
         this.uploads.push(record);
 
         const noun = v.kind === 'point' ? 'point' : 'feature';
-        const from = projected.from ? `, converted from ${projected.from}` : '';
+        const from = r.note ? `; ${r.note}` : '';
         this._setStatus(`Added "${displayName}" (${record.featureCount} ${noun}${record.featureCount === 1 ? '' : 's'}${from}).`);
         window.dispatchEvent(new CustomEvent('geojson-uploaded', { detail: record }));
         return { success: true, ...record };
+    }
+
+    /** Open the file chooser, as the upload button does (the report's Upload button). */
+    open() {
+        this._input?.click();
     }
 
     /** All uploaded datasets, most recent last. */

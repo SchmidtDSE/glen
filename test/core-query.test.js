@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createQuery, QUERY_MAX_IN_FLIGHT } from '../core/run-query.js';
+import { createQuery, queryLimit, QUERY_MAX_IN_FLIGHT } from '../core/run-query.js';
 
 /** A registry with one `query` tool whose execute the test supplies. */
 function registry(execute, properties = { sql_query: {}, format: { enum: ['markdown', 'json'] } }) {
@@ -74,6 +74,23 @@ describe('ctx.query (SchmidtDSE/glen#572)', () => {
         expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(7);
         expect(results[3].status).toBe('rejected');
         expect(results[7].value).toEqual([{ q: 'SELECT 7' }]);
+    });
+
+    it('takes the app\'s max_queries_in_flight from 1 to 16, and 3 for anything else', async () => {
+        expect(queryLimit({})).toBe(QUERY_MAX_IN_FLIGHT);
+        expect(queryLimit({ max_queries_in_flight: 8 })).toBe(8);
+        expect(queryLimit({ max_queries_in_flight: 40 })).toBe(16);
+        for (const bad of [0, -2, 2.5, '8', null]) expect(queryLimit({ max_queries_in_flight: bad })).toBe(QUERY_MAX_IN_FLIGHT);
+        let running = 0, peak = 0;
+        const query = createQuery(registry(async () => {
+            running++;
+            peak = Math.max(peak, running);
+            await new Promise(r => setTimeout(r, 5));
+            running--;
+            return { success: true, result: '[]' };
+        }), { maxInFlight: queryLimit({ max_queries_in_flight: 8 }) });
+        await Promise.all(Array.from({ length: 12 }, (_, i) => query(`SELECT ${i}`)));
+        expect(peak).toBe(8);
     });
 
     it('loads the row parser only when first called', async () => {

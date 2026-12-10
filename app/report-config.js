@@ -45,21 +45,7 @@ export async function loadReport(config, { base, fetchText }) {
         tokens[k] = await textOf(v, base, fetchText);
     }
 
-    let subject = null;
-    if (config.subject) {
-        const s = config.subject;
-        subject = {
-            label: s.label || 'Subject',
-            plural: s.plural || s.label || 'Subjects',
-            pick: [].concat(s.pick || ['list']),
-            list: await textOf(s.list, base, fetchText),
-            cells: s.cells ? await textOf(s.cells, base, fetchText) : null,
-            boundary: s.boundary || null,
-            default: s.default ?? null,
-            hint: s.hint || null,
-        };
-        if (!subject.list) throw new Error('subject needs a list query (id, name and a bounding box).');
-    }
+    const subject = config.subject ? await loadSubject(config.subject, base, fetchText) : null;
 
     const sections = [];
     for (const entry of config.sections || []) {
@@ -70,7 +56,160 @@ export async function loadReport(config, { base, fetchText }) {
         }
         sections.push(await loadSection(spec, at, fetchText));
     }
-    return { tokens, subject, sections };
+    const references = await loadReferences(config.references, subject, base, fetchText);
+    const report = config.report && typeof config.report === 'object' ? { ...config.report } : null;
+    return { tokens, subject, sections, references, report };
+}
+
+/**
+ * What the subject's numbers are shown beside (docs/design/v5-subjects.md).
+ * A subject reference (`"subject": "region"`) runs the sections' queries
+ * over the region; a values reference reads published numbers from a JSON
+ * file (`"values": "data/report.json"` or `{ "file": … }`), which cards pick
+ * by a path.
+ */
+async function loadReferences(list, subject, base, fetchText) {
+    const out = [];
+    for (const r of [].concat(list || [])) {
+        if (!r || !/^\w+$/.test(String(r.id ?? ''))) throw new Error('Every reference needs an id of letters, digits and _.');
+        if (out.some(x => x.id === r.id)) throw new Error(`Two references have the id "${r.id}".`);
+        const ref = {
+            id: String(r.id),
+            label: r.label || String(r.id),
+            chart_label: r.chart_label || null,
+            title: r.title || null,
+            citation: r.citation || null,
+            url: r.url || null,
+            when: r.when || null,
+        };
+        if (r.subject != null) {
+            if (r.subject !== REGION) throw new Error(`Reference "${r.id}" names subject "${r.subject}"; a subject reference is the region ("region").`);
+            if (!subject?.region) throw new Error(`Reference "${r.id}" is the region, and the subject has no region.`);
+            out.push({ ...ref, kind: 'subject', subject: REGION });
+        } else if (r.values != null) {
+            const file = typeof r.values === 'string' ? r.values : r.values.file;
+            if (typeof file !== 'string') throw new Error(`Reference "${r.id}" needs "values" as a file.`);
+            const values = JSON.parse(await fetchText(new URL(file, base).href));
+            out.push({ ...ref, kind: 'values', values, url: ref.url || values.url || null, citation: ref.citation || values.source || null });
+        } else {
+            throw new Error(`Reference "${r.id}" needs "subject" or "values".`);
+        }
+    }
+    return out;
+}
+
+/**
+ * A value at a path in a values reference: "land.frac_gap12", with {field}
+ * filled from the subject's row ("features.{feature}.pct"). Undefined where
+ * the path leads nowhere.
+ */
+export function valueAt(values, path, row = {}) {
+    let missing = false;
+    const filled = String(path).replace(/\{(\w+)\}/g, (m, k) => {
+        if (row?.[k] == null) { missing = true; return m; }
+        return String(row[k]);
+    });
+    if (missing) return undefined;
+    let v = values;
+    for (const part of filled.split('.')) {
+        if (v == null || typeof v !== 'object' || !Object.prototype.hasOwnProperty.call(v, part)) return undefined;
+        v = v[part];
+    }
+    return v;
+}
+
+/**
+ * Whether a kind is an area the reader draws or uploads (`"pick": ["draw",
+ * "upload"]`) rather than one chosen from a list (SchmidtDSE/glen#585). Such a
+ * kind needs no list; its subject's `{{SHAPE}}` token is the area's cells
+ * (h0, h8, h10), and its `cells` query defaults to just that.
+ */
+export function isShapePick(pick) {
+    return [].concat(pick || []).some(p => p === 'draw' || p === 'upload');
+}
+
+/** The kind id the region has, in links, tokens and `when`. */
+export const REGION = 'region';
+
+/**
+ * A subject's kinds and its region (SchmidtDSE/glen#572,
+ * docs/design/v5-subjects.md). A subject written as one kind (a `list` and no
+ * `kinds`) is a subject with that one kind and no region. The subject's own
+ * label, plural, list, cells and boundary are its first kind's, for what reads
+ * one list (the Table tab, the peers queries).
+ */
+async function loadSubject(s, base, fetchText) {
+    const one = !Array.isArray(s.kinds);
+    const entries = one ? [{ ...s, id: s.id || 'subject', singular: s.label, label: s.plural || s.label }] : s.kinds;
+    const kinds = [];
+    for (const [i, k] of entries.entries()) {
+        const id = String(k?.id || '');
+        if (!/^[\w-]+$/.test(id) || id === REGION) throw new Error(`Subject kind ${i + 1} needs an id of letters, digits, - and _, other than "${REGION}".`);
+        if (kinds.some(x => x.id === id)) throw new Error(`Two subject kinds have the id "${id}".`);
+        const singular = k.singular || k.label || 'Subject';
+        const pick = [].concat(k.pick || s.pick || ['list']);
+        const shape = isShapePick(pick);
+        const kind = {
+            id,
+            label: k.label || singular,
+            singular,
+            plural: k.plural || k.label || singular,
+            pick,
+            shape,
+            list: k.list ? await textOf(k.list, base, fetchText) : null,
+            // a drawn or uploaded area's cells are its own unless the kind says how to use them
+            cells: k.cells ? await textOf(k.cells, base, fetchText) : (shape ? '{{SHAPE}}' : null),
+            boundary: k.boundary || null,
+            hint: k.hint || null,
+        };
+        if (!kind.list && !shape) throw new Error(one ? 'subject needs a list query (id, name and a bounding box).' : `Subject kind "${id}" needs a list query (id, name and a bounding box).`);
+        kinds.push(kind);
+    }
+    if (!kinds.length) throw new Error('subject needs a list query, or kinds.');
+    let region = null;
+    if (s.region) {
+        const r = s.region;
+        if (!r.cells) throw new Error('The subject\'s region needs a cells query.');
+        region = {
+            id: String(r.id || REGION),
+            name: String(r.label || r.name || 'All'),
+            kind_label: r.kind_label || null,
+            cells: await textOf(r.cells, base, fetchText),
+        };
+    }
+    const first = kinds[0];
+    return {
+        label: one ? first.singular : (s.label || 'Area'),
+        plural: one ? first.plural : (s.plural || s.label || 'Areas'),
+        kinds,
+        region,
+        pick: first.pick,
+        list: first.list,
+        cells: first.cells,
+        boundary: first.boundary,
+        default: s.default ?? null,
+        hint: s.hint || null,
+    };
+}
+
+/**
+ * A subject's row for its region: what the report shows when no area is
+ * chosen.
+ */
+export function regionRow(region) {
+    return region ? { id: region.id, name: region.name, kind: REGION } : null;
+}
+
+/**
+ * A link's or a tool's subject, as `kind:id`, `region`, or a bare id or name.
+ * @returns {{kind: string|null, text: string}}
+ */
+export function parseSubjectRef(value, kinds = []) {
+    const v = String(value ?? '').trim();
+    if (v === REGION) return { kind: REGION, text: '' };
+    const i = v.indexOf(':');
+    if (i > 0 && kinds.some(k => k.id === v.slice(0, i))) return { kind: v.slice(0, i), text: v.slice(i + 1) };
+    return { kind: null, text: v };
 }
 
 async function loadSection(spec, base, fetchText) {
@@ -92,6 +231,9 @@ async function loadSection(spec, base, fetchText) {
         color: spec.color || null,
         blurb: spec.blurb || null,
         method: spec.method || null,
+        when: spec.when || null,
+        // with report.section_menu, false keeps the section out of the menu and always shown
+        in_menu: spec.in_menu !== false,
         queries,
         cards,
     };
@@ -143,9 +285,10 @@ export function tokensUsed(template, tokens) {
 }
 
 /**
- * The tokens a chosen subject gives: `ID`, `NAME`, `CELLS` (the subject's
- * cells query, when the app has one) and every other column of its list row
- * by its upper-cased name. Nothing when no subject is chosen.
+ * The tokens a chosen subject gives: `ID`, `NAME`, `KIND` (its kind's id, or
+ * `region`), `CELLS` (its kind's cells query, or the region's) and every other
+ * column of its list row by its upper-cased name. Nothing when no subject is
+ * chosen.
  *
  * @param {Object|null} row - the subject's list row
  * @param {string|null} cells - the cells query
@@ -158,6 +301,7 @@ export function subjectTokens(row, cells) {
     }
     out.ID = String(row.id);
     out.NAME = String(row.name ?? row.id);
+    if (row.kind != null) out.KIND = String(row.kind);
     if (cells) out.CELLS = cells;
     return out;
 }

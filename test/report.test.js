@@ -5,13 +5,15 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, subjectBounds,
+    loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, subjectBounds, parseSubjectRef, valueAt,
 } from '../app/report-config.js';
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
-import { createChooseSubjectTool, smallestSubject, hasReportConfig } from '../core/report.js';
-import { boundaryLayers, selectedFilter } from '../app/subject-map.js';
+import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes } from '../core/report.js';
+import { boundaryLayers, selectedFilter, boundaryIds } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
+import { panelSection, SECTION } from '../app/panel-sections.js';
+import { ParamBus } from '../app/params.js';
 
 const files = {
     'https://app.test/sql/list.sql': "SELECT id, name FROM sites",
@@ -117,6 +119,13 @@ describe('cards', () => {
         expect(body.querySelector('.report-number-value').textContent).toBe('88%');
         expect(body.querySelector('.report-number-label').textContent).toBe('Share');
         expect(pickRow([{ a: 1 }], null)).toEqual({ a: 1 });
+    });
+
+    it('number: the subject under the label, and a detail line from another field', () => {
+        renderCard(body, { type: 'number', field: 'v', format: 'pct', label: 'In 30x30', area_template: 'of {}', detail_field: 'ac', detail_format: 'acres', detail_template: '{} in GAP 1–2' },
+            { rows: [{ v: 0.26, ac: 1200 }], subjectName: 'Mojave Desert' });
+        expect(body.querySelector('.report-number-area').textContent).toBe('of Mojave Desert');
+        expect(body.querySelector('.report-number-detail').textContent).toBe('1,200 ac in GAP 1–2');
     });
 
     it('says so when the subject has no rows', () => {
@@ -280,5 +289,802 @@ describe('the subjects on the map', () => {
         expect(layers.map(l => l.type)).toEqual(['fill', 'line', 'line']);
         expect(layers.every(l => l['source-layer'] === 'ebsa')).toBe(true);
         expect(selectedFilter(boundary, 'WC_13')).toEqual(['==', ['to-string', ['get', 'GLOBAL_ID']], 'WC_13']);
+    });
+});
+
+describe('kinds of subject and the region', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+
+    const config = {
+        subject: {
+            label: 'Area',
+            region: { id: 'CA', label: 'California', cells: 'STATE CELLS' },
+            kinds: [
+                { id: 'county', label: 'Counties', singular: 'County', pick: ['map', 'search'], list: 'COUNTIES', cells: "COUNTY CELLS '{{ID}}'" },
+                { id: 'cd', label: 'Congressional', singular: 'Congressional district', list: 'CDS', cells: "CD CELLS '{{ID}}'" },
+            ],
+        },
+        sections: [{ id: 'land', queries: { land: 'LAND OF {{CELLS}} ({{KIND}})' }, cards: [{ type: 'number', query: 'land', field: 'n', label: 'Cells' }] }],
+    };
+    const rows = {
+        COUNTIES: [{ id: '06037', name: 'Los Angeles County' }, { id: '06019', name: 'Fresno County' }],
+        CDS: [{ id: '0601', name: 'Congressional District 1' }],
+    };
+    async function make() {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => rows[sql] || [{ n: 1 }]);
+        return { spec, query, report: new Report({ spec, query, pane }) };
+    }
+
+    it('reads the kinds and the region, and refuses a kind with no list or a region with no cells', async () => {
+        const { spec } = await make();
+        expect(spec.subject.kinds.map(k => [k.id, k.singular, k.plural])).toEqual([['county', 'County', 'Counties'], ['cd', 'Congressional district', 'Congressional']]);
+        expect(spec.subject.region).toMatchObject({ id: 'CA', name: 'California', cells: 'STATE CELLS' });
+        await expect(loadReport({ subject: { kinds: [{ id: 'x' }] } }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/kind "x" needs a list/);
+        await expect(loadReport({ subject: { region: { label: 'CA' }, kinds: [{ id: 'x', list: 'L' }] } }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/region needs a cells/);
+        await expect(loadReport({ subject: { kinds: [{ id: 'region', list: 'L' }] } }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/other than "region"/);
+    });
+
+    it('puts the picker in a section of its own, before Settings and the report', async () => {
+        panelSection(pane, SECTION.SETTINGS, { title: 'Settings' });
+        await make();
+        expect([...pane.querySelectorAll('[data-section]')].map(e => e.dataset.section)).toEqual(['subject', 'settings', 'report']);
+        expect(pane.querySelector('[data-section=subject] .report-kinds')).not.toBeNull();
+    });
+
+    it('reads a subject of one kind as before', async () => {
+        const spec = await loadReport({ subject: { label: 'EBSA', plural: 'EBSAs', list: 'L', boundary: { url: 'u' } } }, { base: 'https://app.test/', fetchText });
+        expect(spec.subject).toMatchObject({ label: 'EBSA', plural: 'EBSAs', list: 'L', boundary: { url: 'u' }, region: null });
+        expect(spec.subject.kinds).toHaveLength(1);
+    });
+
+    it('opens on the region, with its cells, and loads no list until a kind is shown', async () => {
+        const { report, query } = await make();
+        await report.start();
+        expect(report.current).toEqual({ id: 'CA', name: 'California', kind: 'region' });
+        expect(query.mock.calls.map(c => c[0])).toEqual(['LAND OF STATE CELLS (region)']);
+        expect([...pane.querySelectorAll('.report-kind')].map(b => [b.textContent, b.getAttribute('aria-checked')]))
+            .toEqual([['California', 'true'], ['Counties', 'false'], ['Congressional', 'false']]);
+        expect(pane.querySelector('.report-picker-input').hidden).toBe(true);
+        expect(pane.querySelector('.report-subject').textContent).toBe('California');
+    });
+
+    it('shows a kind and keeps the region until an area of it is chosen', async () => {
+        const { report, query } = await make();
+        await report.start();
+        pane.querySelector('[data-kind=county]').click();
+        expect(report.kind).toBe('county');
+        expect(report.current.kind).toBe('region');
+        await vi.waitFor(() => expect(pane.querySelector('.report-picker-input').disabled).toBe(false));
+        const input = pane.querySelector('.report-picker-input');
+        expect(input.hidden).toBe(false);
+        expect(input.placeholder).toBe('Find a County');
+        expect([...pane.querySelectorAll('#report-picker-list option')].map(o => o.value)).toEqual(['Los Angeles County', 'Fresno County']);
+        input.value = 'Fresno County';
+        input.dispatchEvent(new Event('change'));
+        expect(report.current).toMatchObject({ id: '06019', kind: 'county' });
+        await vi.waitFor(() => expect(query).toHaveBeenCalledWith("LAND OF COUNTY CELLS '06019' (county)"));
+        input.value = '';
+        input.dispatchEvent(new Event('change'));
+        expect(report.current.kind).toBe('region');
+    });
+
+    it('chooses by kind:id, searches every kind without one, and goes back to the region by name', async () => {
+        const { report } = await make();
+        await report.start();
+        expect(report.choose('cd:0601').pending).toBe(true);
+        await vi.waitFor(() => expect(report.current).toMatchObject({ id: '0601', kind: 'cd' }));
+        expect(report.kind).toBe('cd');
+        expect(report.choose('fresno').row).toBeNull(); // the county list has not loaded
+        await vi.waitFor(() => expect(report.current).toMatchObject({ id: '06019', kind: 'county' }));
+        expect(report.choose('california').row.kind).toBe('region');
+        expect(report.kind).toBe('region');
+    });
+
+    it('starts on a subject from the link', async () => {
+        const { report } = await make();
+        await report.start({ initial: 'county:06037' });
+        expect(report.current).toMatchObject({ id: '06037', name: 'Los Angeles County', kind: 'county' });
+        expect(report.kind).toBe('county');
+    });
+
+    it('writes the link as kind:id, and nothing for the region or a subject of one kind', async () => {
+        const { report } = await make();
+        expect(subjectLinkValue(report, { id: '06037', kind: 'county' })).toBe('county:06037');
+        expect(subjectLinkValue(report, { id: 'CA', kind: 'region' })).toBeNull();
+        expect(parseSubjectRef('county:06037', report.kinds)).toEqual({ kind: 'county', text: '06037' });
+        expect(parseSubjectRef('Napa: the valley', report.kinds)).toEqual({ kind: null, text: 'Napa: the valley' });
+        expect(parseSubjectRef('region')).toEqual({ kind: 'region', text: '' });
+    });
+
+    it('lets the agent choose by kind, and names the kinds and the region', async () => {
+        const { report } = await make();
+        await report.start();
+        const tool = createChooseSubjectTool(report);
+        expect(tool.inputSchema.properties.kind.enum).toEqual(['region', 'county', 'cd']);
+        expect(tool.description).toMatch(/With no area chosen the page reports on California/);
+        expect((await tool.execute({ subject: 'Fresno', kind: 'county' })).pending).toBeUndefined();
+        await vi.waitFor(() => expect(report.current?.id).toBe('06019'));
+        const res = await tool.execute({ subject: 'Fresno', kind: 'county' });
+        expect(res).toMatchObject({ success: true, id: '06019', kind: 'County' });
+        expect((await tool.execute({ subject: 'x', kind: 'state' })).error).toMatch(/No kind "state"/);
+    });
+
+    it("draws each kind's outlines under ids of its own, keeping a boundary's filter", () => {
+        const b = { url: 'u', source_layer: 'county', id_prop: 'GEOID', filter: ['==', ['get', 'STATEFP'], '06'] };
+        expect(boundaryIds('cd').layers.fill).toBe('report-subjects-cd-fill');
+        expect(boundaryIds().layers.fill).toBe('report-subjects-fill');
+        const layers = boundaryLayers(b, 'county');
+        expect(layers[0]).toMatchObject({ id: 'report-subjects-county-fill', source: 'report-subjects-county', filter: b.filter });
+        expect(selectedFilter(b, '06037')).toEqual(['all', b.filter, ['==', ['to-string', ['get', 'GEOID']], '06037']]);
+    });
+});
+
+describe('when', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+
+    it('shows sections, cards and series by a control and by the kind of subject, and runs only what shows', async () => {
+        const spec = await loadReport({
+            subject: {
+                region: { id: 'CA', label: 'California', cells: 'STATE' },
+                kinds: [{ id: 'county', label: 'Counties', list: 'COUNTIES', cells: "C '{{ID}}'" }],
+            },
+            sections: [
+                { id: 'all', queries: { a: 'A {{CELLS}}', m: 'M {{CELLS}}' }, cards: [
+                    { type: 'number', query: 'a', field: 'n', label: 'All land', when: { manager: 'all' } },
+                    { type: 'number', query: 'm', field: 'n', label: "Manager's land", when: { manager: ['federal', 'state'] } },
+                    { type: 'bar', query: 'a', category: 'k', series: [{ field: 'n', label: 'Area' }, { field: 'n', label: 'California', when: { kind: 'county' } }] },
+                ] },
+                { id: 'statewide', when: { kind: 'region' }, queries: { s: 'S' }, cards: [{ type: 'number', query: 's', field: 'n', label: 'Statewide' }] },
+            ],
+        }, { base: 'https://app.test/', fetchText });
+        let listener;
+        const params = { params: [{ id: 'manager', options: ['all', 'federal', 'state'], default: 'all' }], values: { manager: 'all' }, tokens: () => ({}), subscribe: (fn) => { listener = fn; } };
+        const query = vi.fn(async (sql) => (sql === 'COUNTIES' ? [{ id: '1', name: 'Alpine County' }] : [{ n: 5, k: 'x' }]));
+        const report = new Report({ spec, query, params, pane });
+        await report.start();
+        await vi.waitFor(() => expect(query.mock.calls.map(c => c[0]).sort()).toEqual(['A STATE', 'S']));
+        const shown = () => [...pane.querySelectorAll('.report-card:not([hidden]) .report-number-label, .report-card:not([hidden]) .report-card-title')].map(e => e.textContent);
+        await vi.waitFor(() => expect(shown()).toEqual(['All land', 'Statewide']));
+        expect(pane.querySelector('[data-group=statewide]').hidden).toBe(false);
+        expect(pane.querySelector('[data-group=all] .report-card--bar').textContent).not.toMatch(/California/);
+
+        params.values.manager = 'federal';
+        listener(new Set(['MANAGER']));
+        await vi.waitFor(() => expect(query).toHaveBeenCalledWith('M STATE'));
+        await vi.waitFor(() => expect(shown()).toEqual(["Manager's land", 'Statewide']));
+
+        report.choose('county:1');
+        await vi.waitFor(() => expect(report.current?.kind).toBe('county'));
+        expect(pane.querySelector('[data-group=statewide]').hidden).toBe(true);
+        expect(report.describe().sections.map(x => x.id)).toEqual(['all']);
+        await vi.waitFor(() => expect(pane.querySelector('[data-group=all] .report-card--bar').textContent).toMatch(/California/));
+    });
+});
+
+describe('references', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+
+    const reportValues = {
+        source: 'The 2025 assessment',
+        url: 'https://report.test/report.pdf',
+        land: { frac_gap12: 0.261, frac_gap34: 0.255 },
+        features: { 'cwhr:52': { pct: 14 } },
+    };
+    const refFiles = { ...files, 'https://app.test/data/report.json': JSON.stringify(reportValues) };
+    const refFetch = async (url) => {
+        if (!(url in refFiles)) throw new Error(`no ${url}`);
+        return refFiles[url];
+    };
+    const manager = { id: 'manager', token: 'MANAGER', options: ['all', 'federal'] };
+    const config = {
+        subject: {
+            label: 'Area',
+            region: { id: 'CA', label: 'California', cells: 'STATE' },
+            kinds: [{ id: 'county', label: 'Counties', singular: 'County', list: 'COUNTIES', cells: "COUNTY '{{ID}}'" }],
+        },
+        references: [
+            { id: 'state', label: 'California', subject: 'region' },
+            { id: 'report', label: 'Report', chart_label: 'Report (2025)', values: 'data/report.json', when: { manager: 'all' } },
+        ],
+        sections: [{
+            id: 'land',
+            queries: { land: 'LAND {{CELLS}} {{MANAGER}}', habitat: 'HABITAT {{CELLS}}' },
+            cards: [
+                { type: 'number', query: 'land', field: 'frac_gap12', format: 'pct', label: 'In 30x30', references: { state: true, report: 'land.frac_gap12' } },
+                { type: 'number', query: 'land', field: 'acres', label: 'Land area', references: false },
+                { type: 'bar', query: 'land', category: '__label', series: [{ field: 'frac_gap12' }, { field: 'frac_gap34' }], references: { state: true, report: 'land' } },
+                { type: 'number', query: 'habitat', field: 'pct', label: 'Hardwood', references: { report: 'features.{feature}.pct' } },
+            ],
+        }],
+    };
+    const answers = {
+        'COUNTIES': [{ id: '06037', name: 'Los Angeles County' }],
+        "LAND COUNTY '06037' all": [{ frac_gap12: 0.1, frac_gap34: 0.2, acres: 5 }],
+        "LAND COUNTY '06037' federal": [{ frac_gap12: 0.05, frac_gap34: 0.1, acres: 5 }],
+        "LAND STATE all": [{ frac_gap12: 0.26, frac_gap34: 0.25, acres: 100 }],
+        "LAND STATE federal": [{ frac_gap12: 0.2, frac_gap34: 0.15, acres: 100 }],
+        "HABITAT COUNTY '06037'": [{ feature: 'cwhr:52', pct: 9 }],
+        'HABITAT STATE': [{ feature: 'cwhr:52', pct: 15 }],
+    };
+    async function make() {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText: refFetch });
+        const params = new ParamBus([manager]);
+        const query = vi.fn(async (sql) => answers[sql] || []);
+        const report = new Report({ spec, query, params, pane });
+        await report.start();
+        return { spec, query, report, params };
+    }
+    const settle = () => new Promise(r => setTimeout(r, 0));
+    const figText = (i) => pane.querySelectorAll('.report-card')[i].textContent;
+
+    it('reads a subject reference and a values reference, and refuses one with neither', async () => {
+        const { spec } = await make();
+        expect(spec.references.map(r => [r.id, r.kind])).toEqual([['state', 'subject'], ['report', 'values']]);
+        expect(spec.references[1]).toMatchObject({ citation: 'The 2025 assessment', url: 'https://report.test/report.pdf' });
+        await expect(loadReport({ references: [{ id: 'x' }] }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/needs "subject" or "values"/);
+        await expect(loadReport({ references: [{ id: 'x', subject: 'region' }] }, { base: 'https://app.test/', fetchText })).rejects.toThrow(/no region/);
+    });
+
+    it('finds a value by path, filling {field} from the subject\'s row', () => {
+        expect(valueAt(reportValues, 'land.frac_gap12')).toBe(0.261);
+        expect(valueAt(reportValues, 'features.{feature}.pct', { feature: 'cwhr:52' })).toBe(14);
+        expect(valueAt(reportValues, 'features.{feature}.pct', {})).toBeUndefined();
+        expect(valueAt(reportValues, 'land.nope')).toBeUndefined();
+    });
+
+    it('shows no subject reference on the region itself, and runs the region\'s queries beside a county\'s', async () => {
+        const { report, query } = await make();
+        await settle();
+        expect(figText(0)).not.toMatch(/California:/);
+        expect(figText(0)).toMatch(/Report: 26%/);
+        report.choose('06037', { kind: 'county' });
+        await settle(); await settle();
+        expect(query.mock.calls.map(c => c[0])).toContain("LAND STATE all");
+        // the region's habitat query runs only for cards that show the region
+        expect(query.mock.calls.filter(c => c[0] === 'HABITAT STATE')).toHaveLength(1);
+        expect(figText(0)).toMatch(/10%.*California: 26%.*Report: 26%/);
+        expect(figText(1)).not.toMatch(/California/);
+        expect(figText(3)).toMatch(/Report: 14/);
+    });
+
+    it('draws a bar row for the subject and each reference', async () => {
+        const { report } = await make();
+        report.choose('06037', { kind: 'county' });
+        await settle(); await settle();
+        const labels = [...pane.querySelectorAll('.report-card')[2].querySelectorAll('text')].map(t => t.textContent);
+        expect(labels).toEqual(expect.arrayContaining(['Los Angeles County', 'California', 'Report (2025)']));
+    });
+
+    it('keeps a reference off a view whose when it does not match, and re-runs the region\'s query with the controls', async () => {
+        const { report, params, query } = await make();
+        report.choose('06037', { kind: 'county' });
+        await settle(); await settle();
+        params.set('manager', 'federal');
+        await settle(); await settle();
+        expect(query.mock.calls.map(c => c[0])).toContain("LAND STATE federal");
+        expect(figText(0)).toMatch(/5%.*California: 20%/);
+        expect(figText(0)).not.toMatch(/Report:/);
+    });
+
+    it('gives the agent the reference values beside a number', async () => {
+        const { report } = await make();
+        report.choose('06037', { kind: 'county' });
+        await settle(); await settle();
+        const v = report.describe().sections[0].values[0];
+        expect(v).toEqual({ label: 'In 30x30', value: 0.1, references: [{ label: 'California', value: 0.26 }, { label: 'Report', value: 0.261 }] });
+    });
+});
+
+describe('custom card types and code tokens', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        document.head.innerHTML = '';
+        pane = document.getElementById('pane');
+    });
+    const manager = { id: 'manager', token: 'MANAGER', options: ['all', 'federal'] };
+    const config = {
+        subject: {
+            label: 'Area',
+            region: { id: 'CA', label: 'California', cells: 'STATE' },
+            kinds: [{ id: 'county', label: 'Counties', singular: 'County', list: 'COUNTIES', cells: "COUNTY '{{ID}}'" }],
+        },
+        references: [{ id: 'state', label: 'California', subject: 'region' }],
+        sections: [
+            { id: 'overview', queries: { protection: 'PROTECTION {{LAND}}' }, cards: [{ type: 'number', query: 'protection', field: 'v' }] },
+            {
+                id: 'habitat',
+                queries: { features: 'FEATURES {{LAND}}' },
+                cards: [
+                    { type: 'representation', query: 'features', title: 'Habitats' },
+                    { type: 'plain', query: 'features' },
+                ],
+            },
+        ],
+    };
+    const answers = {
+        COUNTIES: [{ id: '06037', name: 'Los Angeles County' }],
+        'PROTECTION LAND(STATE)': [{ v: 0.26 }],
+        "PROTECTION LAND(COUNTY '06037')": [{ v: 0.1 }],
+        "PROTECTION LAND(COUNTY '06037') federal": [{ v: 0.05 }],
+        'FEATURES LAND(STATE)': [{ f: 'oak', pct: 0.3 }],
+        "FEATURES LAND(COUNTY '06037')": [{ f: 'oak', pct: 0.2 }],
+    };
+    async function make({ load = true } = {}) {
+        const extensions = { cards: new Map(), tokens: new Map() };
+        // a token built in code, as ca-30x30's {{LAND}} with its manager filter
+        extensions.tokens.set('LAND', ({ subject, settings }) => (subject ? `LAND({{CELLS}})${settings.manager === 'federal' ? ' federal' : ''}` : null));
+        const seen = [];
+        extensions.cards.set('representation', {
+            ...(load && {
+                async load({ card, run, subject, references }) {
+                    const state = references.find(r => r.id === 'state');
+                    const [rows, level, stateRows] = await Promise.all([
+                        run(card.query),
+                        run('overview/protection', { subject: 'region' }),
+                        state.isSubject ? null : run(card.query, { subject: 'region' }),
+                    ]);
+                    return { rows, level: level[0].v, stateRows, name: subject.name };
+                },
+            }),
+            render(el, card, data, { format }) {
+                seen.push(data);
+                el.innerHTML = load
+                    ? `<p class="rep">${data.name}: ${data.rows[0].f} ${format(data.rows[0].pct, 'pct')}, state level ${format(data.level, 'pct')}${data.stateRows ? `, state ${format(data.stateRows[0].pct, 'pct')}` : ''}</p>`
+                    : `<p class="rep">${data.length} rows</p>`;
+            },
+            describe: (card, data) => [{ label: card.title, value: data.rows[0].pct }],
+            css: '.rep { color: red }',
+        });
+        extensions.cards.set('plain', { render(el, card, rows) { el.textContent = `plain ${rows.length}`; } });
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const params = new ParamBus([manager]);
+        const query = vi.fn(async (sql) => answers[sql] || []);
+        const report = new Report({ spec, query, params, pane, extensions });
+        await report.start();
+        return { report, query, params, seen };
+    }
+    const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setTimeout(r, 0)); };
+    const card = (i) => pane.querySelectorAll('.report-card')[i];
+
+    it('fills a code token from the subject and the controls', async () => {
+        const { report, query, params } = await make();
+        await settle();
+        expect(query.mock.calls.map(c => c[0])).toContain('PROTECTION LAND(STATE)');
+        report.choose('06037', { kind: 'county' });
+        await settle();
+        expect(query.mock.calls.map(c => c[0])).toContain("PROTECTION LAND(COUNTY '06037')");
+        params.set('manager', 'federal');
+        await settle();
+        expect(query.mock.calls.map(c => c[0])).toContain("PROTECTION LAND(COUNTY '06037') federal");
+    });
+
+    it('loads a custom card\'s rows for the subject and the region, and draws it in a frame like the others', async () => {
+        const { report } = await make();
+        await settle();
+        expect(card(1).textContent).toMatch(/California: oak 30%, state level 26%$/);
+        report.choose('06037', { kind: 'county' });
+        await settle();
+        expect(card(1).textContent).toMatch(/Los Angeles County: oak 20%, state level 26%, state 30%/);
+        expect(card(1).getAttribute('aria-busy')).toBe('false');
+        expect(document.head.querySelector('style[data-report-card=representation]').textContent).toBe('.rep { color: red }');
+    });
+
+    it('sends each SQL once, whether a section, a reference or a custom card asks, and none for a subject chosen again', async () => {
+        const { report, query } = await make();
+        await settle();
+        const counts = () => query.mock.calls.reduce((m, [sql]) => m.set(sql, (m.get(sql) || 0) + 1), new Map());
+        expect(Math.max(...counts().values())).toBe(1);
+        report.choose('06037', { kind: 'county' });
+        await settle();
+        expect(Math.max(...counts().values())).toBe(1);
+        const sent = query.mock.calls.length;
+        report.choose('CA', { kind: 'region' });
+        await settle();
+        report.choose('06037', { kind: 'county' });
+        await settle();
+        expect(query.mock.calls.length).toBe(sent);
+        expect(card(1).textContent).toMatch(/Los Angeles County: oak 20%/);
+    });
+
+    it('gives a custom card with no load its query\'s rows', async () => {
+        await make();
+        await settle();
+        expect(card(2).textContent).toBe('plain 1');
+    });
+
+    it('lets a custom card say what it shows to the agent', async () => {
+        const { report } = await make();
+        await settle();
+        const habitat = report.describe().sections.find(s => s.id === 'habitat');
+        expect(habitat.values).toEqual([{ label: 'Habitats', value: 0.3 }]);
+    });
+
+    it('shows a custom card\'s error in its frame', async () => {
+        const { report } = await make();
+        await settle();
+        report.ext.cards.get('representation').render = () => { throw new Error('bad data'); };
+        report.choose('06037', { kind: 'county' });
+        await settle();
+        expect(card(1).textContent).toMatch(/This did not draw: bad data/);
+    });
+});
+
+describe('the section menu', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+    const config = {
+        report: { section_menu: true },
+        sections: [
+            { id: 'overview', label: 'Overview', in_menu: false, queries: { a: 'A' }, cards: [{ type: 'number', query: 'a', field: 'v' }] },
+            { id: 'habitat', label: 'Habitats', color: '#8a6d1f', queries: { h: 'H' }, cards: [{ type: 'number', query: 'h', field: 'v' }] },
+            { id: 'water', label: 'Freshwater', queries: { w: 'W', rank: { sql: 'RANK', peers: true } }, cards: [{ type: 'number', query: 'w', field: 'v' }] },
+        ],
+    };
+    async function make(cfg = config) {
+        const spec = await loadReport(cfg, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async () => [{ v: 1, id: 'x' }]);
+        const report = new Report({ spec, query, pane });
+        await report.start();
+        return { report, query };
+    }
+    const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setTimeout(r, 0)); };
+    const chips = () => [...pane.querySelectorAll('.report-menu-chips button')];
+    const sent = (query) => query.mock.calls.map(c => c[0]);
+
+    it('offers a chip per section but those kept out, all on at first', async () => {
+        await make();
+        expect(chips().map(b => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([['Habitats', 'true'], ['Freshwater', 'true']]);
+        expect(chips()[0].style.getPropertyValue('--report-c')).toBe('#8a6d1f');
+        expect(pane.querySelector('.report-menu-label').textContent).toBe('Sections');
+    });
+
+    it('shows no menu without report.section_menu', async () => {
+        await make({ ...config, report: null });
+        expect(pane.querySelector('.report-menu')).toBeNull();
+    });
+
+    it('hides a section turned off and runs none of its cards\' queries, and runs them when it comes back', async () => {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async () => [{ v: 1, id: 'x' }]);
+        const report = new Report({ spec, query, pane });
+        report.showSections(['overview']);   // not in the menu: ignored, so both go off
+        await report.start();
+        await settle();
+        expect(sent(query)).not.toContain('H');
+        expect(report.shownSections()).toEqual([]);
+        expect(pane.querySelector('[data-group=habitat]').hidden).toBe(true);
+        expect(pane.querySelector('[data-group=overview]').hidden).toBe(false);
+        expect(pane.querySelector('.report-menu-note').hidden).toBe(false);
+        query.mockClear();
+        chips()[0].click();
+        await settle();
+        expect(chips()[0].getAttribute('aria-pressed')).toBe('true');
+        expect(pane.querySelector('.report-menu-note').hidden).toBe(true);
+        expect(pane.querySelector('[data-group=habitat]').hidden).toBe(false);
+        expect(sent(query)).toContain('H');
+    });
+
+    it('starts with only the link\'s sections, and keeps the ranking\'s query running for a section off', async () => {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async () => [{ v: 1, id: 'x' }]);
+        const report = new Report({ spec, query, pane });
+        const heard = [];
+        report.onSections(ids => heard.push(ids));
+        report.showSections(parseSectionsLink(report, 'habitat,nope'), { source: 'start' });
+        await report.start();
+        await settle();
+        expect(heard).toEqual([['habitat']]);
+        expect(sent(query)).toEqual(expect.arrayContaining(['A', 'H', 'RANK']));
+        expect(sent(query)).not.toContain('W');
+        expect(report.describe?.() ?? null).toBeNull();   // no subject: nothing to describe
+    });
+
+    it('writes the link only when some are off', async () => {
+        const { report } = await make();
+        expect(sectionsLinkValue(report, ['habitat', 'water'])).toBeNull();
+        expect(sectionsLinkValue(report, ['water'])).toBe('water');
+        expect(sectionsLinkValue(report, [])).toBe('none');
+        expect(parseSectionsLink(report, 'none')).toEqual([]);
+        expect(parseSectionsLink(report, 'nope')).toBeNull();
+        expect(parseSectionsLink(report, null)).toBeNull();
+    });
+});
+
+describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+
+    const SQUARE = { type: 'Polygon', coordinates: [[[-120, 37], [-119.9, 37], [-119.9, 37.1], [-120, 37.1], [-120, 37]]] };
+    const config = {
+        subject: {
+            label: 'Area',
+            region: { id: 'CA', label: 'California', cells: 'STATE CELLS' },
+            kinds: [
+                { id: 'county', label: 'Counties', singular: 'County', list: 'COUNTIES', cells: "COUNTY CELLS '{{ID}}'" },
+                { id: 'area', label: 'Your area', singular: 'Area', pick: ['draw', 'upload'], cells: 'LAND JOIN ({{SHAPE}})' },
+            ],
+        },
+        sections: [{ id: 'land', queries: { land: 'LAND OF {{CELLS}}' }, cards: [{ type: 'number', query: 'land', field: 'n', label: 'Cells' }] }],
+    };
+    async function make({ compact = [{ c: '617733120275513343' }] } = {}) {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => (/h3_compact_cells/.test(sql) ? compact : sql === 'COUNTIES' ? [] : [{ n: 1 }]));
+        return { spec, query, report: new Report({ spec, query, pane }) };
+    }
+
+    it('needs no list, and its cells default to the area itself', async () => {
+        const spec = await loadReport({ subject: { kinds: [{ id: 'a', pick: ['draw'] }] } }, { base: 'https://app.test/', fetchText });
+        expect(spec.subject.kinds[0]).toMatchObject({ list: null, cells: '{{SHAPE}}', shape: true });
+    });
+
+    it('fills the area once, and the sections read its listed cells', async () => {
+        // a list of 200 cells is longer SQL than the square, so it is filled in each query
+        const { report, query } = await make({ compact: Array.from({ length: 200 }, (_, i) => ({ c: String(617733120275513343n + BigInt(i)) })) });
+        await report.start();
+        report.setKind('area');
+        const row = await report.chooseShape([SQUARE, { type: 'Point', coordinates: [0, 0] }], { name: 'parcels' });
+        expect(row).toMatchObject({ kind: 'area', name: 'parcels', xmin: -120, ymax: 37.1 });
+        expect(report.current).toBe(row);
+        const sent = query.mock.calls.map(c => c[0]);
+        expect(sent.filter(s => /h3_compact_cells/.test(s))).toHaveLength(1);
+        await vi.waitFor(() => expect(query.mock.calls.map(c => c[0]).some(s => s.startsWith('LAND OF LAND JOIN ('))).toBe(true));
+        const land = query.mock.calls.map(c => c[0]).find(s => s.startsWith('LAND OF LAND JOIN ('));
+        expect(land).toMatch(/h3_polygon_wkt_to_cells/);
+        expect(pane.querySelector('.report-subject').textContent).toBe('parcels');
+        expect(subjectLinkValue(report, row)).toBeNull();
+    });
+
+    it('lists the cells when that is shorter than the polygons, and keeps filling when listing fails', async () => {
+        const many = Array.from({ length: 40 }, (_, i) => ({ type: 'Polygon', coordinates: [[[-120 + i, 37], [-119.99 + i, 37], [-119.99 + i, 37.01], [-120 + i, 37.01], [-120 + i, 37]]] }));
+        const { report, query } = await make();
+        await report.start();
+        await report.chooseShape(many, { name: 'sites' });
+        expect(report.tokens().SHAPE).toMatch(/\[617733120275513343\]::UBIGINT\[\]/);
+        const failing = await make();
+        failing.query.mockImplementation(async (sql) => { if (/h3_compact_cells/.test(sql)) throw new Error('timeout'); return [{ n: 1 }]; });
+        await failing.report.start();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await failing.report.chooseShape(many, { name: 'sites' });
+        warn.mockRestore();
+        expect(failing.report.tokens().SHAPE).toMatch(/h3_polygon_wkt_to_cells/);
+        expect(query).toHaveBeenCalled();
+    });
+
+    const sq = (x, props) => ({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: [[[x, 37], [x + 0.1, 37], [x + 0.1, 37.1], [x, 37.1], [x, 37]]] } });
+    const FILE = [
+        sq(-120, { year: 2019, treatment: 'Burn', id: 'a' }),
+        sq(-119, { year: 2021, treatment: 'Thin', id: 'b' }),
+        sq(-118, { year: 2023, treatment: 'Burn', id: 'c' }),
+    ];
+    const ATTRS = [{ name: 'year', type: 'number' }, { name: 'treatment', type: 'string' }, { name: 'id', type: 'string' }];
+
+    it('filters an upload\'s features by a column, in the browser, and names the filter', async () => {
+        // 200 listed cells are longer SQL than three squares, so SHAPE fills them and shows which
+        const { report } = await make({ compact: Array.from({ length: 200 }, (_, i) => ({ c: String(617733120275513343n + BigInt(i)) })) });
+        await report.start();
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+        const all = report.tokens().SHAPE;
+        const attrs = pane.querySelector('.report-shape-attrs');
+        expect(attrs.hidden).toBe(false);
+        // an id column, all different, offers nothing
+        expect([...attrs.querySelectorAll('.report-attr-filter option')].map(o => o.value)).toEqual(['', 'year', 'treatment']);
+
+        const sel = attrs.querySelector('.report-attr-filter select');
+        sel.value = 'treatment';
+        sel.dispatchEvent(new Event('change'));
+        const boxes = [...pane.querySelectorAll('.report-attr-values input[type=checkbox]')];
+        expect(boxes.map(b => [b.value, b.checked])).toEqual([['Burn', true], ['Thin', true]]);
+        boxes[0].checked = false;
+        boxes[0].dispatchEvent(new Event('change'));
+        await vi.waitFor(() => expect(report.current.name).toBe('fires (treatment: Thin)'));
+        expect(report.tokens().SHAPE).not.toBe(all);
+        expect(report.tokens().SHAPE).toMatch(/-119\.000000 37/);
+        expect(report.tokens().SHAPE).not.toMatch(/-120\.000000 37/);
+
+        await report.setShapeFilter({ column: 'year', min: 2020 });
+        expect(report.current.name).toBe('fires (year \u2265 2020)');
+        // nothing passes: the last area stays, with a note
+        const before = report.current;
+        expect(await report.setShapeFilter({ column: 'year', min: 3000 })).toBeNull();
+        expect(report.current).toBe(before);
+        expect(pane.querySelector('.report-attr-note').hidden).toBe(false);
+        await report.setShapeFilter(null);
+        expect(report.current.name).toBe('fires');
+    });
+
+    it('breaks an upload down by a column into {{SHAPE_GROUPS}}, and shows grouped cards only then', async () => {
+        const cfg = JSON.parse(JSON.stringify(config));
+        cfg.sections[0].queries.by = 'BY {{SHAPE_GROUPS}}';
+        cfg.sections[0].cards.push({ type: 'bar', query: 'by', title: 'Land by {group}', category: 'grp', when: { grouped: true }, series: [{ field: 'n' }] });
+        const spec = await loadReport(cfg, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => (/h3_compact_cells/.test(sql) ? (/GROUP BY grp/.test(sql) ? [{ grp: 'Burn', c: '617733120275513343' }, { grp: 'Thin', c: '617733120275513344' }] : [{ c: '617733120275513343' }]) : [{ n: 1, grp: 'Burn' }]));
+        const report = new Report({ spec, query, pane });
+        await report.start();
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+        const card = [...pane.querySelectorAll('.report-card')].find(f => /Land by/.test(f.textContent));
+        expect(card.hidden).toBe(true);
+        expect(query.mock.calls.some(c => c[0].startsWith('BY '))).toBe(false);
+        // year has three values and treatment two, so both can break it down
+        expect([...pane.querySelectorAll('.report-attr-group option')].map(o => o.value)).toEqual(['', 'year', 'treatment']);
+        const g = pane.querySelector('.report-attr-group select');
+        g.value = 'treatment';
+        g.dispatchEvent(new Event('change'));
+        await vi.waitFor(() => expect(report.current.group_by).toBe('treatment'));
+        expect(report.tokens().SHAPE_GROUPS).toMatch(/VALUES \('Burn', \[617733120275513343\]::UBIGINT\[\]\), \('Thin'/);
+        await vi.waitFor(() => expect(query.mock.calls.some(c => c[0].startsWith('BY SELECT'))).toBe(true));
+        expect(card.hidden).toBe(false);
+        expect(card.querySelector('.report-card-title').textContent).toBe('Land by treatment');
+        await report.setShapeGroupBy(null);
+        expect(report.current.shape_groups).toBeUndefined();
+        expect(card.hidden).toBe(true);
+    });
+
+    it('filters the upload\'s layer on the map as the report filters it, and clears it for another area', async () => {
+        const { report } = await make();
+        await report.start();
+        const calls = [];
+        report.onShapeFilter((id, f) => calls.push([id, f]));
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires', layerId: 'upload-a' });
+        expect(calls).toEqual([]);
+        await report.setShapeFilter({ column: 'treatment', values: ['Thin'] });
+        expect(calls.pop()).toEqual(['upload-a', ['in', ['to-string', ['get', 'treatment']], ['literal', ['Thin']]]]);
+        await report.setShapeFilter({ column: 'year', min: 2020 });
+        expect(calls.pop()).toEqual(['upload-a', ['all', ['==', ['typeof', ['get', 'year']], 'number'], ['>=', ['get', 'year'], 2020]]]);
+        // nothing passes: the map keeps what the report keeps
+        await report.setShapeFilter({ column: 'year', min: 3000 });
+        expect(calls).toEqual([]);
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires 2', layerId: 'upload-b' });
+        expect(calls.pop()).toEqual(['upload-a', null]);
+        await report.setShapeFilter({ column: 'treatment', values: ['Burn'] });
+        await report.chooseShape([SQUARE], { name: 'Drawn area' });
+        expect(calls.pop()).toEqual(['upload-b', null]);
+    });
+
+    it('drops an upload\'s columns for a drawn area or another subject', async () => {
+        const { report } = await make();
+        await report.start();
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+        expect(pane.querySelector('.report-shape-attrs').hidden).toBe(false);
+        await report.chooseShape([SQUARE], { name: 'Drawn area' });
+        expect(pane.querySelector('.report-shape-attrs').hidden).toBe(true);
+        await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+        report.clear();
+        expect(report.shape).toBeNull();
+        expect(pane.querySelector('.report-shape-attrs').hidden).toBe(true);
+    });
+
+    it('keeps only the newest area when two arrive at once, and ignores a file with no polygon', async () => {
+        const { report } = await make();
+        await report.start();
+        const [a, b] = await Promise.all([report.chooseShape([SQUARE], { name: 'first' }), report.chooseShape([SQUARE], { name: 'second' })]);
+        expect(a).toBeNull();
+        expect(b.name).toBe('second');
+        expect(await report.chooseShape([{ type: 'Point', coordinates: [0, 0] }])).toBeNull();
+    });
+
+    it('shows Draw and Upload when their plugins are on the page, with the kind on show', async () => {
+        const { report } = await make();
+        await report.start();
+        const draw = vi.fn();
+        report.setShapeSources({ draw });
+        const btn = id => pane.querySelector(`.report-shape-btn[data-source=${id}]`);
+        expect(pane.querySelector('.report-shape-actions').hidden).toBe(true);
+        report.setKind('area');
+        expect(pane.querySelector('.report-shape-actions').hidden).toBe(false);
+        expect(btn('draw').hidden).toBe(false);
+        expect(btn('upload').hidden).toBe(true);
+        expect(pane.querySelector('.report-hint').textContent).toBe('Draw an area on the map.');
+        btn('draw').click();
+        expect(draw).toHaveBeenCalled();
+    });
+
+    it('takes a drawing or an upload as the subject while the area kind is on show', async () => {
+        const { report } = await make();
+        await report.start();
+        const win = new EventTarget();
+        const ctx = {
+            draw: { startDrawing: vi.fn(), getGeometries: () => [SQUARE] },
+            uploads: { open: vi.fn() },
+        };
+        const off = wireShapes(ctx, report, win);
+        // not on show: an upload stays the chat's only
+        const rec = { kind: 'polygon', displayName: 'parcels', geojson: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { owner: 'BLM' }, geometry: SQUARE }] } };
+        win.dispatchEvent(new CustomEvent('geojson-read', { detail: rec }));
+        await new Promise(r => setTimeout(r, 0));
+        expect(report.current.kind).toBe('region');
+
+        report.setKind('area');
+        win.dispatchEvent(new CustomEvent('geojson-read', { detail: rec }));
+        await vi.waitFor(() => expect(report.current).toMatchObject({ kind: 'area', name: 'parcels' }));
+        win.dispatchEvent(new CustomEvent('region-drawn'));
+        await vi.waitFor(() => expect(report.current.name).toBe('Drawn area'));
+        win.dispatchEvent(new CustomEvent('region-cleared'));
+        expect(report.current.kind).toBe('region');
+        // a file of points is a subject too; one with no points is not
+        report.setKind('area');
+        win.dispatchEvent(new CustomEvent('geojson-read', { detail: { kind: 'point', geojson: { features: [] } } }));
+        await new Promise(r => setTimeout(r, 0));
+        expect(report.current.kind).toBe('region');
+        win.dispatchEvent(new CustomEvent('geojson-read', { detail: { kind: 'point', geojson: { features: [pt(-120, 37, {})] } } }));
+        await vi.waitFor(() => expect(report.current).toMatchObject({ kind: 'area', name: 'Uploaded points' }));
+        off();
+    });
+
+    const pt = (x, y, props) => ({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [x, y] } });
+
+    it('takes an upload of points as the cells they fall in, with their columns to filter and break down by', async () => {
+        const { report, query } = await make({ compact: Array.from({ length: 200 }, (_, i) => ({ c: String(617733120275513343n + BigInt(i)) })) });
+        await report.start();
+        const pts = [
+            pt(-120.5, 37.25, { species: 'Rana draytonii', n: 3 }),
+            pt(-120.4, 37.3, { species: 'Rana draytonii', n: 1 }),
+            pt(-119.9, 36.8, { species: 'Ambystoma californiense', n: 2 }),
+        ];
+        const row = await report.chooseShape(null, { features: pts, attributes: [{ name: 'species', type: 'string' }, { name: 'n', type: 'number' }], name: 'frogs' });
+        expect(row).toMatchObject({ kind: 'area', name: 'frogs', xmin: -120.5, xmax: -119.9, ymin: 36.8, ymax: 37.3 });
+        expect(row.id).toMatch(/^pts:/);
+        const shape = report.tokens().SHAPE;
+        expect(shape).toMatch(/h3_latlng_to_cell\(lat, lng, 10\)/);
+        expect(shape).toMatch(/\(37\.250000, -120\.500000\)/);
+        expect(shape).not.toMatch(/h3_polygon_wkt_to_cells/);
+        expect(pane.querySelector('.report-attr-filter span').textContent).toBe('Only points where');
+        await report.setShapeFilter({ column: 'species', values: ['Ambystoma californiense'] });
+        expect(report.current.name).toBe('frogs (species: Ambystoma californiense)');
+        expect(report.tokens().SHAPE).not.toMatch(/-120\.500000/);
+        await report.setShapeFilter(null);
+        await report.setShapeGroupBy('species');
+        expect(report.current.group_by).toBe('species');
+        const grouped = query.mock.calls.map(c => c[0]).find(s => /GROUP BY grp/.test(s));
+        expect(grouped).toMatch(/'Rana draytonii' AS grp FROM \(SELECT DISTINCT .*h3_latlng_to_cell/);
+    });
+});
+
+describe('review fixes for the report (SchmidtDSE/glen#583)', () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="pane"></div>'; });
+
+    it('matches peers rows only for the first kind, whose ids they hold', async () => {
+        const spec = await loadReport({
+            subject: { kinds: [
+                { id: 'county', singular: 'County', list: 'COUNTIES', cells: 'C {{ID}}' },
+                { id: 'cd', singular: 'District', list: 'DISTRICTS', cells: 'D {{ID}}' },
+            ] },
+            sections: [{ id: 's', queries: { p: { sql: 'PEERS', peers: true } }, cards: [{ type: 'number', query: 'p', field: 'n', label: 'Score' }] }],
+        }, { base: 'https://app.test/', fetchText });
+        const query = async (sql) => (sql === 'COUNTIES' ? [{ id: '1', name: 'Alameda' }] : sql === 'DISTRICTS' ? [{ id: '1', name: 'CD 1' }] : sql === 'PEERS' ? [{ id: '1', n: 42 }] : [{ n: 1 }]);
+        const report = new Report({ spec, query, pane: document.getElementById('pane') });
+        await report.start();
+        report.choose('1', { kind: 'county' });
+        await vi.waitFor(() => expect(report.current?.kind).toBe('county'));
+        expect(report.peerId()).toBe('1');
+        report.choose('1', { kind: 'cd' });
+        await vi.waitFor(() => expect(report.current?.kind).toBe('cd'));
+        expect(report.peerId()).toBeNull();
+        await vi.waitFor(() => expect(report._cardData(spec.sections[0], spec.sections[0].queries.p)).toMatchObject({ state: 'ready', rows: [] }));
+    });
+
+    it('writes a subject name with $ as it is', () => {
+        const body = document.createElement('div');
+        renderCard(body, { type: 'number', field: 'n', label: 'Land', area_template: 'of {}' }, { rows: [{ n: 1 }], subjectName: 'Parcels$&2024' });
+        expect(body.textContent).toContain('of Parcels$&2024');
     });
 });

@@ -140,6 +140,55 @@ describe('the table', () => {
         expect([...pane.querySelectorAll('.peers-table tbody tr')].map(tr => tr.dataset.id)).toEqual(['a', 'b', 'c']);
     });
 
+    it('opens a section from its caret, and keeps it open while its weights change', () => {
+        const onState = vi.fn();
+        const table = new PeersTable({ spec, report, pane, onState });
+        table.refresh();
+        const bio = pane.querySelector('.peers-pillar[data-pillar="bio"]');
+        const caret = bio.querySelector('.peers-expand');
+        expect(caret.getAttribute('aria-expanded')).toBe('false');
+        expect(bio.querySelector('.peers-vars').hidden).toBe(true);
+        caret.click();
+        expect(bio.querySelector('.peers-vars').hidden).toBe(false);
+
+        const range = bio.querySelector('.peers-var input[type=range]');
+        range.value = '2';
+        range.dispatchEvent(new Event('input'));
+        range.dispatchEvent(new Event('change'));
+        expect(pane.querySelector('.peers-pillar[data-pillar="bio"] .peers-vars').hidden).toBe(false);
+        expect(range.isConnected).toBe(true);
+        expect(onState).toHaveBeenCalled();
+
+        // a rebuild from a link keeps it open too
+        table.setState('');
+        expect(pane.querySelector('.peers-pillar[data-pillar="bio"] .peers-expand').getAttribute('aria-expanded')).toBe('true');
+    });
+
+    it('switches a variable off and back on at its old weight from its checkbox', () => {
+        const table = new PeersTable({ spec, report, pane });
+        table.refresh();
+        const row = pane.querySelector('.peers-pillar[data-pillar="bio"] .peers-var');
+        const box = row.querySelector('input[type=checkbox]');
+        const range = row.querySelector('input[type=range]');
+        expect(box.checked).toBe(true);
+        range.value = '2';
+        range.dispatchEvent(new Event('input'));
+        box.checked = false;
+        box.dispatchEvent(new Event('change'));
+        expect(row.classList.contains('off')).toBe(true);
+        expect(range.value).toBe('0');
+        expect(table.state.vars[box.dataset.on].w).toBe(0);
+        expect(pane.querySelector('.peers-reset').disabled).toBe(false);
+        box.checked = true;
+        box.dispatchEvent(new Event('change'));
+        expect(table.state.vars[box.dataset.on].w).toBe(2);
+        expect(row.classList.contains('off')).toBe(false);
+        // a slider dragged to 0 unticks the box
+        range.value = '0';
+        range.dispatchEvent(new Event('input'));
+        expect(box.checked).toBe(false);
+    });
+
     it('gives the agent the ranking, by section and scope, and says nothing of the layout', async () => {
         const table = new PeersTable({ spec, report, pane });
         table.refresh();

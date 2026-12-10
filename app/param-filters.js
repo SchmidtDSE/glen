@@ -1,0 +1,69 @@
+/**
+ * param-filters.js — A map layer that follows the controls (SchmidtDSE/glen#572,
+ * docs/design/v5-subjects.md), as glen-charts' overlay `param_filters` do: the
+ * conserved-areas layer shows only the land of the manager the reader chose.
+ *
+ *   "param_filters": [
+ *     { "param": "manager", "property": "MNG_AG_LEV", "values": "levels" },
+ *     { "param": "agency",  "property": "MNG_AGENCY", "values": "agencies" }
+ *   ]
+ *
+ * Each entry keeps the features whose tile property is among the chosen
+ * options' values: each option's own value, or with `values` the named field of
+ * each option (a value or a list). An entry does nothing where its control does
+ * not apply (`when`), where its `any` option is chosen, or where a chosen option
+ * has no `values` field, so an "All" option shows every feature. Entries that
+ * apply are combined. The properties must be in the tiles.
+ */
+
+import { optionValue, matchesWhen } from './params.js';
+
+/**
+ * The MapLibre filter the controls give a layer, or null for every feature.
+ * @param {Object[]} entries - the layer's param_filters
+ * @param {Object[]} params - the controls (ParamBus.params)
+ * @param {Object} values - their values (ParamBus.values)
+ * @returns {Array|null}
+ */
+export function paramFilterExpr(entries, params, values) {
+    const parts = [];
+    for (const e of Array.isArray(entries) ? entries : []) {
+        const p = params.find(x => x.id === e?.param);
+        if (!p || !e.property) continue;
+        if (!matchesWhen(p.when, params, values)) continue;
+        const chosen = [].concat(values[p.id] ?? []);
+        if (!chosen.length) continue;
+        if (p.any != null && chosen.some(v => String(v) === String(p.any))) continue;
+        const keep = [];
+        let all = false;
+        for (const v of chosen) {
+            const o = p.options.find(x => String(optionValue(x)) === String(v));
+            if (e.values) {
+                const field = o && typeof o === 'object' ? o[e.values] : undefined;
+                if (field === undefined || field === null) { all = true; break; }
+                keep.push(...[].concat(field));
+            } else {
+                keep.push(v);
+            }
+        }
+        if (all || !keep.length) continue;
+        parts.push(['in', ['get', String(e.property)], ['literal', keep]]);
+    }
+    if (!parts.length) return null;
+    return parts.length === 1 ? parts[0] : ['all', ...parts];
+}
+
+/**
+ * Keep every layer with param_filters in step with the controls.
+ * @param {Object} map - MapManager
+ * @param {Object} bus - ParamBus
+ */
+export function bindParamFilters(map, bus) {
+    const apply = () => {
+        for (const [id, state] of map.layers || []) {
+            if (state.paramFilters) map.applyParamFilter(id, paramFilterExpr(state.paramFilters, bus.params, bus.values));
+        }
+    };
+    apply();
+    return bus.subscribe(apply);
+}

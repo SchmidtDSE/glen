@@ -392,15 +392,20 @@ export class PeersTable {
                 return;
             }
             const tr = e.target.closest('tr[data-id]');
-            if (tr && e.target.closest('.peers-name')) this.report.choose(tr.dataset.id, { source: 'table' });
+            if (tr && e.target.closest('.peers-name')) {
+                // the table ranks the first kind: its ids, so only that kind's list is needed
+                const kind = this.report.kinds?.[0]?.id;
+                this.report.choose(tr.dataset.id, { source: 'table', ...(kind && { kind }) });
+            }
         });
         this.report.subscribe(() => this._markChosen());
         this._drawRows();
     }
 
+    /** After a change the reader made: rescore and update the link, leaving the panel as it is. */
     _changed() {
         this._rescore();
-        this._renderScoring();
+        this._syncReset();
         this.onState(stateString(this.state, this.spec, this.data));
     }
 
@@ -411,47 +416,99 @@ export class PeersTable {
         this._drawRows();
     }
 
+    _syncReset() {
+        const b = this.scoringBody?.querySelector('.peers-reset');
+        if (b) b.disabled = !stateString(this.state, this.spec, this.data).replace(/(^|;)scope(;|$)/, '');
+    }
+
+    /**
+     * The scoring panel, laid out as glen-charts' leaderboard: a row per
+     * section with a caret that opens its variables, and under it a row per
+     * variable with a checkbox, a weight and a reverse button. Controls change
+     * the state in place; only a reset or a new link rebuilds the panel, and
+     * that keeps open sections open.
+     */
     _renderScoring() {
         const body = this.scoringBody;
         if (!this.data || !this.state) return;
         const s = this.state;
-        body.innerHTML = `<p class="report-card-note">Weights run from 0 (left out) to ${MAX_W}×. Open a section to weight its variables or reverse which direction counts as better.</p>` +
+        const open = this._open || (this._open = new Set());
+        const last = this._lastW || (this._lastW = {});
+        body.innerHTML = `<p class="report-card-note">Weights run from 0 (left out) to ${MAX_W}×. Open a section to switch its variables on or off, weight them, or reverse which direction counts as better.</p>` +
             this.data.pillars.map(p => `
-            <details class="peers-pillar"${p.color ? ` style="--report-c:${escapeHtml(p.color)}"` : ''}>
-                <summary><span class="peers-dot"></span>${escapeHtml(p.label)}${weightInput(`s:${p.id}`, s.sections[p.id], p.label)}</summary>
+            <div class="peers-pillar" data-pillar="${escapeHtml(p.id)}"${p.color ? ` style="--report-c:${escapeHtml(p.color)}"` : ''}>
+                <div class="peers-prow">
+                    <button type="button" class="peers-expand" aria-expanded="${open.has(p.id)}" title="Show this section's variables"><span class="peers-caret" aria-hidden="true">▸</span><span class="peers-dot"></span>${escapeHtml(p.label)}</button>
+                    ${weightInput(`s:${p.id}`, s.sections[p.id], p.label)}
+                </div>
+                <div class="peers-vars"${open.has(p.id) ? '' : ' hidden'}>
                 ${p.variables.map(v => {
                     const vs = s.vars[v.key];
                     return `<div class="peers-var${vs.w === 0 ? ' off' : ''}">
-                        <span class="peers-var-label">${escapeHtml(v.label)}</span>
+                        <label class="peers-var-label"><input type="checkbox" data-on="${escapeHtml(v.key)}"${vs.w > 0 ? ' checked' : ''}> ${escapeHtml(v.label)}</label>
                         ${weightInput(`v:${v.key}`, vs.w, v.label)}
                         <button type="button" class="peers-rev" data-rev="${escapeHtml(v.key)}" aria-pressed="${vs.rev}" title="${escapeHtml(dirText(v.dir * (vs.rev ? -1 : 1)))}. Click to reverse.">${vs.rev ? 'Reversed' : 'Reverse'}</button>
                     </div>`;
                 }).join('')}
-            </details>`).join('') +
-            `<button type="button" class="peers-reset"${stateString(s, this.spec, this.data).replace(/(^|;)scope(;|$)/, '') ? '' : ' disabled'}>Reset the scoring</button>`;
+                </div>
+            </div>`).join('') +
+            '<button type="button" class="peers-reset">Reset the scoring</button>';
+        this._syncReset();
+        for (const b of body.querySelectorAll('.peers-expand')) {
+            b.addEventListener('click', () => {
+                const id = b.closest('.peers-pillar').dataset.pillar;
+                const on = b.getAttribute('aria-expanded') !== 'true';
+                b.setAttribute('aria-expanded', String(on));
+                b.closest('.peers-pillar').querySelector('.peers-vars').hidden = !on;
+                if (on) open.add(id); else open.delete(id);
+            });
+        }
+        const setVar = (row, key, w) => {
+            s.vars[key] = { ...s.vars[key], w };
+            row.classList.toggle('off', w === 0);
+            row.querySelector('input[type=checkbox]').checked = w > 0;
+        };
         for (const input of body.querySelectorAll('input[type=range]')) {
-            input.addEventListener('click', e => e.stopPropagation());
             input.addEventListener('input', () => {
                 const w = clampW(input.value);
                 input.nextElementSibling.textContent = wText(w);
                 const [kind, key] = [input.dataset.key.slice(0, 1), input.dataset.key.slice(2)];
                 if (kind === 's') s.sections[key] = w;
-                else s.vars[key] = { ...s.vars[key], w };
+                else setVar(input.closest('.peers-var'), key, w);
                 this._rescore();
             });
             input.addEventListener('change', () => this._changed());
         }
-        for (const b of body.querySelectorAll('.peers-rev')) {
-            b.addEventListener('click', () => {
-                const v = s.vars[b.dataset.rev];
-                s.vars[b.dataset.rev] = { ...v, rev: !v.rev };
+        for (const cb of body.querySelectorAll('input[data-on]')) {
+            cb.addEventListener('change', () => {
+                const key = cb.dataset.on;
+                const row = cb.closest('.peers-var');
+                const range = row.querySelector('input[type=range]');
+                if (!cb.checked) last[key] = s.vars[key].w || 1;
+                const w = cb.checked ? (last[key] || 1) : 0;
+                setVar(row, key, w);
+                range.value = String(w);
+                range.nextElementSibling.textContent = wText(w);
                 this._changed();
             });
         }
-        body.querySelector('.peers-reset')?.addEventListener('click', () => {
+        for (const b of body.querySelectorAll('.peers-rev')) {
+            b.addEventListener('click', () => {
+                const key = b.dataset.rev;
+                const v = s.vars[key];
+                s.vars[key] = { ...v, rev: !v.rev };
+                const dir = this.data.pillars.flatMap(p => p.variables).find(x => x.key === key)?.dir ?? 1;
+                b.setAttribute('aria-pressed', String(!v.rev));
+                b.textContent = !v.rev ? 'Reversed' : 'Reverse';
+                b.title = `${dirText(dir * (!v.rev ? -1 : 1))}. Click to reverse.`;
+                this._changed();
+            });
+        }
+        body.querySelector('.peers-reset').addEventListener('click', () => {
             const scope = s.scope;
             this.state = defaultState(this.spec, this.data);
             this.state.scope = scope;
+            this._renderScoring();
             this._changed();
         });
     }
@@ -483,7 +540,7 @@ export class PeersTable {
             if (vb == null) return -1;
             return (typeof va === 'string' ? va.localeCompare(vb) : va - vb) * dir;
         });
-        const chosen = this.report.current?.id;
+        const chosen = this.report.peerId ? this.report.peerId() : this.report.current?.id;
         this.table.innerHTML = head + `<tbody>${shown.map(r => `
             <tr data-id="${escapeHtml(r.id)}"${r.id === chosen ? ' class="is-chosen"' : ''}>
                 <td class="num">${r.rank ?? ''}</td>
@@ -502,7 +559,7 @@ export class PeersTable {
     }
 
     _markChosen() {
-        const id = this.report.current?.id;
+        const id = this.report.peerId ? this.report.peerId() : this.report.current?.id;
         let row = null;
         for (const tr of this.table.querySelectorAll('tbody tr')) {
             const on = tr.dataset.id === id;

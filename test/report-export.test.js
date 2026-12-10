@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Report } from '../app/report.js';
-import { reportTurns, rowsMarkdown, subjectSql, classesIn, rulesFor, figureCss, LIGHT_TOKENS } from '../app/report-export.js';
+import { reportTurns, rowsMarkdown, subjectSql, classesIn, rulesFor, figureCss, LIGHT_TOKENS, reportOpening, reportTitle, reportSettings } from '../app/report-export.js';
 import { createReportExport, exportOn, reportReady } from '../core/report.js';
+import { ParamBus } from '../app/params.js';
+import { loadReport } from '../app/report-config.js';
 
 /** The report in the export, ahead of the chat's questions (SchmidtDSE/glen#572). */
 describe('the report in the export', () => {
@@ -155,7 +157,78 @@ describe('core\'s report export', () => {
         expect((await ex.sections()).map(t => t.prompt)).toEqual(['x']);
         await ex.sections();
         expect(fetchCss).toHaveBeenCalledTimes(1);
-        expect(reportTurnsStub).toHaveBeenCalledWith('R', { table: 'T' });
+        expect(reportTurnsStub).toHaveBeenCalledWith('R', expect.objectContaining({ table: 'T', opening: expect.objectContaining({ appTitle: expect.any(String) }) }));
         expect(ex.css()).toContain('.report-app-figure .report-card { margin: 0 }');
+    });
+});
+
+describe('the report\'s opening', () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="pane"></div>'; });
+    const params = () => new ParamBus([
+        { id: 'manager', label: 'Managed by', token: 'M', options: [{ value: 'all', label: 'All' }, { value: 'federal', label: 'Federal' }] },
+        { id: 'agency', label: 'Federal manager', token: 'A', multiple: true, any: 'all', when: { manager: 'federal' }, options: [{ value: 'all', label: 'All federal' }, { value: 'blm', label: 'BLM' }] },
+    ]);
+    async function make(report) {
+        const spec = await loadReport({
+            subject: { label: 'Area', region: { id: 'CA', label: 'California', cells: 'S' }, kinds: [{ id: 'eco', label: 'Ecoregions', singular: 'Ecoregion', list: 'L' }] },
+            report,
+            sections: [{ id: 's', label: 'Land', queries: { q: 'Q' }, cards: [{ type: 'number', query: 'q', field: 'v' }] }],
+        }, { base: 'https://app.test/', fetchText: async () => '' });
+        const bus = params();
+        const r = new Report({ spec, query: async (sql) => (sql === 'L' ? [{ id: 'm', name: 'Mojave Desert' }] : [{ v: 1 }]), params: bus, pane: document.getElementById('pane') });
+        await r.start();
+        return { r, bus };
+    }
+    const now = new Date('2026-12-08T10:00:00Z');
+
+    it('titles the report by the first of its titles that applies, with the controls\' values', async () => {
+        const { r, bus } = await make({ title: [{ when: { manager: 'all' }, text: '30x30 in {subject}' }, { text: '{agency} land in {subject}' }] });
+        expect(reportTitle(r, { now })).toBe('30x30 in California');
+        r.choose('m', { kind: 'eco' });
+        await new Promise(res => setTimeout(res, 0));
+        bus.set('manager', 'federal');
+        bus.set('agency', 'blm');
+        expect(reportTitle(r, { now })).toBe('BLM land in Mojave Desert');
+    });
+
+    it('lists the controls away from their defaults, and fills the byline and citation', async () => {
+        const { r, bus } = await make({ byline: 'Boettiger Lab', citation: '{app}: {title}. Report generated {date}. {url}' });
+        expect(reportSettings(bus)).toEqual([]);
+        bus.set('manager', 'federal');
+        bus.set('agency', 'blm');
+        expect(reportSettings(bus)).toEqual([{ id: 'manager', label: 'Managed by', value: 'Federal' }, { id: 'agency', label: 'Federal manager', value: 'BLM' }]);
+        const o = reportOpening(r, { appTitle: 'Explorer', url: 'https://app.test/?subject=CA', now });
+        expect(o.prompt).toBe('California');
+        expect(o.steps).toEqual([]);
+        expect(o.intro).toContain('Managed by: <b>Federal</b> · Federal manager: <b>BLM</b>');
+        expect(o.intro).toContain('Boettiger Lab');
+        expect(o.intro).toContain('Cite as: Explorer: California. Report generated 2026-12-08. https://app.test/?subject=CA');
+    });
+
+    it('opens the export\'s sections when asked', async () => {
+        const { r } = await make(null);
+        await new Promise(res => setTimeout(res, 0));
+        expect(reportTurns(r, { now }).map(t => t.prompt)).toEqual(['California: Land']);
+        expect(reportTurns(r, { now, opening: { appTitle: 'X' } }).map(t => t.prompt)).toEqual(['California', 'California: Land']);
+    });
+});
+
+describe('an uploaded area in the saved report', () => {
+    it('names the area {{SHAPE}} in each query, and gives its SQL once', async () => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        const spec = await loadReport({
+            subject: { kinds: [{ id: 'area', singular: 'Area', pick: ['upload'] }] },
+            sections: [{ id: 'land', label: 'Land', queries: { a: 'A OF {{CELLS}}', b: 'B OF {{CELLS}}' }, cards: [{ type: 'number', query: 'a', field: 'n' }, { type: 'number', query: 'b', field: 'n' }] }],
+        }, { base: 'https://app.test/', fetchText: async () => '' });
+        const big = 'SELECT 1 AS h10 FROM (VALUES ' + Array.from({ length: 400 }, (_, i) => `(${i})`).join(', ') + ')';
+        const report = new Report({ spec, query: async () => [{ n: 1 }], pane: document.getElementById('pane') });
+        await report.start();
+        report._setCurrent({ id: 'poly:x', name: 'parcels', kind: 'area', shape: big }, 'reader');
+        await vi.waitFor(() => expect([...report.results.values()].every(e => e.rows)).toBe(true));
+        const turns = reportTurns(report);
+        const area = turns.find(t => t.prompt === 'parcels: the area');
+        expect(area.intro).toContain('SELECT 1 AS h10');
+        const land = turns.find(t => t.prompt === 'parcels: Land');
+        expect(land.steps.map(s => s.sqlQuery)).toEqual(['A OF {{SHAPE}}', 'B OF {{SHAPE}}']);
     });
 });

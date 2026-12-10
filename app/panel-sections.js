@@ -2,8 +2,9 @@
  * panel-sections.js — The sections of the layer panel, and the one rule for
  * how they sit together (SchmidtDSE/glen#559).
  *
- * The panel holds five kinds of thing: inputs (Settings), the app's report
- * (Report: its subject and cards, app/report.js), outputs (Charts),
+ * The panel holds six kinds of thing: what the app's report is about
+ * (Subject, app/report.js), inputs (Settings), the report's cards (Report),
+ * outputs (Charts),
  * the basemap and the panel's actions (Basemap), and the layer list
  * (Layers). Each is a section made here, in that fixed order whichever
  * plugin asks first, with a heading that folds it and a rule above it. A
@@ -13,6 +14,7 @@
 
 /** The sections, in the order they appear. */
 export const SECTION = {
+    SUBJECT: 'subject',
     SETTINGS: 'settings',
     REPORT: 'report',
     CHARTS: 'charts',
@@ -21,7 +23,7 @@ export const SECTION = {
     TABLE: 'table',
 };
 
-const ORDER = [SECTION.SETTINGS, SECTION.REPORT, SECTION.CHARTS, SECTION.MAP, SECTION.LAYERS, SECTION.TABLE];
+const ORDER = [SECTION.SUBJECT, SECTION.SETTINGS, SECTION.REPORT, SECTION.CHARTS, SECTION.MAP, SECTION.LAYERS, SECTION.TABLE];
 
 const FOLD_KEY = 'glen.panel.folded';
 
@@ -150,7 +152,7 @@ function place(pane, section, name) {
 /** Which sections each view shows. */
 export const VIEWS = {
     layers: [SECTION.MAP, SECTION.LAYERS],
-    report: [SECTION.SETTINGS, SECTION.REPORT, SECTION.CHARTS],
+    report: [SECTION.SUBJECT, SECTION.SETTINGS, SECTION.REPORT, SECTION.CHARTS],
     table: [SECTION.TABLE],
 };
 

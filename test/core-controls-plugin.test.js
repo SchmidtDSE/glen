@@ -282,3 +282,28 @@ describe('controls in the link (SchmidtDSE/glen#506)', () => {
         expect(location.search).toBe('?map=7/18/-77');
     });
 });
+
+describe('a menu control of several picks', () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="m"></div>'; });
+
+    it('shows a pick it refuses to drop as still checked, and closes menus with one document listener', () => {
+        const bus = new ParamBus([{ id: 'agency', token: 'AGENCY', multiple: true, control: 'menu', value: ['a'], options: ['a', 'b', 'c'] }]);
+        const add = vi.spyOn(document, 'addEventListener');
+        const panel = new ControlPanel(bus, { mount: document.getElementById('m') });
+        const box = v => [...document.querySelectorAll('[data-param-id="agency"] input[type=checkbox]')].find(cb => cb.parentElement.textContent.trim() === v);
+        // the last pick cannot be dropped: its box stays checked
+        box('a').checked = false;
+        box('a').dispatchEvent(new Event('change'));
+        expect(bus.values.agency).toEqual(['a']);
+        expect(box('a').checked).toBe(true);
+        // rebuilding the controls adds no listener of its own
+        const before = add.mock.calls.filter(c => c[0] === 'click').length;
+        panel.render(); panel.render();
+        expect(add.mock.calls.filter(c => c[0] === 'click').length).toBe(before);
+        const menu = document.querySelector('details.param-menu');
+        menu.open = true;
+        document.body.click();
+        expect(menu.open).toBe(false);
+        add.mockRestore();
+    });
+});
