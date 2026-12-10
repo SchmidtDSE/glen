@@ -90,3 +90,41 @@ export function createQuery(tools, { maxInFlight = QUERY_MAX_IN_FLIGHT, load = (
         }
     };
 }
+
+/** How long `ctx.callTool` waits for a tool to be registered, as an optional server connects in the background. */
+export const CALL_TOOL_WAIT_MS = 15000;
+
+/**
+ * `ctx.callTool`: call a tool another plugin registered, from the page
+ * rather than the chat (SchmidtDSE/glen#585), such as a tab calling the
+ * tools of an MCP server the app lists in plugins/mcp.js's `servers`. The
+ * page and the agent share the one connection, and what the page can call
+ * the agent can too. See docs/design/v5-extensions.md.
+ *
+ * An optional server connects in the background, so a tool not registered
+ * yet is waited for, up to `waitMs`. The harness's client sends a call once
+ * more after a timeout, so a tool that starts long work should be safe to
+ * call twice (hexsdm's `fit_sdm` returns the stored run for the same request).
+ *
+ * @param {Object} tools - the harness ToolRegistry
+ * @param {Object} [opts]
+ * @param {number} [opts.waitMs]
+ * @param {(ms: number) => Promise<void>} [opts.sleep] - for tests
+ * @returns {(name: string, args?: Object) => Promise<string>} the tool's
+ *   result text (parse JSON yourself); throws the tool's error
+ */
+export function createCallTool(tools, { waitMs = CALL_TOOL_WAIT_MS, sleep = (ms) => new Promise(r => setTimeout(r, ms)) } = {}) {
+    const step = 250;
+    return async function callTool(name, args = {}) {
+        if (typeof name !== 'string' || !name) throw new Error('callTool needs a tool name');
+        for (let waited = 0; !tools.tools?.get?.(name); waited += step) {
+            if (waited >= waitMs) {
+                throw new Error(`no tool "${name}" is registered: its server may be down, or not listed in plugins/mcp.js's servers`);
+            }
+            await sleep(step);
+        }
+        const res = await tools.execute(name, args ?? {});
+        if (!res?.success) throw new Error(String(res?.result ?? `${name} failed`));
+        return res.result;
+    };
+}

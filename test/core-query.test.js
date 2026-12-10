@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createQuery, queryLimit, QUERY_MAX_IN_FLIGHT } from '../core/run-query.js';
+import { createQuery, createCallTool, queryLimit, QUERY_MAX_IN_FLIGHT, CALL_TOOL_WAIT_MS } from '../core/run-query.js';
 
 /** A registry with one `query` tool whose execute the test supplies. */
 function registry(execute, properties = { sql_query: {}, format: { enum: ['markdown', 'json'] } }) {
@@ -101,5 +101,39 @@ describe('ctx.query (SchmidtDSE/glen#572)', () => {
         expect(loads).toBe(0);
         await query('SELECT 1');
         expect(loads).toBe(1);
+    });
+});
+
+describe('ctx.callTool (SchmidtDSE/glen#585)', () => {
+    const fitTool = () => ({ tools: new Map([['fit_sdm', { name: 'fit_sdm' }]]), calls: [] });
+
+    it('calls a registered tool with its arguments and gives back its text', async () => {
+        const reg = fitTool();
+        reg.execute = async (name, args) => { reg.calls.push([name, args]); return { success: true, result: '{"status":"done"}' }; };
+        const callTool = createCallTool(reg);
+        expect(JSON.parse(await callTool('fit_sdm', { occurrences: { gbif: { species: 'Lynx pardinus' } } }))).toEqual({ status: 'done' });
+        expect(reg.calls).toEqual([['fit_sdm', { occurrences: { gbif: { species: 'Lynx pardinus' } } }]]);
+        await callTool('fit_sdm');
+        expect(reg.calls[1]).toEqual(['fit_sdm', {}]);
+    });
+
+    it('throws the error the tool returns', async () => {
+        const reg = fitTool();
+        reg.execute = async () => ({ success: false, result: 'Error executing fit_sdm: too few records' });
+        await expect(createCallTool(reg)('fit_sdm', {})).rejects.toThrow('too few records');
+    });
+
+    it('waits for a tool an optional server registers late, and gives up after the wait', async () => {
+        const reg = { tools: new Map(), execute: async () => ({ success: true, result: 'ok' }) };
+        let slept = 0;
+        const sleep = async (ms) => { slept += ms; if (slept >= 1000) reg.tools.set('list_sdm_algorithms', {}); };
+        expect(await createCallTool(reg, { sleep })('list_sdm_algorithms')).toBe('ok');
+        expect(slept).toBe(1000);
+
+        let waited = 0;
+        const never = createCallTool({ tools: new Map(), execute: async () => ({}) }, { sleep: async (ms) => { waited += ms; } });
+        await expect(never('fit_sdm')).rejects.toThrow(/no tool "fit_sdm" is registered/);
+        expect(waited).toBe(CALL_TOOL_WAIT_MS);
+        await expect(never('')).rejects.toThrow('callTool needs a tool name');
     });
 });

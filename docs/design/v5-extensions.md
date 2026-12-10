@@ -46,6 +46,7 @@ A plugin's `setup(ctx, options)` gets:
 | `ctx.tools.registerLocal(tool)` | a tool for the agent | v4 |
 | `ctx.addPrompt(text)` | a static section of the system prompt | v4 |
 | `ctx.query(sql)` | rows from the app's SQL server, outside the chat | v4.13 (SchmidtDSE/glen#574) |
+| `ctx.callTool(name, args)` | the text of a tool any plugin registered, such as an MCP server's, outside the chat; waits for an optional server's tool | v5 (this note) |
 | `ctx.onReady(fn)` | run once the agent and chat exist (or with none) | v4 |
 | `ctx.cardType(name, def)` | a report card the config cannot describe | v5 |
 | `ctx.reportToken(name, fn)` | a token whose SQL is built by code | v5 |
@@ -63,15 +64,37 @@ Uploaded files reach every consumer (the chat, the report, a tab) through
 the uploads plugin and this event, so no app code reads files itself
 (SchmidtDSE/glen#585).
 
-### Open: an MCP server of the app's own
+### A service other than SQL: `ctx.callTool`
 
 App code that calls a service other than the SQL server (the SDM server's
-`fit_sdm`, say) needs an MCP client. Today the `mcp` plugin registers every
-listed server's tools for the agent, but a page cannot call them itself.
-Proposed: `ctx.callTool(name, args)`, which calls a tool any listed server
-registered, as `ctx.query` does for `query`. A tab and the agent then share
-one connection, and the app lists the server once, in the `mcp` plugin's
-`servers`.
+`fit_sdm`, say) calls the tool through the registry, as `ctx.query` does for
+`query`: the app lists the server once, in the `mcp` plugin's `servers`, and
+a tab and the agent share one connection, its token and its worker. What the
+page can call, the agent can too, which suits glen: a reader can fit a model
+from the tab and then ask the chat about it.
+
+Considered and not taken:
+
+- **A client of the plugin's own (`ctx.mcpClient(url)`).** The URL is then
+  given twice, the connection and its token handled twice, and the agent
+  does not see what the tab calls. It wins only for a server the agent must
+  never see, which no app has asked for.
+- **Nothing in core,** each plugin importing the harness's MCP client. Every
+  plugin solves the same problem again, and glen loads harness code in more
+  than one place.
+
+What follows from it:
+
+- A server's `include` and `exclude` filters hide a tool from the page as
+  well as the agent. A tool for the page only would need a flag in the
+  registry; none is needed yet.
+- An optional server connects in the background, so `callTool` waits up to
+  15 seconds for a tool to be registered, then fails naming it.
+- It returns the tool's text and throws its error; callers parse JSON.
+- The harness's client sends a call once more after a timeout, so a tool
+  that starts long work should be safe to call twice. hexsdm's `fit_sdm`
+  returns the stored run for the same request, and long fits poll
+  `get_sdm_result`.
 
 ## Where the SDM tab falls
 
@@ -81,7 +104,8 @@ So it is a glen plugin, `core/plugins/sdm.js`, with nothing of global-30x30's
 in it:
 
 - it calls hexsdm's tools (`list_sdm_algorithms`, `list_covariate_layers`,
-  `fit_sdm`, `get_sdm_result`) through `ctx.callTool`;
+  `fit_sdm`, `get_sdm_result`) through `ctx.callTool`, so the app lists the
+  SDM server in the `mcp` plugin's `servers`;
 - the datasets it reads for the record preview, the IUCN comparison and the
   protected share (GBIF and IUCN indexes, WDPA hex) are options the app
   gives, and each comparison is left out when its option is;
