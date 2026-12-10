@@ -55,6 +55,7 @@ export class Report {
         this.lists = new Map();
         this.found = new Map();       // kind → Map(id → row): subjects a search or lookup found
         this._searchSeq = 0;
+        this._picks = 0;              // bumped by every choice, so a late server answer cannot undo a newer one
         this.shapeSources = {};       // { draw?: () => void, upload?: () => void }, from core/report.js
         this._shapeRun = 0;
         this._shapeFilterFns = [];    // (layerId, MapLibre filter | null), for the upload's layer on the map
@@ -183,6 +184,7 @@ export class Report {
 
     /** choose() for a subject no list holds: by id, then by name, from the server. */
     _remoteChoose(kinds, text, source) {
+        const pick = this._picks;
         const promise = (async () => {
             for (const k of kinds) {
                 const row = await this.lookupKind(k.id, text).catch(() => null);
@@ -191,6 +193,8 @@ export class Report {
             const rows = (await Promise.all(kinds.map(k => this.searchKind(k.id, text).catch(() => [])))).flat();
             return findSubject(rows, text);
         })().then(found => {
+            // the reader chose something else while the server answered
+            if (pick !== this._picks) return { ...found, row: null, superseded: true };
             if (found.row) {
                 if (found.row.kind !== this.kind) this._selectKind(found.row.kind);
                 this._setCurrent(found.row, source);
@@ -595,6 +599,7 @@ export class Report {
      * @returns {{row: Object|null, matches: Object[], pending?: boolean}}
      */
     choose(text, { source = 'reader', kind = null } = {}) {
+        this._picks++;
         const subj = this.spec.subject;
         if (!subj) return { row: null, matches: [] };
         if (!this._started) {
@@ -873,6 +878,7 @@ export class Report {
     }
 
     _setCurrent(row, source) {
+        this._picks++;
         // the same area drawn after it was uploaded keeps its cells but takes its new name
         const c = this.current;
         if (c && c.kind === row.kind && c.id === row.id && c.name === row.name && c.shape_groups === row.shape_groups) return;
@@ -990,7 +996,7 @@ export class Report {
                 for (const q of Object.values(sec.queries)) this._run(sec, q);
                 this._renderSection(sec);
             }
-        }, { rootMargin: '100% 0px' });
+        }, { root: scrollParent(this.pane), rootMargin: '100% 0px' });
         for (const sec of lazy) this._io.observe(this.groups.get(sec.id).group);
     }
 
@@ -1454,6 +1460,16 @@ export class Report {
             }
         }
     }
+}
+
+/** The nearest ancestor that scrolls, so a lazy section starts loading a screen before it is in view; null for the page. */
+function scrollParent(el) {
+    const win = el?.ownerDocument?.defaultView;
+    for (let e = el?.parentElement; e && win; e = e.parentElement) {
+        const y = win.getComputedStyle(e).overflowY;
+        if (y === 'auto' || y === 'scroll') return e;
+    }
+    return null;
 }
 
 function cardMessage(data, subject) {

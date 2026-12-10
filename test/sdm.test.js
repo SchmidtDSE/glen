@@ -184,6 +184,38 @@ describe('the SDM plugin', () => {
         expect(pane.querySelector('.sdm-status').hasAttribute('aria-busy')).toBe(false);
     });
 
+    it('names a fit after what was fitted, though the reader chose another species meanwhile', async () => {
+        let release;
+        const held = new Promise(r => { release = r; });
+        const base = ctx.callTool;
+        ctx.callTool = vi.fn(async (name, args) => (name === 'get_sdm_result' ? (await held, base(name, args)) : base(name, args)));
+        ctx.query = vi.fn(async () => []);
+        await sdmPlugin.setup(ctx, { gbif: GBIF }, { win });
+        await ctx.sdm.ready;
+        const tab = ctx.sdm.tab;
+        tab.chooseSpecies({ name: 'Lynx pardinus' });
+        const fitting = tab.fit();
+        tab.chooseSpecies({ name: 'Panthera onca' });
+        release();
+        await fitting;
+        expect(document.querySelector('.sdm-card h3').textContent).toBe('Lynx pardinus');
+    });
+
+    it('offers only uploads for land species when the app gives OBIS and no GBIF, and skips a GBIF link', async () => {
+        win.location.search = `?${SDM_LINK_KEY}=${encodeURIComponent(JSON.stringify({ occurrences: { gbif: { species: 'Lynx pardinus' } }, algorithms: ['rf'], covariates: ['elevation'] }))}`;
+        win.location.href = `https://app.test/${win.location.search}`;
+        await sdmPlugin.setup(ctx, { obis: { hex: 's3://obis' } }, { win });
+        await ctx.sdm.ready;
+        expect(calls.some(c => c[0] === 'fit_sdm')).toBe(false);
+        const tab = ctx.sdm.tab;
+        expect(tab.state.source).toBe('upload');
+        tab.setRealm('marine');
+        tab.setSource('obis');
+        expect(tab.state.source).toBe('obis');
+        tab.setRealm('land');
+        expect(tab.state.source).toBe('upload');
+    });
+
     it('says so when the server cannot be reached', async () => {
         ctx.callTool = vi.fn(async () => { throw new Error('no tool "list_sdm_algorithms" is registered'); });
         await sdmPlugin.setup(ctx, { gbif: GBIF }, { win });

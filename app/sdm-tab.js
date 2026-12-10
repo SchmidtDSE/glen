@@ -37,6 +37,7 @@ const esc = escapeHtml;
  * @property {() => string} serverUrl - the SDM server's address, for the code to refit
  * @property {(spec: string|null) => void} setLink - keeps a request in the page's link
  * @property {() => void} [openUpload] - opens the uploads plugin's file picker
+ * @property {() => boolean} [canUpload] - whether the page has the uploads plugin
  * @property {() => void} [news] - marks the tab while it is closed
  * @property {(url: string) => Promise<Object>} [fetchJson]
  */
@@ -59,6 +60,8 @@ export class SdmTab {
         };
         this.seq = { search: 0, preview: 0, iucn: 0 };
         this._build();
+        // a box from a link holds until the reader moves the map
+        env.map?.on?.('moveend', e => { if (e?.originalEvent) this.state._bbox = null; });
     }
 
     $(sel) { return this.pane.querySelector(sel); }
@@ -196,7 +199,7 @@ export class SdmTab {
         const seg = this.$('.sdm-domain');
         seg.innerHTML = DOMAIN_TYPES.filter(d => !marine || ['buffer', 'bbox'].includes(d.id))
             .map(d => `<button role="radio" aria-checked="${s.domain === d.id}" data-d="${d.id}">${d.label}</button>`).join('');
-        seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { s.domain = b.dataset.d; this._renderDomain(); }));
+        seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { s.domain = b.dataset.d; s._bbox = null; this._renderDomain(); }));
         const opts = this.$('.sdm-domain-opts');
         if (s.domain === 'buffer') {
             opts.innerHTML = `<label>Buffer <input class="sdm-buffer" type="number" min="10" max="2000" step="10" value="${Number(s._buffer) || 100}"> km around the occupied cells</label>`;
@@ -249,7 +252,8 @@ export class SdmTab {
             : 'Scientific or common name, e.g. Lynx pardinus or Iberian lynx';
         this._renderCovariates();
         this._renderDomain();
-        if (s.source !== 'upload') this.setSource(marine ? 'obis' : 'gbif');
+        // an app may offer OBIS and no GBIF: land species then come only from uploads
+        if (s.source !== 'upload') this.setSource(marine ? 'obis' : (this.o.gbif ? 'gbif' : 'upload'));
     }
 
     // ── Occurrences: a species, or uploaded points ───────────────────────
@@ -427,7 +431,7 @@ export class SdmTab {
         const box = this.$('[data-panel="upload"]');
         const s = this.state;
         const rec = s.uploadRec;
-        const open = this.env.openUpload ? '<button type="button" class="sdm-upload-btn">Upload GeoJSON</button>' : '';
+        const open = this.env.openUpload && (this.env.canUpload?.() ?? true) ? '<button type="button" class="sdm-upload-btn">Upload GeoJSON</button>' : '';
         if (!rec) {
             box.innerHTML = `${open}<div class="sdm-help">A GeoJSON file of points, in longitude and latitude, up to 50,000. A column such as <code>presence</code> with 0 marks a true absence.</div>`;
         } else {
@@ -514,11 +518,12 @@ export class SdmTab {
         });
     }
 
-    /** Put a request from a link back into the settings. */
+    /** Put a request from a link back into the settings; false when this app cannot fit it. */
     applySpec(spec) {
         const s = this.state;
-        if (spec.realm === 'marine' && this.o.obis) this.setRealm('marine');
         const src = spec.occurrences?.obis ? 'obis' : 'gbif';
+        if (!this.o[src]) return false;
+        if (spec.realm === 'marine') this.setRealm('marine');
         this.setSource(src);
         const g = spec.occurrences?.[src] || {};
         if (g.max_uncertainty_m) this.$('.sdm-max-unc').value = g.max_uncertainty_m;
@@ -544,6 +549,7 @@ export class SdmTab {
         if (spec.project_to) this.$('.sdm-scenario').value = spec.project_to;
         if (spec.allow_offshore || spec.allow_onshore) this.$('.sdm-allow-off').checked = true;
         this._updateRun();
+        return true;
     }
 
     _updateRun() {
@@ -568,6 +574,8 @@ export class SdmTab {
         this.env.setLink(linkSpec(spec));
         s.running = true;
         this._updateRun();
+        // what this fit is of, as chosen now: the reader may pick another species while it runs
+        const of = { label: this._label(), source: this._sourceLabel(), base: this._baseLabel(), iucn: s.iucn, records: this._searchSource() };
         const status = this.$('.sdm-status');
         status.setAttribute('aria-busy', 'true');
         const t0 = Date.now();
@@ -586,14 +594,14 @@ export class SdmTab {
             this._showLayers(r.artifacts.map_layers);
             const bb = r.domain?.bbox;
             if (bb && this.env.map) this.env.map.fitBounds([[bb[0], bb[1]], [bb[2], bb[3]]], { padding: 30 });
-            this._renderResults(spec, r);
+            this._renderResults(spec, r, of);
             this.env.news?.();
             if (this.o.protected_areas?.length) {
                 this.env.query(protectedShareSql(this.o.protected_areas, r))
                     .then(rows => this._renderProtected({ rows }), err => this._renderProtected({ error: err.message }));
             }
-            if (s.iucn) {
-                this.env.query(iucnAgreementSql(this.o.iucn, r, s.iucn.id_no))
+            if (of.iucn) {
+                this.env.query(iucnAgreementSql(this.o.iucn, r, of.iucn.id_no))
                     .then(([row]) => this._renderIucn(row), err => this._renderIucn({ error: err.message }));
             }
             return r;
@@ -672,7 +680,7 @@ export class SdmTab {
         return this.state.realm === 'marine' ? '2010s ocean conditions' : '1981–2010 climate';
     }
 
-    _renderResults(spec, r) {
+    _renderResults(spec, r, of) {
         const s = this.state;
         const cv = r.cv_metrics || {};
         const final = r.final_model;
@@ -687,20 +695,20 @@ export class SdmTab {
         const out = this.$('.sdm-out');
         out.innerHTML = `
             <div class="sdm-card">
-                <h3><i>${esc(this._label())}</i></h3>
-                <p class="sdm-blurb">${esc(final)} model at H3 resolution ${Number(r.resolution)}, ${fmt(r.occurrences?.presence_cells_at_res, 'int')} presence cells from ${fmt(r.occurrences?.records, 'int')} ${esc(this._sourceLabel())}.</p>
+                <h3><i>${esc(of.label)}</i></h3>
+                <p class="sdm-blurb">${esc(final)} model at H3 resolution ${Number(r.resolution)}, ${fmt(r.occurrences?.presence_cells_at_res, 'int')} presence cells from ${fmt(r.occurrences?.records, 'int')} ${esc(of.source)}.</p>
                 <div class="sdm-map-row">
                     ${a.map_layers_future ? `<span>Climate</span>
-                        <button type="button" class="sdm-view-btn" data-view="current" aria-pressed="true">${esc(this._baseLabel())}</button>
+                        <button type="button" class="sdm-view-btn" data-view="current" aria-pressed="true">${esc(of.base)}</button>
                         <button type="button" class="sdm-view-btn" data-view="future" aria-pressed="false">${esc(scenarioLabel(proj?.scenario || ''))}</button>` : ''}
                     <span>Show</span>${toggle('suit', 'Suitability', '#21918c')}${toggle('range', 'Range', RANGE_COLOR)}
-                    ${this._searchSource() ? toggle('occ', 'Records', OCC_COLOR) : ''}${s.iucn ? toggle('iucn', 'IUCN range', IUCN_COLOR) : ''}
+                    ${of.records ? toggle('occ', 'Records', OCC_COLOR) : ''}${of.iucn ? toggle('iucn', 'IUCN range', IUCN_COLOR) : ''}
                 </div>
                 <div class="sdm-legend"><span>Suitability</span><span class="sdm-ramp">${VIRIDIS.map(c => `<i style="background:${c}"></i>`).join('')}</span><span>0 low – 1 high</span>
                     <span class="sdm-swatch" style="background:${RANGE_COLOR}"></span><span>Modelled range (threshold ${fmt(r.threshold?.value, 'num2')})</span></div>
                 <div class="sdm-tiles">
                     ${tile('Cross-validated AUC', fmt(cv[final]?.auc, 'num2'), 'presences vs background')}
-                    ${tile('Suitable area', `${fmt(r.suitable_area_km2, 'compact')} km²`, esc(this._baseLabel()))}
+                    ${tile('Suitable area', `${fmt(r.suitable_area_km2, 'compact')} km²`, esc(of.base))}
                     ${this.o.protected_areas?.length ? tile(esc(this.o.protected_label || 'In protected areas'), '<span class="sdm-pa-current sdm-skeleton">00%</span>', 'share of the modelled range') : ''}
                 </div>
                 ${proj ? `<div class="sdm-tiles">
@@ -708,7 +716,7 @@ export class SdmTab {
                     ${tile('Gained / lost', `+${fmt(proj.gained_km2, 'compact')} / −${fmt(proj.lost_km2, 'compact')}`, 'km² of range')}
                     ${this.o.protected_areas?.length ? tile('Future range protected', '<span class="sdm-pa-future sdm-skeleton">00%</span>', `${fmt(proj.cells_extrapolated, 'int')} cells extrapolated`) : ''}
                 </div>` : ''}
-                ${s.iucn ? `<h4>Agreement with the IUCN range (${esc(s.iucn.sci_name)})</h4>
+                ${of.iucn ? `<h4>Agreement with the IUCN range (${esc(of.iucn.sci_name)})</h4>
                 <div class="sdm-tiles">
                     ${tile('Modelled range inside the IUCN range', '<span class="sdm-iucn-a sdm-skeleton">00%</span>')}
                     ${tile('IUCN range modelled as suitable', '<span class="sdm-iucn-b sdm-skeleton">00%</span>', 'within the study area')}

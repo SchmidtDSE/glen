@@ -123,6 +123,7 @@ export function createChooseSubjectTool(report) {
             let found = report.choose(subject, { source: 'agent', kind: kind || null });
             // a kind found by search asks its server
             if (found.promise) found = await found.promise;
+            if (found.superseded) return { success: false, error: 'The reader chose another subject while this one was being found; it was not changed.' };
             const words = kind && kind !== REGION ? report.kindOf(kind).plural : s.plural;
             if (found.pending) return { success: false, error: `The list of ${words} is still loading. Try again in a moment.` };
             if (!found.row) {

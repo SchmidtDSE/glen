@@ -17,7 +17,6 @@
  * shows the period of the EXPOSURE_PERIOD control.
  */
 
-const H3_JS = 'https://unpkg.com/h3-js@4.1.0/dist/h3-js.umd.js';
 
 // IUCN Red List category names and colours (IUCN's own palette).
 const CATEGORIES = {
@@ -120,18 +119,6 @@ export function habitatCellsSql(paths, id, presence) {
         SELECT h3_h3_to_string(c) AS c, least(1, k / h3_cell_area(c, 'km^2')) AS f FROM disp`;
 }
 
-let h3Promise = null;
-function loadH3() {
-    if (globalThis.h3) return Promise.resolve(globalThis.h3);
-    h3Promise ??= new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = H3_JS;
-        s.onload = () => resolve(globalThis.h3);
-        s.onerror = () => { h3Promise = null; reject(new Error(`could not load ${H3_JS}`)); };
-        document.head.appendChild(s);
-    });
-    return h3Promise;
-}
 
 async function wikipedia(name) {
     try {
@@ -348,7 +335,7 @@ export default {
                     for (const l of [PROTECTED, HABITAT, EXPOSURE, RECORDS]) if (mm.layers.has(`upload-${l}`)) setLayer(l, EMPTY, {});
                 }
                 showPeriod(st.period);
-                const h3 = await loadH3();
+                const h3 = await ctx.loadH3();
                 for (const [name, make] of Object.entries(layers)) {
                     const key = `${sk}|${keyOf[name](st)}`;
                     if (drawn.get(name) === key) continue;

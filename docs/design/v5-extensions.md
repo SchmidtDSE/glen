@@ -51,6 +51,7 @@ A plugin's `setup(ctx, options)` gets:
 | `ctx.cardType(name, def)` | a report card the config cannot describe | v5 |
 | `ctx.reportToken(name, fn)` | a token whose SQL is built by code | v5 |
 | `ctx.addTab(name, label)` | a sidebar tab of the plugin's own, before Chat; returns its pane | v5 (this note) |
+| `ctx.loadH3()` | h3-js, the page's one SRI-pinned copy, so app code draws H3 cells without loading its own | v5 (this note) |
 | `ctx.noteTabNews(name)` | a dot on that tab while it is closed | v5 (this note) |
 
 And on `window`, from the plugins that make them:

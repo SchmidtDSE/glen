@@ -1151,6 +1151,12 @@ describe('a kind found by search, too large to list (SchmidtDSE/glen#585)', () =
         expect(await tool.execute({ subject: 'bobcat' })).toMatchObject({ success: false, error: expect.stringMatching(/No .* matches "bobcat"/) });
         expect(await tool.execute({ subject: 'Lynx lynx' })).toMatchObject({ success: true });
         expect(report.current.id).toBe('12519');
+        // a server answer that comes back after the reader chose another subject changes nothing
+        const late = report.choose('bobcat lynx');
+        report.choose('Lynx pardinus');
+        expect(report.current.id).toBe('12520');
+        expect(await late.promise).toMatchObject({ row: null, superseded: true });
+        expect(report.current.id).toBe('12520');
     });
 });
 

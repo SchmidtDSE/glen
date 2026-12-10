@@ -271,6 +271,8 @@ async function boot(extraPlugins, progress, given = {}) {
          * is taken or the page has no sidebar; noteTabNews(name) marks it.
          */
         addTab: (name, label) => sidebarHooks.tabs?.addTab(name, label) ?? null,
+        /** h3-js, the page's one copy, loaded with SRI on first use (app/h3-grid.js). */
+        loadH3: () => import('../app/h3-grid.js').then(m => m.loadH3()),
         noteTabNews: (name) => sidebarHooks.tabs?.noteNews(name),
         agent: null,
         ui: null,

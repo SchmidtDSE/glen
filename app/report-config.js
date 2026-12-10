@@ -314,15 +314,6 @@ export function subjectTokens(row, cells) {
 }
 
 /**
- * Find a subject in its list by id, then by name (case ignored), then by a
- * part of its name when only one name has it.
- *
- * @param {Object[]} rows - the list rows, each with `id` and `name`
- * @param {string} text
- * @returns {{row: Object|null, matches: Object[]}} the row, or the candidates
- *   when the text names several (up to 8) or none
- */
-/**
  * What a reader typed, as `{{QUERY}}` in a kind's search query: letters,
  * digits, spaces and . ' - only, at most 80 characters, with quotes doubled
  * for use inside an SQL string ('%{{QUERY}}%').
@@ -336,6 +327,15 @@ export function lookupId(id) {
     return String(id ?? '').trim().slice(0, 120).replace(/'/g, "''");
 }
 
+/**
+ * Find a subject in its list by id, then by name (case ignored), then by a
+ * part of its name when only one name has it.
+ *
+ * @param {Object[]} rows - the list rows, each with `id` and `name`
+ * @param {string} text
+ * @returns {{row: Object|null, matches: Object[]}} the row, or the candidates
+ *   when the text names several (up to 8) or none
+ */
 export function findSubject(rows, text) {
     const t = String(text ?? '').trim();
     if (!t) return { row: null, matches: [] };

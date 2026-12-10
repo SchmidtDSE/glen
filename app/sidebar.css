@@ -440,6 +440,7 @@ body.sidebar-mode.sidebar-collapsed #sidebar-show-btn {
 
     /* At peek there is nothing to show but the handle and the tabs. */
     body.sheet-mode[data-sheet-detent="peek"] #sidebar-layers-pane,
+    body.sheet-mode[data-sheet-detent="peek"] .sidebar-tab-pane,
     body.sheet-mode[data-sheet-detent="peek"] #chat-messages,
     body.sheet-mode[data-sheet-detent="peek"] #chat-input-container,
     body.sheet-mode[data-sheet-detent="peek"] #sidebar-footer {

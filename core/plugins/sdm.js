@@ -69,7 +69,9 @@ export default {
             // the address the code to refit sends to: the app's, or the server the tool came from
             serverUrl: () => o.server_url || ctx.tools?.tools?.get?.('fit_sdm')?.mcpClient?.serverUrl || '',
             setLink: (spec) => updateLink({ [SDM_LINK_KEY]: spec }, win),
-            openUpload: ctx.uploads?.open ? () => ctx.uploads.open() : null,
+            // looked up when used: the uploads plugin may be listed after this one
+            canUpload: () => Boolean(ctx.uploads?.open),
+            openUpload: () => ctx.uploads?.open?.(),
             news: () => ctx.noteTabNews?.('sdm'),
         });
         win?.addEventListener?.('geojson-read', (e) => tab.setUpload(e.detail));
@@ -77,10 +79,7 @@ export default {
         const start = (async () => {
             await tab.loadOptions();
             const spec = parseLinkSpec(linkParams(win).get(SDM_LINK_KEY));
-            if (spec && tab.ready) {
-                tab.applySpec(spec);
-                return tab.fit();
-            }
+            if (spec && tab.ready && tab.applySpec(spec)) return tab.fit();
             return null;
         })();
         ctx.sdm = { tab, ready: start };

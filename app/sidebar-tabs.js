@@ -212,7 +212,8 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
     // Arrow keys move between tabs, as in any tab list.
     bar.addEventListener('keydown', e => {
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-        const shown = Object.values(buttons).filter(b => !b.hidden);
+        // in the bar's order: a plugin's tab sits before Chat
+        const shown = [...bar.querySelectorAll('.sidebar-tab')].filter(b => !b.hidden);
         const i = shown.findIndex(b => b.dataset.tab === active);
         const next = shown[(i + (e.key === 'ArrowRight' ? 1 : shown.length - 1)) % shown.length];
         if (!next) return;

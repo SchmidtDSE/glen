@@ -143,6 +143,13 @@ describe("a plugin's own tab (SchmidtDSE/glen#585)", () => {
         // a second plugin's pane follows the first
         const other = tabs.addTab('other', 'Other');
         expect(sdm.nextElementSibling).toBe(other);
+        // arrow keys follow the bar: Layers, SDM, Other, Chat
+        tabs.setTab('layers');
+        const key = k => document.getElementById('sidebar-tabs').dispatchEvent(new KeyboardEvent('keydown', { key: k }));
+        key('ArrowRight');
+        expect(tabs.active).toBe('sdm');
+        key('ArrowRight'); key('ArrowRight');
+        expect(tabs.active).toBe('chat');
     });
 
     it('gets a dot for news while closed, a spinner while busy, and opens again for a visitor who left it open', async () => {
