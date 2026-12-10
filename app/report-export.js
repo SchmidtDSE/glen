@@ -116,6 +116,8 @@ export function reportTurns(report, { table = null, now = new Date(), opening = 
     for (const section of report.spec.sections) {
         const cards = report.cardsOf ? report.cardsOf(section) : section.cards;
         if (!cards.length) continue;
+        // a section that loads in view and has not been scrolled to is left out, as one still running is
+        if (report.waiting?.(section)) continue;
         const steps = [];
         let loading = false;
         const used = [...new Set(cards.map(c => c.query).filter(Boolean))];

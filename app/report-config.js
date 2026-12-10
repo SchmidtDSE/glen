@@ -239,6 +239,8 @@ async function loadSection(spec, base, fetchText) {
         when: spec.when || null,
         // with report.section_menu, false keeps the section out of the menu and always shown
         in_menu: spec.in_menu !== false,
+        // true: its queries wait until it comes into view; report.lazy sets it for every section
+        lazy: typeof spec.lazy === 'boolean' ? spec.lazy : null,
         queries,
         cards,
     };

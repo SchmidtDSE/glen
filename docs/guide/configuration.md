@@ -849,6 +849,8 @@ Number cards in a section sit together in a row of tiles. `method` folds under t
 
 With `"report": { "section_menu": true }` (or `{ "label": "Themes" }` to name it), the Report tab offers a chip per section above the report, as glen-charts' explorer offers its themes. All are on at first; a section the reader turns off is hidden, runs no queries and is left out of the saved report and of what the agent is told, and the link keeps the sections on show (`?sections=habitat,water`, or `none`). A section with `"in_menu": false` stays out of the menu and is always shown, as an overview would be. A section's `peers` query that no card reads, the Table tab's, runs whichever sections are on show.
 
+With `"report": { "lazy": true }`, a section runs its queries only when it comes within a screen of the view, and each new subject starts over, so only the sections in view run at once ([#585](https://github.com/SchmidtDSE/glen/issues/585)). A report whose lower sections are slow, such as a species' habitat and climate over a continent-wide range, then answers the first sections in seconds. A section's own `"lazy": false` (or `true`) overrides the report's. A section not yet in view says it loads when scrolled to, is left out of the saved report, and is listed to the agent as not loaded; peers queries run regardless, for the Table tab.
+
 ### Table
 
 ```json

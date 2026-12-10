@@ -71,10 +71,13 @@ export class Report {
         this._custom = new Map();   // a custom card's figure → its loaded data
         this._runs = new Map();     // SQL → its rows' promise, shared by every query the report runs
         this.off = new Set();       // sections the reader turned off in the section menu
+        this._seen = new Set();     // lazy sections that came into view for this subject
+        this._io = null;            // watches lazy sections come into view
         this._sectionListeners = new Set();
         this.doc = pane.ownerDocument;
         this._addCardCss();
         this._build(title || 'Report');
+        this._watchSections();
         params?.subscribe?.((changed) => {
             this._onTokens(changed);
             // a control's value may show or hide sections and cards
@@ -375,8 +378,8 @@ export class Report {
             body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(data, this.spec.subject))}</p>`;
             return;
         }
-        if (!this.current) {
-            body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage({ state: 'none' }, this.spec.subject))}</p>`;
+        if (!this.current || this.waiting(section)) {
+            body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage({ state: this.current ? 'waiting' : 'none' }, this.spec.subject))}</p>`;
             return;
         }
         // an upload broken down another way keeps its id, so its breakdown is part of the key
@@ -881,6 +884,7 @@ export class Report {
         }
         this.current = row;
         this._showSubject();
+        this._rewatchSections();
         this._runAll();
         this._renderAll();
         if (source !== 'start') noteViewNews(this.pane, 'report');
@@ -944,9 +948,63 @@ export class Report {
                     }
                 }
             }
+            if (this.waiting(section)) {
+                out.sections.push({ id: section.id, label: section.label, not_loaded: true, values: [] });
+                continue;
+            }
             out.sections.push({ id: section.id, label: section.label, ...(loading && { loading: true }), values });
         }
         return out;
+    }
+
+    // ── Sections that load when they come into view ────────────────────
+
+    /** Whether a section waits to be seen before it runs (`lazy`, or `report.lazy`). */
+    isLazy(section) {
+        return Boolean(section.lazy ?? this.spec.report?.lazy);
+    }
+
+    /** Whether a lazy section has not come into view yet, so its queries have not run. */
+    waiting(section) {
+        return Boolean(this._io) && this.isLazy(section) && !this._seen.has(section.id);
+    }
+
+    /** Run lazy sections now, seen or not: for the saved report, say. */
+    loadSections(ids = this.spec.sections.map(s => s.id)) {
+        for (const id of [].concat(ids)) this._seen.add(String(id));
+        this._runAll();
+        this._renderAll();
+    }
+
+    /** Watch the lazy sections, so each runs as it comes within a screen of the view. */
+    _watchSections() {
+        const win = this.doc.defaultView;
+        const lazy = this.spec.sections.filter(sec => this.isLazy(sec) && this.groups?.get(sec.id));
+        if (!lazy.length || typeof win?.IntersectionObserver !== 'function') return;
+        this._io = new win.IntersectionObserver((entries) => {
+            const seen = entries.filter(e => e.isIntersecting).map(e => e.target.dataset.group).filter(id => id && !this._seen.has(id));
+            if (!seen.length) return;
+            for (const id of seen) this._seen.add(id);
+            for (const id of seen) {
+                const sec = this.spec.sections.find(x => x.id === id);
+                for (const q of Object.values(sec.queries)) this._run(sec, q);
+                this._renderSection(sec);
+            }
+        }, { rootMargin: '100% 0px' });
+        for (const sec of lazy) this._io.observe(this.groups.get(sec.id).group);
+    }
+
+    /** A new subject: lazy sections wait again, and those in view run at once. */
+    _rewatchSections() {
+        if (!this._io) return;
+        this._seen.clear();
+        for (const sec of this.spec.sections) {
+            const g = this.isLazy(sec) && this.groups.get(sec.id)?.group;
+            if (!g) continue;
+            // observing again reports whether it is in view now
+            this._io.unobserve(g);
+            this._io.observe(g);
+        }
     }
 
     // ── Queries ────────────────────────────────────────────────────────
@@ -965,6 +1023,11 @@ export class Report {
         // the Table tab ranks every subject whichever sections are on show
         if (!this.applies(section, { menu: readers.length > 0 })) return;
         if (readers.length && !readers.some(c => this.applies(c))) return;
+        // the Table tab ranks with a peers query whether or not its section is in view
+        if (this.waiting(section) && !q.peers) {
+            this.results.delete(key);
+            return;
+        }
         this._runRefs(section, q, readers);
         if (this.needsSubject(q) && !this.current) {
             this.results.delete(key);
@@ -1007,6 +1070,7 @@ export class Report {
      * all, error }. A peers query's rows are filtered to the subject.
      */
     _cardData(section, q) {
+        if (this.waiting(section) && !q.peers) return { state: 'waiting' };
         const entry = this.results.get(`${section.id}/${q.name}`);
         if (!entry) return { state: 'none' };
         if (entry.error) return { state: 'error', error: entry.error };
@@ -1394,6 +1458,7 @@ export class Report {
 
 function cardMessage(data, subject) {
     if (data.state === 'loading') return 'Loading…';
+    if (data.state === 'waiting') return 'Loads when you scroll to it.';
     if (data.state === 'error') return `This did not load: ${data.error}`;
     return subject ? `Choose ${article(subject.label)} ${subject.label} to see this.` : '';
 }

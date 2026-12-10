@@ -200,6 +200,7 @@
   },
   "report": {
     "section_menu": true,
+    "lazy": true,
     "title": "{subject}"
   },
   "sections": [

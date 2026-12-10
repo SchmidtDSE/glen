@@ -1165,3 +1165,68 @@ describe('tokens the controls and the config both define', () => {
         warn.mockRestore();
     });
 });
+
+describe('sections that load when they come into view', () => {
+    let pane, io;
+    // a stand-in IntersectionObserver: the test says which sections are in view
+    class FakeIO {
+        constructor(cb) { this.cb = cb; this.targets = new Set(); io = this; }
+        observe(el) { this.targets.add(el); }
+        unobserve(el) { this.targets.delete(el); }
+        show(...ids) { this.cb([...this.targets].map(t => ({ target: t, isIntersecting: ids.includes(t.dataset.group) }))); }
+    }
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+        window.IntersectionObserver = FakeIO;
+    });
+    const config = (lazy) => ({
+        subject: { label: 'Area', list: 'LIST', cells: 'CELLS {{ID}}' },
+        report: { lazy },
+        sections: [
+            { id: 'top', lazy: false, queries: { a: 'TOP {{ID}}' }, cards: [{ type: 'number', query: 'a', field: 'n', label: 'Top' }] },
+            { id: 'deep', queries: { b: 'DEEP {{ID}}' }, cards: [{ type: 'number', query: 'b', field: 'n', label: 'Deep' }] },
+            { id: 'ranked', queries: { p: { sql: 'PEERS', peers: true } }, cards: [{ type: 'number', query: 'p', field: 'n', label: 'Peers' }] },
+        ],
+    });
+    async function make(lazy = true) {
+        const spec = await loadReport(config(lazy), { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => (sql === 'LIST' ? [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }] : sql === 'PEERS' ? [{ id: 'a', n: 7 }, { id: 'b', n: 8 }] : [{ n: 1 }]));
+        const report = new Report({ spec, query, pane });
+        await report.start();
+        return { report, sent: () => query.mock.calls.map(c => c[0]) };
+    }
+    const card = label => pane.querySelector(`[data-group="${label.toLowerCase()}"] .report-card`);
+
+    it('runs a section only once it comes into view, and again only in view for the next subject', async () => {
+        const { report, sent } = await make();
+        report.choose('a');
+        await vi.waitFor(() => expect(sent()).toContain('TOP a'));
+        expect(sent()).not.toContain('DEEP a');
+        // the Table tab's peers query runs whether or not its section is in view
+        expect(sent()).toContain('PEERS');
+        expect(card('Deep').textContent).toMatch('Loads when you scroll to it.');
+        expect(card('Deep').getAttribute('aria-busy')).not.toBe('true');
+        expect(report.describe().sections.find(s => s.id === 'deep')).toMatchObject({ not_loaded: true });
+        io.show('deep');
+        await vi.waitFor(() => expect(card('Deep').querySelector('.report-number-value')?.textContent).toBe('1'));
+        expect(sent()).toContain('DEEP a');
+        // a new subject: only what is in view now runs
+        report.choose('b');
+        io.show();
+        await vi.waitFor(() => expect(sent()).toContain('TOP b'));
+        expect(sent()).not.toContain('DEEP b');
+        report.loadSections(['deep']);
+        await vi.waitFor(() => expect(sent()).toContain('DEEP b'));
+    });
+
+    it('runs every section at once without report.lazy, or with no IntersectionObserver', async () => {
+        const off = await make(false);
+        off.report.choose('a');
+        await vi.waitFor(() => expect(off.sent()).toContain('DEEP a'));
+        delete window.IntersectionObserver;
+        const none = await make(true);
+        none.report.choose('a');
+        await vi.waitFor(() => expect(none.sent()).toContain('DEEP a'));
+    });
+});
