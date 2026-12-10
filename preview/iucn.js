@@ -3,7 +3,8 @@
  * v5's report, as a plugin the preview's iucn variant lists
  * (SchmidtDSE/glen#585): the species card, whose photo and description come
  * from web APIs rather than SQL, and the species on the map: its IUCN range,
- * the protected cells and the area of habitat in it, and its GBIF records. Everything else in the explorer is the variant's config.
+ * the protected cells, the area of habitat and the climate exposure in it,
+ * and its GBIF records. Everything else in the explorer is the variant's config.
  *
  * This is app code (docs/design/v5-extensions.md): it moves to global-30x30's
  * repository when /iucn/ runs on v5, as preview/ca-30x30.js will to ca-30x30.
@@ -11,8 +12,9 @@
  *
  * Options (from the variant's plugin entry): `paths` to the datasets, as the
  * variant's tokens give them: the IUCN index and hex, the GBIF index and hex,
- * WDPA and OECM hex, the taxonomy, the habitat map and its crosswalk, and the
- * elevation model.
+ * WDPA and OECM hex, the taxonomy, the habitat map and its crosswalk, the
+ * elevation model, and the CHELSA bioclimate folder. The exposure layer
+ * shows the period of the EXPOSURE_PERIOD control.
  */
 
 const H3_JS = 'https://unpkg.com/h3-js@4.1.0/dist/h3-js.umd.js';
@@ -34,8 +36,9 @@ const SAFE_NAME = /^[A-Z][a-z]+( [a-z][a-z-]*){1,2}$/;
 const RANGE = 'iucn-range';
 const PROTECTED = 'protected-in-range';
 const HABITAT = 'area-of-habitat';
+const EXPOSURE = 'climate-exposure';
 const RECORDS = 'gbif-records';
-const COLORS = { strict: '#e8a33d', other: '#5b8cc0', oecm: '#4db6ac', aoh: '#1b5e20' };
+const COLORS = { strict: '#e8a33d', other: '#5b8cc0', oecm: '#4db6ac', aoh: '#1b5e20', exposed: '#c62828' };
 // cells drawn: the finest H3 resolution that keeps the range under this many
 const MAX_CELLS = 25000;
 const WDPA_FILTER = "STATUS <> 'Proposed' AND DESIG_ENG <> 'UNESCO-MAB Biosphere Reserve'";
@@ -68,6 +71,31 @@ export function protectedCellsSql(paths, id, presence, oecm) {
                UNION ALL SELECT h3_cell_to_parent(h8, (SELECT r FROM dr)), 0, 0, count(*) FROM oe GROUP BY 1)
         SELECT h3_h3_to_string(c) AS c, sum(s)::INT AS s, sum(o)::INT AS o, sum(e)::INT AS e, any_value((SELECT r FROM dr)) AS res
         FROM pc GROUP BY c`;
+}
+
+export const PERIODS = ['2011-2040', '2041-2070', '2071-2100'];
+
+/**
+ * Climate exposure at the drawing resolution (after Trisos et al. 2020, as the
+ * Climate section counts it): for each period, the share of each cell's
+ * resolution-8 children whose projected mean annual temperature (median of
+ * five models) passes the warmest 1981–2010 temperature in the range.
+ */
+export function exposureCellsSql(paths, id, presence, ssp) {
+    if (!/^ssp\d{3}$/.test(ssp)) throw new Error(`no climate scenario "${ssp}"`);
+    const inRange = IN_RANGE;
+    const fut = PERIODS.map((per, i) => `SELECT ${i} AS p, h8, bio1_median AS m
+        FROM read_parquet('${paths.climate}/${ssp}-${per}/hex/h0=*/data_0.parquet', hive_partitioning = true) WHERE ${inRange}`).join(' UNION ALL ');
+    return `WITH ${rangeCtes(paths, id, presence)},
+        b AS (SELECT h8 FROM read_parquet('${paths.climate}/baseline-1981-2010/hex/h0=*/data_0.parquet', hive_partitioning = true) WHERE ${inRange}),
+        lim AS (SELECT max(bio1) AS t FROM read_parquet('${paths.climate}/baseline-1981-2010/hex/h0=*/data_0.parquet', hive_partitioning = true) WHERE ${inRange}),
+        f AS (${fut}),
+        j AS (SELECT f.* FROM f JOIN b USING (h8)),
+        disp AS (SELECT h3_cell_to_parent(h8, (SELECT r FROM dr)) AS c,
+                        ${PERIODS.map((_, i) => `coalesce(avg(CASE WHEN p = ${i} THEN (m > (SELECT t FROM lim))::INT END), 0) AS e${i}`).join(', ')}
+                 FROM j GROUP BY 1)
+        SELECT h3_h3_to_string(c) AS c, ${PERIODS.map((_, i) => `e${i}`).join(', ')} FROM disp
+        WHERE greatest(${PERIODS.map((_, i) => `e${i}`).join(', ')}) > 0`;
 }
 
 /**
@@ -190,7 +218,7 @@ export default {
                     }
                 }
                 // the range at the bottom, then the habitat, the protected cells and the records on top
-                for (const l of [RANGE, HABITAT, PROTECTED, RECORDS]) {
+                for (const l of [RANGE, HABITAT, PROTECTED, EXPOSURE, RECORDS]) {
                     for (const x of [`upload-${l}`, `upload-${l}-outline`]) if (ml.getLayer(x)) ml.moveLayer(x);
                 }
             };
@@ -200,6 +228,9 @@ export default {
                     presence: /^[\d, ]+$/.test(t.PRESENCE || '') ? t.PRESENCE : '1, 2, 3',
                     oecm: t.OECM === '1',
                     since: Number(t.SINCE) || 0,
+                    ssp: /^ssp\d{3}$/.test(t.SSP || '') ? t.SSP : 'ssp370',
+                    // the period the exposure layer shows; the layer holds all three
+                    period: Math.max(0, PERIODS.indexOf(t.EXPOSURE_PERIOD || '2041-2070')),
                 };
             };
             const sectionReady = id => {
@@ -260,6 +291,22 @@ export default {
                         tooltipFields: ['share of cell that is habitat'],
                     }, { fill: { 'fill-opacity': ['+', 0.1, ['*', 0.5, ['get', 'share']]] }, outline: { 'line-opacity': 0 } });
                 },
+                async [EXPOSURE](row, st, h3) {
+                    if (!sectionReady('projection') || !paths.climate) return null;
+                    const rows = await ctx.query(exposureCellsSql(paths, Number(row.id), st.presence, st.ssp));
+                    const pct = v => `${Math.round(100 * Number(v))}%`;
+                    const fc = cellPolys(h3, rows, r => ({
+                        e0: Number(r.e0), e1: Number(r.e1), e2: Number(r.e2),
+                        ...Object.fromEntries(PERIODS.map((per, i) => [`exposed ${per.replace('-', '–')}`, pct(r[`e${i}`])])),
+                    }));
+                    return () => {
+                        setLayer(EXPOSURE, fc, {
+                            displayName: 'Climate exposure', fillColor: COLORS.exposed, outlineColor: COLORS.exposed, opacity: 0.6,
+                            tooltipFields: PERIODS.map(per => `exposed ${per.replace('-', '–')}`),
+                        }, { outline: { 'line-opacity': 0 } });
+                        showPeriod(settings().period);
+                    };
+                },
                 async [RECORDS](row, st, h3) {
                     if (!SAFE_NAME.test(row.name || '') || !paths.gbif_hex) return null;
                     const name = row.name.replace(/'/g, "''");
@@ -276,7 +323,18 @@ export default {
                 },
             };
             // what each layer depends on, beyond the species
-            const keyOf = { [RANGE]: st => st.presence, [PROTECTED]: st => `${st.presence}|${st.oecm}`, [HABITAT]: st => st.presence, [RECORDS]: st => st.since };
+            const keyOf = {
+                [RANGE]: st => st.presence, [PROTECTED]: st => `${st.presence}|${st.oecm}`, [HABITAT]: st => st.presence,
+                [EXPOSURE]: st => `${st.presence}|${st.ssp}`, [RECORDS]: st => st.since,
+            };
+            // the exposure layer shows one period: the cells exposed in it, darker the more of the cell is
+            const showPeriod = (i) => {
+                const lid = `upload-${EXPOSURE}`;
+                if (!ml.getLayer(lid)) return;
+                const e = ['get', `e${i}`];
+                ml.setPaintProperty(lid, 'fill-opacity', ['+', 0.2, ['*', 0.6, e]]);
+                ml.setFilter(lid, ['>', e, 0]);
+            };
 
             const update = async () => {
                 const row = report.current;
@@ -287,8 +345,9 @@ export default {
                     // a new species: nothing of the last one stays on the map
                     subjectKey = sk;
                     drawn.clear();
-                    for (const l of [PROTECTED, HABITAT, RECORDS]) if (mm.layers.has(`upload-${l}`)) setLayer(l, EMPTY, {});
+                    for (const l of [PROTECTED, HABITAT, EXPOSURE, RECORDS]) if (mm.layers.has(`upload-${l}`)) setLayer(l, EMPTY, {});
                 }
+                showPeriod(st.period);
                 const h3 = await loadH3();
                 for (const [name, make] of Object.entries(layers)) {
                     const key = `${sk}|${keyOf[name](st)}`;

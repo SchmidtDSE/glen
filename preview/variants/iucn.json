@@ -672,6 +672,27 @@
                 "label": "Since 2015"
               }
             ]
+          },
+          {
+            "id": "exposure_period",
+            "label": "Climate exposure on the map",
+            "token": "EXPOSURE_PERIOD",
+            "control": "segmented",
+            "value": "2041-2070",
+            "options": [
+              {
+                "value": "2011-2040",
+                "label": "2011–2040"
+              },
+              {
+                "value": "2041-2070",
+                "label": "2041–2070"
+              },
+              {
+                "value": "2071-2100",
+                "label": "2071–2100"
+              }
+            ]
           }
         ]
       }
@@ -690,7 +711,8 @@
           "taxonomy": "s3://public-iucn/taxonomy/iucn-taxonomy.parquet",
           "crosswalk": "s3://public-iucn/lumbierres-habitat-2021/crosswalk.parquet",
           "habitat_map": "s3://public-iucn/lumbierres-habitat-2021/fractions/hex/h0=*/data_0.parquet",
-          "dem": "s3://public-dem/copernicus-glo90/hex/h0=*/data_0.parquet"
+          "dem": "s3://public-dem/copernicus-glo90/hex/h0=*/data_0.parquet",
+          "climate": "s3://public-bioclimate/chelsa-2-1"
         }
       }
     }
