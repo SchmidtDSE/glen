@@ -22,6 +22,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `welcome` | Welcome message: `{ "message": "...", "examples": ["...", "..."] }` |
 | `default_basemap` | Which basemap is active on load: `"natgeo"` (default), `"satellite"`, or `"plain"`. |
 | `custom_basemap` | Replace the NatGeo slot with a custom tile URL. See below. |
+| `layers_note` | A line of plain text at the top of the layer list. See [A note above the layer list](#a-note-above-the-layer-list). |
 | `auto_approve` | Start with remote tool calls auto-approved (no confirmation prompt). Default: `true`. |
 | `max_tool_calls` | Remote queries in auto-approve mode before the agent pauses at a checkpoint. Default: `15`. |
 | `max_tool_calls_manual` | Remote queries in manual mode before a checkpoint. Default: `100`. |
@@ -473,6 +474,18 @@ A monthly series dates each frame on the first of the month and is shown as `YYY
 glen core also plays a collection whose dates are STAC items, with `"frames": "items"`; see `core/README.md`.
 
 With `"frames": "list"`, the app instead lists the folder that holds the layer's COG, using an S3 ListObjectsV2 request, and reads each file's date from an 8-digit (`YYYYMMDD`) or 6-digit (`YYYYMM`) run in its name. Files without one, such as `ssta-latest.tif`, are skipped. This needs a path-style S3 URL and a bucket that allows cross-origin listing. Use it for a series that has no frame-list asset yet.
+
+## A note above the layer list
+
+`layers_note` puts one line of plain text at the top of the layer list, under the Layers heading. Use it to say what the list leaves out, as when most layers are [outside the panel](#layers-outside-the-panel):
+
+```json
+{
+  "layers_note": "Ask the chat for the complete list of layers."
+}
+```
+
+The text is shown as written, not as HTML. Leave the key out for no note.
 
 ## Collapsed groups
 

@@ -24,7 +24,7 @@ export const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
  */
 export const APP_KEYS = [
     'title', 'catalog', 'collections', 'max_collections', 'titiler_url', 'view',
-    'welcome', 'default_basemap', 'custom_basemap', 'links', 'header', 'theme',
+    'welcome', 'default_basemap', 'custom_basemap', 'layers_note', 'links', 'header', 'theme',
     'sidebar', 'geocoder', 'system_prompt', 'plugins', 'data_hosts', 's3_sources',
     'auto_approve', 'chat', 'groups',
 ];

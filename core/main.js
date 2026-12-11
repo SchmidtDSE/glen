@@ -192,6 +192,7 @@ async function boot(extraPlugins, progress, given = {}) {
         defaultBasemap: appConfig.default_basemap || 'natgeo',
         customBasemap: appConfig.custom_basemap || null,
         groupOrder: appConfig.groups,
+        layersNote: appConfig.layers_note || null,
     });
     let finished = 0;
     const loaded = (p) => p.then((v) => { progress.step(null, 0.3 + 0.25 * ++finished); return v; });
