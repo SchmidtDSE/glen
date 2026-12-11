@@ -23,7 +23,8 @@
  *   "weights": { "protection": 2, "protection.vme_share": { "weight": 0, "reverse": true } }
  *   "overall": { "label": "Overall", "note": "…" },
  *   "scope": { "section": "jurisdiction", "field": "abnj_share", "min": 0.5,
- *              "label": "High seas", "all_label": "All EBSAs", "column": "High seas share", "note": "…" },
+ *              "label": "High seas", "all_label": "All EBSAs", "column": "High seas share", "note": "…",
+ *              "default": true },              the table opens on the scope (default: every subject)
  *   "map": { "label": "Overall score", "ramp": [colours, low to high] },
  *   "open": true                       the page opens on this tab
  *   "scoring_open": false              fold "Adjust the scoring" (default: open)
@@ -66,7 +67,7 @@ export function midRank(pts) {
     return out;
 }
 
-/** The scoring the config starts from: { scope: false, sections: {id: w}, vars: {key: {w, rev}} }. */
+/** The scoring the config starts from: { scope, sections: {id: w}, vars: {key: {w, rev}} }. */
 export function defaultState(spec, data) {
     const sections = {}, vars = {};
     const given = spec.weights || {};
@@ -79,14 +80,18 @@ export function defaultState(spec, data) {
                 : { w: clampW(g?.weight ?? 1), rev: Boolean(g?.reverse) };
         }
     }
-    return { scope: false, sections, vars };
+    return { scope: Boolean(spec.scope && spec.scope.default === true), sections, vars };
 }
 
-/** Non-default settings as "scope;biodiversity=2;protection.vme_share=-1" ('' when default). */
+/**
+ * Non-default settings as "scope;biodiversity=2;protection.vme_share=-1" ('' when
+ * default). The scope is written when it differs from the config's: "scope" for
+ * the scope, "all" for every subject when the table opens on the scope.
+ */
 export function stateString(state, spec, data) {
     const d = defaultState(spec, data);
     const parts = [];
-    if (state.scope) parts.push('scope');
+    if (Boolean(state.scope) !== d.scope) parts.push(state.scope ? 'scope' : 'all');
     for (const [k, w] of Object.entries(state.sections)) if (w !== d.sections[k]) parts.push(`${k}=${w}`);
     for (const [k, v] of Object.entries(state.vars)) {
         const dv = d.vars[k] || { w: 1, rev: false };
@@ -100,6 +105,7 @@ export function parseState(str, spec, data) {
     const state = defaultState(spec, data);
     for (const part of String(str || '').split(';').filter(Boolean)) {
         if (part === 'scope') { state.scope = Boolean(spec.scope); continue; }
+        if (part === 'all') { state.scope = false; continue; }
         const [k, v] = part.split('=');
         const n = Number(v);
         if (!Number.isFinite(n)) continue;
@@ -499,7 +505,7 @@ export class PeersTable {
 
     _syncReset() {
         const b = this.scoringBody?.querySelector('.peers-reset');
-        if (b) b.disabled = !stateString(this.state, this.spec, this.data).replace(/(^|;)scope(;|$)/, '');
+        if (b) b.disabled = !stateString(this.state, this.spec, this.data).replace(/(^|;)(scope|all)(;|$)/, '');
     }
 
     /**
