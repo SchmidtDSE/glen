@@ -1356,6 +1356,12 @@ A control is written in the form of a glen-charts param: an id, a label, a token
     { "param": "agency", "property": "MNG_AGENCY", "values": "agencies" } ] }
 ```
 
+A layer's `default_filter` may use the controls' tokens too, for a filter the entries cannot write, such as a threshold ([#604](https://github.com/SchmidtDSE/glen/issues/604)). A string that is a whole token takes the token's value, a number when it reads as one, as in a subject's [boundary filter](#report-and-table). The filled-in filter joins the entries' filter, so it changes with the controls and combines with a filter the agent or the reader sets; `reset_filter` returns to it. Until the controls fill it in, or on a page without the controls plugin, the layer shows every feature:
+
+```json
+{ "id": "coastal-band-pmtiles", "default_filter": ["<=", ["get", "dist_max_km"], "{{WIDTH}}"] }
+```
+
 ### Draw tool
 
 `plugins/draw.js` lets users draw a region of interest on the map and query it through the chat agent. A pentagon button appears in the top-left map controls (below the zoom buttons). Click it to enter polygon draw mode, click on the map to place vertices, and double-click to finish. Only one polygon can exist at a time; drawing a new one replaces the previous.

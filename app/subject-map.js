@@ -13,35 +13,10 @@
  *                 and follows them (SchmidtDSE/glen#600)
  */
 
-const TOKEN = /\{\{(\w+)\}\}/g;
-const WHOLE = /^\{\{(\w+)\}\}$/;
-const NUMBER = /^-?\d+(\.\d+)?$/;
+// the report's tokens in a boundary filter: the same rules as a layer's (filter-tokens.js)
+import { expandFilter, filterUsesTokens } from './filter-tokens.js';
 
-/**
- * A boundary filter with the report's tokens put in. A string that is just
- * one token takes the token's value, as a number when it reads as one, since
- * MapLibre compares a number with a string as unequal. A token inside a
- * longer string is put in as text. Tokens it does not know stay as written.
- */
-export function expandFilter(filter, tokens = {}) {
-    if (typeof filter === 'string') {
-        const whole = filter.match(WHOLE);
-        if (whole) {
-            if (!(whole[1] in tokens)) return filter;
-            const v = String(tokens[whole[1]]).trim();
-            return NUMBER.test(v) ? Number(v) : v;
-        }
-        return filter.replace(TOKEN, (m, k) => (k in tokens ? String(tokens[k]) : m));
-    }
-    if (Array.isArray(filter)) return filter.map(x => expandFilter(x, tokens));
-    if (filter && typeof filter === 'object') return Object.fromEntries(Object.entries(filter).map(([k, v]) => [k, expandFilter(v, tokens)]));
-    return filter;
-}
-
-/** Whether a boundary filter uses any token, so it must follow them. */
-export function filterUsesTokens(filter) {
-    return JSON.stringify(filter ?? null).includes('{{');
-}
+export { expandFilter, filterUsesTokens };
 
 export const BOUNDARY_SOURCE = 'report-subjects';
 export const BOUNDARY_LAYERS = { fill: 'report-subjects-fill', line: 'report-subjects-line', selected: 'report-subjects-selected' };
