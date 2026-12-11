@@ -738,6 +738,8 @@ Choosing a subject gives every query `{{ID}}`, `{{NAME}}` and `{{CELLS}}`, and t
 }
 ```
 
+A boundary's `filter` keeps some of its tile's features, as the county layer above keeps California's. It may use the report's tokens, so the outlines follow a control: `["<=", ["get", "dist_max_km"], "{{WIDTH}}"]` draws only the bands within the width the reader sets, and redraws when it changes ([#600](https://github.com/SchmidtDSE/glen/issues/600)). A string that is a whole token takes the token's value, as a number when it reads as one.
+
 A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's id, or `region`). The link keeps `?subject=county:06037`, and the region needs no key. `choose_subject` takes a `kind`.
 
 **A kind too large to list.** A kind of tens of thousands of subjects, such as the 98,000 species with IUCN range maps, gives a `search` query in place of `list`, and a `lookup` query ([#585](https://github.com/SchmidtDSE/glen/issues/585)). As the reader types, `search` runs with what they typed as `{{QUERY}}` and its rows (`id`, `name`, an optional `label` shown beside the name, and any columns the subject's tokens need) are offered in the search box. `lookup` finds one subject by `{{ID}}`, for a link and for the agent's `choose_subject`, which also searches by name. Both values come with quotes doubled, for use inside an SQL string, and `{{QUERY}}` keeps only letters, digits, spaces and `. ' -`:

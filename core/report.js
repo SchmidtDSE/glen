@@ -201,10 +201,15 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
         const kinds = report.kinds.filter(k => k.boundary);
         if (kinds.length && ctx.map?.map) {
             ctx.map.ready.then(async () => {
-                const { addSubjectBoundary } = await import('../app/subject-map.js');
+                const { addSubjectBoundary, expandFilter, filterUsesTokens } = await import('../app/subject-map.js');
+                // a boundary filter may use the report's tokens, and follows them (SchmidtDSE/glen#600)
+                const filterOf = (k) => (k.boundary.filter ? expandFilter(k.boundary.filter, report.tokens()) : null);
+                const followers = [];
                 for (const k of kinds) {
+                    const filter = filterOf(k);
                     const o = addSubjectBoundary(ctx.map.map, k.boundary, {
                         key: k === report.kinds[0] ? null : k.id,
+                        filter,
                         onPick: (ids) => {
                             const row = smallestSubject(report.rowsOf(k.id), ids);
                             if (row) report.choose(row.id, { kind: k.id, source: 'map' });
@@ -213,6 +218,20 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
                     o.show(report.kind === k.id);
                     o.select(report.current?.kind === k.id ? report.current.id : null);
                     outlines.set(k.id, o);
+                    if (filterUsesTokens(k.boundary.filter)) followers.push({ k, o, last: JSON.stringify(filter) });
+                }
+                if (followers.length) {
+                    const refilter = () => {
+                        for (const f of followers) {
+                            const next = filterOf(f.k);
+                            const key = JSON.stringify(next);
+                            if (key === f.last) continue;
+                            f.last = key;
+                            f.o.setFilter(next);
+                        }
+                    };
+                    ctx.params?.subscribe?.(refilter);
+                    report.subscribe(refilter);
                 }
                 ctx.repaintTable?.();
             }).catch(err => console.error('[report] Subject outlines failed:', err));
