@@ -83,6 +83,13 @@
       "How many seamounts are there in the Sargasso Sea \"Ecologically or Biologically Significant Marine Area\" that was designated on the high seas?"
     ]
   },
+  "groups": [
+    "Maritime Boundaries",
+    "Ocean Governance",
+    "Designated Areas",
+    "Fishing Effort",
+    "Vessel Density (2015-2021)"
+  ],
   "collections": [
     {
       "collection_id": "gfw-fishing-effort",

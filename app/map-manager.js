@@ -19,7 +19,7 @@ import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpress
 import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue } from './legend-helpers.js';
 import { mountOverlay, SLOT } from './overlay-rail.js';
 import { ensurePanelActions } from './panel-actions.js';
-import { panelSection, panelViews, revealInPanel, SECTION } from './panel-sections.js';
+import { orderGroups, panelSection, panelViews, revealInPanel, SECTION } from './panel-sections.js';
 import { settingsList, refreshSettings, setLayerSlotResolver } from './settings-section.js';
 import { buildLayerInfo } from './layer-info.js';
 import { infoIcon } from './icons.js';
@@ -108,6 +108,8 @@ export class MapManager {
         this._maptilerKey = options.maptilerKey || '';
         this._currentBasemap = 'natgeo';
         this._globeEnabled = options.globe ?? false;
+        // The panel's group order, apart from draw order (SchmidtDSE/glen#606)
+        this._groupOrder = Array.isArray(options.groupOrder) ? options.groupOrder : [];
 
         // Build instance-level copy so customization never mutates module-level BASEMAPS
         this._basemaps = structuredClone(BASEMAPS);
@@ -2516,7 +2518,9 @@ export class MapManager {
             if (tg.members.length < 2) this._toggleGroups.delete(name);
         }
 
-        for (const [groupName, entries] of groups) {
+        // The app's `groups` orders the headings; rows keep config order
+        // within a group, and the map keeps config order for drawing (#606)
+        for (const [groupName, entries] of orderGroups([...groups], this._groupOrder)) {
             let itemContainer;
 
             if (groupName) {

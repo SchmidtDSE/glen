@@ -376,3 +376,22 @@ function showControl(el) {
     clearTimeout(el._glenHighlight);
     el._glenHighlight = setTimeout(() => el.classList.remove('just-added'), HIGHLIGHT_MS);
 }
+
+/**
+ * The layer panel's groups in the app's `groups` order (SchmidtDSE/glen#606).
+ * Groups it names come first, in its order; the rest, and the ungrouped rows
+ * (key ''), follow in config order. Draw order on the map is unchanged: it
+ * stays the config order.
+ * @param {Array<[string, *]>} entries - [group name, rows], in config order
+ * @param {string[]} [order] - group names from the app's `groups`
+ * @returns {Array<[string, *]>}
+ */
+export function orderGroups(entries, order) {
+    if (!Array.isArray(order) || !order.length) return entries;
+    const rank = new Map();
+    for (const name of order) {
+        if (typeof name === 'string' && name && !rank.has(name)) rank.set(name, rank.size);
+    }
+    const named = entries.filter(([k]) => rank.has(k)).sort((a, b) => rank.get(a[0]) - rank.get(b[0]));
+    return [...named, ...entries.filter(([k]) => !rank.has(k))];
+}
