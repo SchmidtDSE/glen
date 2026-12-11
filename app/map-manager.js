@@ -13,6 +13,7 @@
  */
 
 import { coerceFilter, fieldKind, filterFields } from './filter-types.js';
+import { filterUsesTokens } from './filter-tokens.js';
 import { numericStyleValue, numericStyleNote } from './style-numbers.js';
 import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpression, rewriteValueColumn, PALETTES, buildHeightExpression, buildFlatHeightExpression, defaultExtrusionMaxHeight, applicableScale, describeHexRange } from './hex-layer-helpers.js';
 import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue } from './legend-helpers.js';
@@ -259,7 +260,12 @@ export class MapManager {
      * Register a single layer on the map.
      */
     registerLayer(config) {
-        const { layerId, datasetId, group, groupCollapsed, sidebar, displayName, type, paint, outlinePaint, renderType, columns, tooltipFields, defaultVisible, defaultFilter, colormap, rescale, legendLabel, legendType, legendClasses, legendRange, legendGradient } = config;
+        const { layerId, datasetId, group, groupCollapsed, sidebar, displayName, type, paint, outlinePaint, renderType, columns, tooltipFields, defaultVisible, colormap, rescale, legendLabel, legendType, legendClasses, legendRange, legendGradient } = config;
+        // A default filter with the controls' tokens in it is theirs to fill in
+        // (param-filters.js, SchmidtDSE/glen#604); drawn unfilled it would hide
+        // every feature, so until then the layer shows them all.
+        const tokenFilter = filterUsesTokens(config.defaultFilter) ? config.defaultFilter : null;
+        const defaultFilter = tokenFilter ? null : config.defaultFilter;
         if (this.layers.has(layerId)) {
             console.warn(`[Map] Layer "${layerId}" is already registered; skipping the second one.`);
             return;
@@ -368,6 +374,7 @@ export class MapManager {
                 filter: defaultFilter || null,
                 defaultFilter: defaultFilter || null,
                 paramFilters: config.paramFilters || null,
+                tokenFilter,
                 // The published style's own filter, if the starting paint came from one (#440).
                 styleFilter: config.styleFilter || null,
                 defaultOutlinePaint: outlinePaint || DEFAULT_OUTLINE,
@@ -468,6 +475,7 @@ export class MapManager {
             filter: defaultFilter || null,
             defaultFilter: defaultFilter || null,
             paramFilters: config.paramFilters || null,
+            tokenFilter,
             // The published style's own filter, if the starting paint came from one (#440).
             styleFilter: config.styleFilter || null,
             defaultOutlinePaint: outlinePaint || DEFAULT_OUTLINE,

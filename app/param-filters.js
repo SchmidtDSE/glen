@@ -14,9 +14,19 @@
  * not apply (`when`), where its `any` option is chosen, or where a chosen option
  * has no `values` field, so an "All" option shows every feature. Entries that
  * apply are combined. The properties must be in the tiles.
+ *
+ * A layer's default_filter may also use the controls' tokens, for a filter
+ * the entries cannot write, such as a threshold (SchmidtDSE/glen#604):
+ *
+ *   "default_filter": ["<=", ["get", "dist_max_km"], "{{WIDTH}}"]
+ *
+ * It is filled in with the controls' values (filter-tokens.js) and joins the
+ * entries' filter, so it changes with the controls and combines with a filter
+ * the agent or reader sets.
  */
 
 import { optionValue, matchesWhen } from './params.js';
+import { expandFilter } from './filter-tokens.js';
 
 /**
  * The MapLibre filter the controls give a layer, or null for every feature.
@@ -60,8 +70,14 @@ export function paramFilterExpr(entries, params, values) {
  */
 export function bindParamFilters(map, bus) {
     const apply = () => {
+        const tokens = bus.tokens?.() || {};
         for (const [id, state] of map.layers || []) {
-            if (state.paramFilters) map.applyParamFilter(id, paramFilterExpr(state.paramFilters, bus.params, bus.values));
+            if (!state.paramFilters && !state.tokenFilter) continue;
+            const parts = [
+                state.paramFilters ? paramFilterExpr(state.paramFilters, bus.params, bus.values) : null,
+                state.tokenFilter ? expandFilter(state.tokenFilter, tokens) : null,
+            ].filter(Boolean);
+            map.applyParamFilter(id, parts.length > 1 ? ['all', ...parts] : (parts[0] || null));
         }
     };
     apply();

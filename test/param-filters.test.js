@@ -58,3 +58,28 @@ describe('param_filters', () => {
         expect(map.applyParamFilter).toHaveBeenLastCalledWith('cpad', ['in', ['get', 'MNG_AG_LEV'], ['literal', ['Federal']]]);
     });
 });
+
+describe('a layer\'s default_filter with the controls\' tokens (SchmidtDSE/glen#604)', () => {
+    const width = { id: 'width', token: 'WIDTH', default: '10', options: ['5', '10', '50'] };
+
+    it('is filled in with the controls\' values, joins the param filters, and follows the controls', () => {
+        const map = {
+            layers: new Map([
+                ['band', { tokenFilter: ['<=', ['get', 'dist_max_km'], '{{WIDTH}}'] }],
+                ['cpad', { paramFilters: entries, tokenFilter: ['>=', ['get', 'acres'], '{{WIDTH}}'] }],
+                ['plain', {}],
+            ]),
+            applyParamFilter: vi.fn(),
+        };
+        const bus = new ParamBus([width, manager, agency]);
+        bindParamFilters(map, bus);
+        const last = id => map.applyParamFilter.mock.calls.filter(c => c[0] === id).at(-1)[1];
+        expect(last('band')).toEqual(['<=', ['get', 'dist_max_km'], 10]);
+        expect(last('cpad')).toEqual(['>=', ['get', 'acres'], 10]);
+        expect(map.applyParamFilter.mock.calls.some(c => c[0] === 'plain')).toBe(false);
+        bus.set('width', '50');
+        expect(last('band')).toEqual(['<=', ['get', 'dist_max_km'], 50]);
+        bus.set('manager', 'federal');
+        expect(last('cpad')).toEqual(['all', ['in', ['get', 'MNG_AG_LEV'], ['literal', ['Federal']]], ['>=', ['get', 'acres'], 50]]);
+    });
+});
