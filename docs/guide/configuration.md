@@ -867,7 +867,7 @@ With `"report": { "lazy": true }`, a section runs its queries only when it comes
 
 The Table tab ranks every subject by an overall score, from the peers queries of the sections it names. Each of those queries returns one row per subject and variable, with the columns `id`, `variable`, `label`, `value` and `dir` (1 when higher is better, −1 when lower is). Values are rounded to 6 significant digits, and a variable's percentile is the mid-rank of `dir × value` among the subjects in view, with ties sharing the midpoint. A section's score is the weighted mean of its variables' percentiles, and the overall score is the weighted mean of the section scores.
 
-The reader can change the weights (0 to 3) and reverse a variable, and nothing re-runs. `scope` adds a choice between every subject and those whose `field` in that section's query is at least `min`. While the tab is open the map colours each subject's outline by its score with `map.ramp`. The link keeps the scope and weights (`?rank=`), and the agent can read the ranking with `get_ranking`. `open: true` opens the page on this tab.
+The reader can change the weights (0 to 3) and reverse a variable, and nothing re-runs. `scope` adds a choice between every subject and those whose `field` in that section's query is at least `min`. While the tab is open the map colours each subject's outline by its score with `map.ramp`. The link keeps the scope and weights (`?rank=`), and the agent can read the ranking with `get_ranking`. `open: true` opens the page on this tab. "Adjust the scoring" starts open, so readers see that the weights can change; `"scoring_open": false` starts it folded.
 
 ## App header
 

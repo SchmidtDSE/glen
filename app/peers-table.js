@@ -26,6 +26,7 @@
  *              "label": "High seas", "all_label": "All EBSAs", "column": "High seas share", "note": "…" },
  *   "map": { "label": "Overall score", "ramp": [colours, low to high] },
  *   "open": true                       the page opens on this tab
+ *   "scoring_open": false              fold "Adjust the scoring" (default: open)
  *
  * The scoring and its port follow glen-charts' core/leaderboard.js; the two
  * now change separately.
@@ -367,6 +368,7 @@ export class PeersTable {
 
         this.scoring = doc.createElement('details');
         this.scoring.className = 'peers-scoring';
+        this.scoring.open = spec.scoring_open !== false;
         const sum = doc.createElement('summary');
         sum.textContent = 'Adjust the scoring';
         this.scoringBody = doc.createElement('div');

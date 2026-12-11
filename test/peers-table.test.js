@@ -133,6 +133,14 @@ describe('the table', () => {
         expect(onState).toHaveBeenLastCalledWith('scope');
     });
 
+    it('starts with the scoring open, unless the config folds it', () => {
+        new PeersTable({ spec, report, pane }).refresh();
+        expect(pane.querySelector('.peers-scoring').open).toBe(true);
+        pane.innerHTML = '';
+        new PeersTable({ spec: { ...spec, scoring_open: false }, report, pane }).refresh();
+        expect(pane.querySelector('.peers-scoring').open).toBe(false);
+    });
+
     it('sorts by a column heading', () => {
         const table = new PeersTable({ spec, report, pane });
         table.refresh();
