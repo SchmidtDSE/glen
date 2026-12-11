@@ -271,3 +271,43 @@ describe('legends under their rows on a phone', () => {
         expect(mm._legendEl.style.display).toBe('');
     });
 });
+
+describe('the tab an app opens on (sidebar.open)', () => {
+    beforeEach(() => localStorage.clear());
+    function build() {
+        document.body.innerHTML = '<aside id="sidebar"><div id="sidebar-header"></div><div id="sidebar-layers-pane"></div></aside>';
+        const pane = document.getElementById('sidebar-layers-pane');
+        panelSection(pane, SECTION.MAP, { title: 'Basemap' });
+        panelSection(pane, SECTION.LAYERS, { title: 'Layers' });
+        const tabs = sidebarTabs(document.getElementById('sidebar'), { chat: true });
+        return { tabs, pane };
+    }
+    const fillExplore = async (pane) => {
+        const { section } = panelSection(pane, SECTION.SETTINGS, { title: 'Settings' });
+        section.hidden = false;
+        await tick();
+    };
+
+    it('opens on the app\'s tab, by id or label, once its content arrives', async () => {
+        const { tabs, pane } = build();
+        expect(tabs.active).toBe('chat');
+        expect(tabs.openAppTab('Explore')).toBe(true);
+        expect(tabs.active).toBe('chat');      // nothing in Explore yet
+        await fillExplore(pane);
+        expect(tabs.active).toBe('report');
+        expect(tabs.openAppTab('nowhere')).toBe(false);
+    });
+
+    it('gives way to the reader: a tab picked before, or picked while Explore was empty', async () => {
+        const first = build();
+        first.tabs.openAppTab('report');
+        document.querySelector('.sidebar-tab[data-tab="layers"]').click();
+        await fillExplore(first.pane);
+        expect(first.tabs.active).toBe('layers');
+        // remembered on the next visit
+        const again = build();
+        expect(again.tabs.openAppTab('report')).toBe(false);
+        await fillExplore(again.pane);
+        expect(again.tabs.active).toBe('layers');
+    });
+});

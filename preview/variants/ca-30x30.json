@@ -85,7 +85,8 @@
  "export": true,
  "sidebar": {
   "enabled": true,
-  "default_width": 640
+  "default_width": 640,
+  "open": "report"
  },
  "collections": [
   {

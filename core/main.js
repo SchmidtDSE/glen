@@ -311,6 +311,10 @@ async function boot(extraPlugins, progress, given = {}) {
         }
     }
 
+    // The tab the app opens on, once its content is in (sidebar.open): the
+    // reader's own last choice on this page still wins.
+    if (appConfig.sidebar?.open) sidebarHooks.tabs?.openAppTab(appConfig.sidebar.open);
+
     /* ── 5. Agent and chat ─────────────────────────────────────────────── */
     if (!chat) {
         // No agent: the plugins' tools serve ctx.query and the page itself.
