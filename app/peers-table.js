@@ -122,7 +122,8 @@ export function tableData(spec, subjects, results) {
     const entries = Object.values(results);
     const wanted = spec.sections ? new Set(spec.sections) : null;
     const pillars = [];
-    for (const { section, query, rows } of entries) {
+    for (const entry of entries) {
+        const { section, query, rows } = entry;
         if (wanted ? !wanted.has(section.id) : !(rows || []).some(r => Number(r.dir))) continue;
         if (pillars.some(p => p.id === section.id)) continue;
         const vars = new Map();
@@ -130,7 +131,7 @@ export function tableData(spec, subjects, results) {
             if (r.variable == null || vars.has(r.variable)) continue;
             vars.set(r.variable, { variable: r.variable, key: `${section.id}.${r.variable}`, label: r.label || r.variable, dir: Number(r.dir) || 1 });
         }
-        pillars.push({ id: section.id, label: section.label || section.id, color: section.color || null, idField: query.id, rows, variables: [...vars.values()] });
+        pillars.push({ id: section.id, label: section.label || section.id, color: section.color || null, idField: query.id, rows, variables: [...vars.values()], entry });
     }
     if (wanted) pillars.sort((a, b) => spec.sections.indexOf(a.id) - spec.sections.indexOf(b.id));
 
@@ -156,7 +157,73 @@ export function tableData(spec, subjects, results) {
         const share = scopeBy?.get(id) ?? null;
         return { id, name: s.name, vals: vals.get(id), share, inScope: share !== null && share >= (spec.scope?.min ?? 0.5) };
     }).filter(r => Object.values(r.vals).some(v => v !== null));
-    return { pillars, rows, loading: entries.some(e => !e.rows && !e.error) };
+    // a chosen subject outside the peers (a drawn area), with its own rows
+    // from each section's subject_rows query (SchmidtDSE/glen#599)
+    let area = null;
+    const outside = pillars.filter(p => p.entry && 'subjectRows' in p.entry);
+    if (outside.length) {
+        const vals = {}, skip = new Set();
+        for (const p of outside) {
+            for (const r of p.entry.subjectRows || []) {
+                if (r.variable != null) vals[`${p.id}.${r.variable}`] = isMissing(r.value) ? null : SIG(r.value);
+            }
+            for (const v of p.entry.query.not_comparable || []) skip.add(`${p.id}.${v}`);
+        }
+        area = { vals, skip, loading: outside.some(p => p.entry.subjectRows === null) };
+    }
+    return { pillars, rows, area, loading: entries.some(e => !e.rows && !e.error) };
+}
+
+/**
+ * Score a subject outside the peers (data.area): each variable's percentile
+ * among the peers in view (theirs unchanged), its section scores and overall
+ * under the reader's weights, and the rank it would take among them. Variables
+ * it is not compared on (not_comparable) are left out of its score, and out of
+ * the peers' scores it is ranked against.
+ *
+ * @returns {{pct, pillars, overall, rank, of, partial}|null}
+ */
+export function scoreArea(data, state) {
+    const a = data.area;
+    if (!a) return null;
+    const vars = { ...state.vars };
+    for (const k of a.skip) vars[k] = { ...(vars[k] || { rev: false }), w: 0 };
+    const fair = { ...state, vars };
+    const view = data.rows.filter(r => !state.scope || r.inScope);
+    const pct = {}, pillars = {};
+    for (const p of data.pillars) {
+        for (const v of p.variables) {
+            const x = a.vals[v.key];
+            if (a.skip.has(v.key) || x == null) continue;
+            const vs = fair.vars[v.key] || { w: 1, rev: false };
+            const d = vs.rev ? -v.dir : v.dir;
+            const pts = view.filter(r => r.vals[v.key] != null).map(r => ({ id: r.id, x: d * r.vals[v.key] }));
+            pts.push({ id: '\u0000area', x: d * x });
+            pct[v.key] = midRank(pts).get('\u0000area');
+        }
+    }
+    let sum = 0, w = 0, want = 0, have = 0;
+    for (const p of data.pillars) {
+        let ps = 0, pw = 0;
+        for (const v of p.variables) {
+            const vw = fair.vars[v.key]?.w ?? 1;
+            if (!vw || pct[v.key] == null) continue;
+            ps += pct[v.key] * vw;
+            pw += vw;
+        }
+        pillars[p.id] = pw ? ps / pw : null;
+        const W = fair.sections[p.id] ?? 1;
+        if (!W) continue;
+        want++;
+        if (pillars[p.id] === null) continue;
+        sum += pillars[p.id] * W;
+        w += W;
+        have++;
+    }
+    const overall = w ? sum / w : null;
+    const peers = score(data, fair);
+    const above = peers.rows.filter(r => r.inView && r.overall !== null && overall !== null && r.overall > overall).length;
+    return { pct, pillars, overall, rank: overall === null ? null : above + 1, of: peers.ranked, partial: have < want };
 }
 
 /**
@@ -313,6 +380,15 @@ export class PeersTable {
                 ...Object.fromEntries(this.data.pillars.map(p => [p.id, round(r.pillars[p.id])])),
             })),
             ...(this.data.loading && { loading: true }),
+            ...(this.data.area && (() => {
+                const a = scoreArea(this.data, state);
+                return a ? { chosen_area: {
+                    name: this.report.current?.name || null,
+                    would_rank: a.rank, of: a.of, overall: round(a.overall),
+                    ...Object.fromEntries(this.data.pillars.map(p => [p.id, round(a.pillars[p.id])])),
+                    not_compared: [...this.data.area.skip],
+                } } : {};
+            })()),
         };
     }
 
@@ -414,6 +490,7 @@ export class PeersTable {
     _rescore() {
         if (!this.data) return;
         this.result = score(this.data, this.state);
+        this.area = scoreArea(this.data, this.state);
         this.onScores(this.result.rows);
         this._drawRows();
     }
@@ -543,7 +620,17 @@ export class PeersTable {
             return (typeof va === 'string' ? va.localeCompare(vb) : va - vb) * dir;
         });
         const chosen = this.report.peerId ? this.report.peerId() : this.report.current?.id;
-        this.table.innerHTML = head + `<tbody>${shown.map(r => `
+        // a chosen subject outside the peers, placed among them (SchmidtDSE/glen#599)
+        const a = this.area;
+        const areaRow = a ? `
+            <tr class="is-chosen peers-area" data-area="1">
+                <td class="num" title="The rank it would take among the ${escapeHtml(this.plural)}">${a.rank != null ? `≈${a.rank}` : ''}</td>
+                <td class="peers-name-cell"><span class="peers-name peers-area-name" title="${escapeHtml(this.report.current?.name || '')}">${escapeHtml(this.report.current?.name || 'This area')}</span></td>
+                <td class="num"><b>${fmt(a.overall, 'num1')}</b>${a.partial && a.overall !== null ? '*' : ''}</td>
+                ${pillars.map(p => `<td class="num peers-pcell" style="--report-c:${escapeHtml(p.color || 'currentColor')}">${cellBar(a.pillars[p.id])}</td>`).join('')}
+                ${this.spec.scope?.column ? '<td class="num"></td>' : ''}
+            </tr>` : '';
+        this.table.innerHTML = head + `<tbody>${areaRow}${shown.map(r => `
             <tr data-id="${escapeHtml(r.id)}"${r.id === chosen ? ' class="is-chosen"' : ''}>
                 <td class="num">${r.rank ?? ''}</td>
                 <td class="peers-name-cell"><button type="button" class="peers-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</button></td>
@@ -556,8 +643,12 @@ export class PeersTable {
         }
         this.count.textContent = `${this.result.ranked} ${this.plural} ranked${loading ? ' so far' : ''}`;
         const scopeNote = this.state.scope && this.spec.scope?.note ? ` ${this.spec.scope.note}` : '';
+        const skipped = a ? pillars.flatMap(p => p.variables.filter(v => this.data.area.skip.has(v.key)).map(v => v.label)) : [];
+        const areaNote = a
+            ? ` The first row, ${this.report.current?.name || 'this area'}, is not one of the ${this.plural}: ${a.rank != null ? `≈${a.rank} of ${a.of} is the rank it would take among them, each of its values ranked among theirs` : 'its values are still loading'}${skipped.length ? `, leaving out ${skipped.join(', ')}, which grow with an area's size` : ''}.`
+            : '';
         this.note.textContent = (this.spec.overall?.note || `${this.spec.overall?.label || 'Overall'}: the weighted mean of the section scores.`) +
-            (shown.some(r => r.partial) ? ' * Some sections have no data here; the score uses those present.' : '') + scopeNote;
+            (shown.some(r => r.partial) ? ' * Some sections have no data here; the score uses those present.' : '') + areaNote + scopeNote;
     }
 
     _markChosen() {
