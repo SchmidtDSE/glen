@@ -30,6 +30,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `header` | App chrome band across the top: logos and top-level nav. Off unless configured. See below. |
 | `theme` | Chrome colour scheme: a mode string, or an object that also sets brand colours. See below. |
 | `sidebar` | The sidebar's width and title. See [Sidebar layout](#sidebar-layout). |
+| `groups` | The order of the layer panel's groups, by name, apart from the order layers are drawn. See [Layer paint order](#layer-paint-order). |
 | `tabs` | The sidebar's tab labels, by tab: `{ "report": "Profile", "table": "Ranking" }`. See [Sidebar layout](#sidebar-layout). |
 | `subject`, `sections`, `tokens`, `references`, `report`, `table` | A report on one subject the reader chooses, and every subject ranked. See [Report and table](#report-and-table). |
 | `geocoder` | Place-name search. See [Geocoding](#geocoding-optional). |
@@ -613,6 +614,20 @@ half the same `toggle_group` and the panel shows **one** row that turns both on 
 ## Layer paint order
 
 Overlays are painted in the order they are declared in `layers-input.json`: the **first** asset sits at the bottom of the overlay stack (just above the basemap) and the **last** asset paints on top. Reorder the entries to change the initial stacking.
+
+The layer panel lists groups and rows in the same order, unless the app gives `groups`: the group names in the order the panel shows them, leaving the drawing order as it is.
+
+```json
+{
+  "groups": ["Maritime boundaries", "Governance & management", "EBSAs", "Fishing & shipping"],
+  "collections": [
+    { "collection_id": "fishing-effort", "group": "Fishing & shipping" },
+    { "collection_id": "eez", "group": "Maritime boundaries" }
+  ]
+}
+```
+
+Here the fishing-effort raster is drawn under the EEZ polygons, while its group is listed after them. Groups not named, and layers with no group, follow the named groups in config order. Rows within a group keep config order.
 
 At runtime, users can demote whichever overlay is currently on top with the **send-to-back button** (↩) in the **Overlays** panel header. Each click sends the topmost visible overlay to the bottom of the stack, so repeated clicks cycle through the visible overlays — useful for peeking at a layer hidden beneath another. The button is disabled until at least two overlays are visible, and the stacking resets to the configured order on reload (the change is not persisted).
 

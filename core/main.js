@@ -191,6 +191,7 @@ async function boot(extraPlugins, progress, given = {}) {
         maptilerKey: runtimeConfig?.maptiler_key || '',
         defaultBasemap: appConfig.default_basemap || 'natgeo',
         customBasemap: appConfig.custom_basemap || null,
+        groupOrder: appConfig.groups,
         layersNote: appConfig.layers_note || null,
     });
     let finished = 0;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { panelSection, findSection, unfoldSection, SECTION } from '../app/panel-sections.js';
+import { orderGroups, panelSection, findSection, unfoldSection, SECTION } from '../app/panel-sections.js';
 import { ensurePanelActions } from '../app/panel-actions.js';
 import { ReactiveControl } from '../app/reactive-control.js';
 
@@ -74,5 +74,30 @@ describe('panel sections', () => {
         expect(pane.querySelector('[data-layer-id="b"] .rc-layer')).toBe(null);
         named.destroy();
         plain.destroy();
+    });
+});
+
+/** The app's `groups` orders the panel's groups, not the map's (SchmidtDSE/glen#606). */
+describe('orderGroups', () => {
+    const entries = [['Fishing', 1], ['', 2], ['Boundaries', 3], ['EBSAs', 4], ['Seafloor', 5]];
+    const names = list => list.map(([k]) => k);
+
+    it('keeps config order without a groups list', () => {
+        expect(orderGroups(entries)).toBe(entries);
+        expect(orderGroups(entries, [])).toBe(entries);
+    });
+
+    it('puts named groups first in the list order, the rest after in config order', () => {
+        expect(names(orderGroups(entries, ['Boundaries', 'EBSAs', 'Fishing'])))
+            .toEqual(['Boundaries', 'EBSAs', 'Fishing', '', 'Seafloor']);
+    });
+
+    it('ignores names with no group, repeats and non-strings', () => {
+        expect(names(orderGroups(entries, ['Nowhere', 'EBSAs', 'EBSAs', 7, null, 'Fishing'])))
+            .toEqual(['EBSAs', 'Fishing', '', 'Boundaries', 'Seafloor']);
+    });
+
+    it('keeps each group\'s rows', () => {
+        expect(orderGroups(entries, ['Seafloor'])[0]).toEqual(['Seafloor', 5]);
     });
 });
