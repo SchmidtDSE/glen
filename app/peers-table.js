@@ -171,7 +171,9 @@ export function tableData(spec, subjects, results) {
         }
         area = { vals, skip, loading: outside.some(p => p.entry.subjectRows === null) };
     }
-    return { pillars, rows, area, loading: entries.some(e => !e.rows && !e.error) };
+    // loading while a query the table reads (its sections, its scope) has no rows yet
+    const reads = e => !wanted || wanted.has(e.section.id) || e.section.id === spec.scope?.section;
+    return { pillars, rows, area, loading: entries.filter(reads).some(e => !e.rows && !e.error) };
 }
 
 /**
@@ -625,7 +627,12 @@ export class PeersTable {
         const areaRow = a ? `
             <tr class="is-chosen peers-area" data-area="1">
                 <td class="num" title="The rank it would take among the ${escapeHtml(this.plural)}">${a.rank != null ? `≈${a.rank}` : ''}</td>
-                <td class="peers-name-cell"><span class="peers-name peers-area-name" title="${escapeHtml(this.report.current?.name || '')}">${escapeHtml(this.report.current?.name || 'This area')}</span></td>
+                <td class="peers-name-cell"><span class="peers-name peers-area-name" title="${escapeHtml(this.report.current?.name || '')}">${escapeHtml(this.report.current?.name || 'This area')}</span>${(() => {
+                    // what it is, beside its name (an uploaded file's name may say little)
+                    const k = this.report.kindOf?.(this.report.current?.kind);
+                    const what = k?.label || k?.singular;
+                    return what && what !== this.report.current?.name ? ` <span class="peers-area-kind">· ${escapeHtml(what)}</span>` : '';
+                })()}</td>
                 <td class="num"><b>${fmt(a.overall, 'num1')}</b>${a.partial && a.overall !== null ? '*' : ''}</td>
                 ${pillars.map(p => `<td class="num peers-pcell" style="--report-c:${escapeHtml(p.color || 'currentColor')}">${cellBar(a.pillars[p.id])}</td>`).join('')}
                 ${this.spec.scope?.column ? '<td class="num"></td>' : ''}

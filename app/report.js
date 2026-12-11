@@ -243,11 +243,13 @@ export class Report {
      * Whether a section, card or series applies now: its `when` matches the
      * controls' values, and its `kind` the subject's kind.
      */
-    applies(item, { menu = true } = {}) {
+    applies(item, { menu = true, subject = true } = {}) {
         if (menu && item?.cards && this.off.has(item.id)) return false;
         const when = item?.when;
         if (!when) return true;
         const { kind, grouped, ...rest } = when;
+        // the Table's peers queries rank the first kind whatever subject is chosen
+        if (!subject) return !Object.keys(rest).length || matchesWhen(rest, this.params?.params || [], this.params?.values || {});
         // a breakdown of an uploaded area by one of its columns (SchmidtDSE/glen#585)
         if (grouped !== undefined && Boolean(this.current?.shape_groups) !== (grouped === true || grouped === 'true')) return false;
         if (kind !== undefined) {
@@ -1026,9 +1028,14 @@ export class Report {
         // a query whose cards are all hidden waits until one shows; one no
         // card reads (the Table tab's) runs whenever its section applies
         const readers = section.cards.filter(c => c.query === q.name);
-        // the Table tab ranks every subject whichever sections are on show
-        if (!this.applies(section, { menu: readers.length > 0 })) return;
-        if (readers.length && !readers.some(c => this.applies(c))) return;
+        if (q.peers) {
+            // the Table tab ranks the first kind whichever sections are on show,
+            // whatever subject is chosen and whether its cards show
+            if (!this.applies(section, { menu: false, subject: false })) return;
+        } else {
+            if (!this.applies(section, { menu: readers.length > 0 })) return;
+            if (readers.length && !readers.some(c => this.applies(c))) return;
+        }
         // an outside subject's own rows (a peers query's subject_rows) run only
         // while such a subject is chosen: a peer's rows are in the peers query
         if (Object.values(section.queries).some(p => p.subject_rows === q.name) && !(this.current && this.peerId() === null)) {

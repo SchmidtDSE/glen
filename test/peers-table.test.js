@@ -260,12 +260,14 @@ describe('the table with a drawn area chosen', () => {
             spec: { subject: { label: 'Site', plural: 'Sites' }, sections: [{ id: 'bio' }, { id: 'press' }] },
             subjects, current: { id: 'poly:1', name: 'My area', kind: 'area' }, peerId: () => null,
             peersResults: () => r, choose: vi.fn(), subscribe: () => {},
+            kindOf: (k) => (k === 'area' ? { id: 'area', label: 'Your area', singular: 'Area' } : null),
         };
         const table = new PeersTable({ spec, report, pane });
         table.refresh();
         const rows = [...pane.querySelectorAll('.peers-table tbody tr')];
         expect(rows[0].classList.contains('peers-area')).toBe(true);
         expect(rows[0].textContent).toContain('My area');
+        expect(rows[0].querySelector('.peers-area-kind').textContent).toBe('· Your area');
         expect(rows[0].cells[0].textContent).toMatch(/^≈\d$/);
         // the peers' own rows and ranks are unchanged
         expect(rows.slice(1).map(tr => tr.dataset.id)).toEqual(['a', 'b', 'c']);

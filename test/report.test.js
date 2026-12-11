@@ -1317,3 +1317,27 @@ describe('a drawn area ranked among the first kind (SchmidtDSE/glen#599)', () =>
         await expect(loadReport(bad, { base: 'https://app.test/', fetchText })).rejects.toThrow('is not a peers query');
     });
 });
+
+describe('the Table\'s peers queries with another kind chosen (SchmidtDSE/glen#599)', () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="pane"></div>'; });
+
+    it('run whatever kind is chosen, as the Table ranks the first kind', async () => {
+        const cfg = {
+            subject: { kinds: [
+                { id: 'eco', label: 'Ecoregions', singular: 'Ecoregion', list: 'LIST', cells: 'ECO {{ID}}' },
+                { id: 'area', label: 'Your area', singular: 'Area', pick: ['draw'] },
+            ] },
+            sections: [{ id: 'bio', when: { kind: 'eco' }, queries: { peers: { sql: 'PEERS', peers: true } },
+                cards: [{ type: 'strip', query: 'peers', key: 'variable', value: 'value', when: { kind: 'eco' } }] }],
+        };
+        const spec = await loadReport(cfg, { base: 'https://app.test/', fetchText });
+        const sent = [];
+        const query = async (sql) => { sent.push(sql); return sql === 'LIST' ? [{ id: 'a', name: 'A' }] : sql === 'PEERS' ? [{ id: 'a', variable: 'v', value: 1 }] : [{ c: '617733120275513343' }]; };
+        const report = new Report({ spec, query, pane: document.getElementById('pane') });
+        await report.start();
+        report.setKind('area');
+        await report.chooseShape([{ type: 'Polygon', coordinates: [[[-120, 37], [-119.9, 37], [-119.9, 37.1], [-120, 37]]] }], { name: 'My area' });
+        await vi.waitFor(() => expect(sent).toContain('PEERS'));
+        await vi.waitFor(() => expect(report.peersResults()['bio/peers'].rows).toHaveLength(1));
+    });
+});
