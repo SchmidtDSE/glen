@@ -170,8 +170,18 @@ export function createRankingTool(table, spec) {
  * @param {(url: string) => Promise<string>} [opts.fetchText]
  * @returns {Promise<Report|null>}
  */
-export async function startReport(ctx, { base = document.baseURI, fetchText = defaultFetchText } = {}) {
-    const spec = await loadReport(ctx.config, { base, fetchText });
+/**
+ * Fetch the report's config and its SQL files, ahead of startReport(), while
+ * glen core still loads the catalog and map.
+ */
+export function prepareReport(config, { base = document.baseURI, fetchText = defaultFetchText } = {}) {
+    const p = loadReport(config, { base, fetchText });
+    p.catch(() => {});   // startReport() reports a failure
+    return p;
+}
+
+export async function startReport(ctx, { base = document.baseURI, fetchText = defaultFetchText, spec: prepared = null } = {}) {
+    const spec = await (prepared || loadReport(ctx.config, { base, fetchText }));
     // number formats for the whole app ({ "pct_decimals": 1 })
     if (ctx.config.format && typeof ctx.config.format === 'object') {
         const { setFormatOptions } = await import('../app/chart-format.js');

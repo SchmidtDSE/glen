@@ -220,8 +220,40 @@ export default {
         return { userTokenApplies, withUserToken, isMcpAuthError, loadMcpToken };
     },
 
+    /**
+     * Start connecting before setup, while glen core still loads the catalog
+     * and map: the servers are known from the config alone, and the first
+     * queries (a report's) wait on the connection. setup() takes the clients
+     * and their connections from here. Worker servers start in setup.
+     */
+    prepare({ config, runtimeConfig } = {}, options = {}) {
+        const early = (async () => {
+            const servers = resolveServers(options, config, runtimeConfig || {});
+            const MCPClient = await this.loadClient();
+            const token = await this.loadTokenHelpers();
+            const offerToken = !servers[0].worker && token.userTokenApplies(servers[0]);
+            const clients = servers.map((server, rank) => (server.worker ? null : new MCPClient(server.url,
+                rank === 0 && offerToken ? token.withUserToken(server.headers, token.loadMcpToken()) : server.headers)));
+            const connects = servers.map((server, rank) => {
+                if (!clients[rank] || server.optional) return null;
+                const p = connectWithRetry(clients[rank], {
+                    attempts: 3, isAuthError: token.isMcpAuthError, wait: (ms) => this.wait(ms), label: server.url,
+                });
+                p.catch(() => {});   // setup() reports a failure
+                return p;
+            });
+            return { key: JSON.stringify(servers), clients, connects };
+        })();
+        early.catch(() => {});
+        this._early = early;
+    },
+
     async setup(ctx, options = {}) {
         const servers = resolveServers(options, ctx.config, ctx.runtimeConfig || {});
+        // the clients prepare() made, if it ran for these servers
+        const early = this._early ? await this._early.catch(() => null) : null;
+        this._early = null;
+        const prepared = early && early.key === JSON.stringify(servers) ? early : null;
         const MCPClient = await this.loadClient();
         const token = await this.loadTokenHelpers();
         // Only the first server takes a visitor's token.
@@ -254,7 +286,7 @@ export default {
                 : server.headers;
             clients.push(server.worker
                 ? await this.workerClient(MCPClient, server)
-                : new MCPClient(server.url, headers));
+                : prepared?.clients[rank] || new MCPClient(server.url, headers));
         }
         primary.client = clients[0];
         // The first worker server, for plugins that give the worker files of
@@ -281,7 +313,7 @@ export default {
                 return null;
             }
             try {
-                await connect(3);
+                await (prepared?.connects[rank] || connect(3));
             } catch (err) {
                 console.warn(`[mcp plugin] ${server.url} unavailable; continuing without its tools:`, err.message);
                 if (rank !== 0) return null;

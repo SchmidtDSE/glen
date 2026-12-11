@@ -125,7 +125,7 @@ The deploy-time `config.json` needs no change: `plugins/mcp.js` takes `mcp_serve
 
 ## Plugins
 
-A plugin is an ES module whose default export is `{ name, setup(ctx, options) }`. List it in `layers-input.json`:
+A plugin is an ES module whose default export is `{ name, setup(ctx, options) }`, and optionally `prepare({ config, runtimeConfig }, options)`: glen core calls it as soon as the config is read, beside the catalog and map, for work that needs only the config (the MCP plugin opens its connections there, so a report's first queries need not wait for them). List it in `layers-input.json`:
 
 ```json
 "plugins": [

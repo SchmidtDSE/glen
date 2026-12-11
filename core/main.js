@@ -152,6 +152,24 @@ async function boot(extraPlugins, progress, given = {}) {
     // or the visitor brings their own key (glen#443). This runs beside the
     // catalog and map, and the agent waits for it.
     const modelsP = chat ? resolveModels(appConfig, chat) : null;
+    // Plugins' modules load beside the catalog and map, and a plugin may
+    // start work that needs only the config (plugin.prepare: the SQL
+    // server's connection). A report's config and SQL files are fetched now
+    // too, so its first queries go out as soon as the plugins are set up.
+    const pluginsP = loadPluginModules(appConfig.plugins || []).then((list) => {
+        for (const { plugin, options } of list) {
+            try {
+                plugin.prepare?.({ config: appConfig, runtimeConfig }, options || {});
+            } catch (err) {
+                console.warn(`[core] Plugin ${plugin.name || '(unnamed)'} could not prepare:`, err);
+            }
+        }
+        return list;
+    });
+    const hasReportConfig = Boolean(appConfig.subject || appConfig.sections?.length);
+    const reportP = hasReportConfig
+        ? import('./report.js').then((m) => ({ m, spec: m.prepareReport(appConfig) }))
+        : null;
 
     /* ── 2. Chrome, catalog and map (catalog and map load in parallel) ── */
     const layoutRefs = buildLayout(appConfig, { chat: hasChat });
@@ -286,7 +304,7 @@ async function boot(extraPlugins, progress, given = {}) {
         agent: null,
         ui: null,
     };
-    const plugins = [...await loadPluginModules(appConfig.plugins || []), ...extraPlugins.map(p => ({ plugin: p, options: {} }))];
+    const plugins = [...await pluginsP, ...extraPlugins.map(p => ({ plugin: p, options: {} }))];
     for (const [i, { plugin, options }] of plugins.entries()) {
         progress.step(null, 0.2 + 0.7 * (i / plugins.length));
         try {
@@ -299,13 +317,13 @@ async function boot(extraPlugins, progress, given = {}) {
 
     /* ── 4b. Report: subject and sections of cards (SchmidtDSE/glen#572) ── */
     // Loaded only for an app whose config has them; their queries start now.
-    if (appConfig.subject || appConfig.sections?.length) {
+    if (hasReportConfig) {
         // A report is worth exporting with or without a chat; an app can
         // still turn the export off.
         appConfig.export ??= true;
         try {
-            const { startReport } = await import('./report.js');
-            await startReport(ctx);
+            const { m, spec } = await reportP;
+            await m.startReport(ctx, { spec });
         } catch (err) {
             console.error('[core] Report failed; continuing without it:', err);
         }
@@ -353,20 +371,21 @@ async function boot(extraPlugins, progress, given = {}) {
 /* ── Helpers ──────────────────────────────────────────────────────────── */
 
 async function loadPluginModules(specs) {
-    const out = [];
-    for (const spec of specs) {
+    // fetched side by side; set up later in the config's order
+    const loaded = await Promise.all(specs.map(async (spec) => {
         const url = typeof spec === 'string' ? spec : spec?.url;
-        if (!url) continue;
+        if (!url) return null;
         try {
             const mod = await import(new URL(url, document.baseURI).href);
             const plugin = mod.default || mod.plugin;
             if (!plugin) throw new Error('module has no default export');
-            out.push({ plugin, options: (typeof spec === 'object' && spec.options) || {} });
+            return { plugin, options: (typeof spec === 'object' && spec.options) || {} };
         } catch (err) {
             console.error(`[core] Plugin ${url} failed to load; continuing without it:`, err);
+            return null;
         }
-    }
-    return out;
+    }));
+    return loaded.filter(Boolean);
 }
 
 /** Frame every collection's extent when the config sets no view. */

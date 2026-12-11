@@ -185,6 +185,31 @@ describe('mcp plugin setup', () => {
     });
     afterEach(() => vi.restoreAllMocks());
 
+    it('starts connecting in prepare(), before setup, and setup reuses that client and connection', async () => {
+        const { ctx, tools } = context();
+        const options = { servers: [{ url: 'https://a/mcp' }, { url: 'https://b/mcp', optional: true }] };
+        let release;
+        pending.set('https://a/mcp', new Promise((r) => { release = r; }));
+        plugin.prepare({ config: ctx.config, runtimeConfig: {} }, options);
+        await new Promise((r) => setTimeout(r, 0));
+        // connecting already, before setup has run
+        expect(clients.map((c) => [c.url, c.attempts || 0])).toEqual([['https://a/mcp', 1], ['https://b/mcp', 0]]);
+        const done = plugin.setup(ctx, options);
+        release();
+        await done;
+        // one client for the required server, connected once; the optional one connects in setup
+        expect(clients.filter((c) => c.url === 'https://a/mcp')).toHaveLength(1);
+        expect(clients[0].attempts).toBe(1);
+        expect(tools.registerRemote.mock.calls[0][1]).toBe(clients[0]);
+    });
+
+    it('makes its own clients when prepare() ran for other servers', async () => {
+        const { ctx } = context();
+        plugin.prepare({ config: ctx.config, runtimeConfig: {} }, { servers: [{ url: 'https://b/mcp' }] });
+        await plugin.setup(ctx, { servers: [{ url: 'https://a/mcp' }] });
+        expect(clients.map((c) => c.url)).toEqual(['https://b/mcp', 'https://a/mcp']);
+    });
+
     it('registers each server with its rank and filters', async () => {
         const { ctx, tools } = context();
         await plugin.setup(ctx, { servers: [
