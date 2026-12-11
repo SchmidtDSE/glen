@@ -2635,6 +2635,10 @@ body.theme-dark .app-header-logo--dark {
 .peers-table th[aria-sort="descending"]::after { content: ' ▼'; font-size: 9px; }
 .peers-table td { padding: 3px 4px 3px 0; border-bottom: 1px solid var(--line); color: var(--text); }
 .peers-table tr.is-chosen td { background: var(--chrome-accent-wash, rgba(42, 120, 214, 0.15)); }
+/* A chosen area that is not one of the ranked subjects, placed among them (SchmidtDSE/glen#599). */
+.peers-table tr.peers-area td { border-bottom: 2px solid var(--line, rgba(0, 0, 0, 0.15)); }
+.peers-table .peers-area-name { font-style: italic; }
+.peers-table .peers-area-kind { color: var(--text-2, inherit); font-size: 0.9em; }
 .peers-name-cell { overflow: hidden; padding-left: 4px; }
 .peers-name {
     all: unset;

@@ -243,11 +243,13 @@ export class Report {
      * Whether a section, card or series applies now: its `when` matches the
      * controls' values, and its `kind` the subject's kind.
      */
-    applies(item, { menu = true } = {}) {
+    applies(item, { menu = true, subject = true } = {}) {
         if (menu && item?.cards && this.off.has(item.id)) return false;
         const when = item?.when;
         if (!when) return true;
         const { kind, grouped, ...rest } = when;
+        // the Table's peers queries rank the first kind whatever subject is chosen
+        if (!subject) return !Object.keys(rest).length || matchesWhen(rest, this.params?.params || [], this.params?.values || {});
         // a breakdown of an uploaded area by one of its columns (SchmidtDSE/glen#585)
         if (grouped !== undefined && Boolean(this.current?.shape_groups) !== (grouped === true || grouped === 'true')) return false;
         if (kind !== undefined) {
@@ -1026,9 +1028,20 @@ export class Report {
         // a query whose cards are all hidden waits until one shows; one no
         // card reads (the Table tab's) runs whenever its section applies
         const readers = section.cards.filter(c => c.query === q.name);
-        // the Table tab ranks every subject whichever sections are on show
-        if (!this.applies(section, { menu: readers.length > 0 })) return;
-        if (readers.length && !readers.some(c => this.applies(c))) return;
+        if (q.peers) {
+            // the Table tab ranks the first kind whichever sections are on show,
+            // whatever subject is chosen and whether its cards show
+            if (!this.applies(section, { menu: false, subject: false })) return;
+        } else {
+            if (!this.applies(section, { menu: readers.length > 0 })) return;
+            if (readers.length && !readers.some(c => this.applies(c))) return;
+        }
+        // an outside subject's own rows (a peers query's subject_rows) run only
+        // while such a subject is chosen: a peer's rows are in the peers query
+        if (Object.values(section.queries).some(p => p.subject_rows === q.name) && !(this.current && this.peerId() === null)) {
+            this.results.delete(key);
+            return;
+        }
         // the Table tab ranks with a peers query whether or not its section is in view
         if (this.waiting(section) && !q.peers) {
             this.results.delete(key);
@@ -1085,6 +1098,13 @@ export class Report {
             if (!this.current) return { state: 'none', all: entry.rows };
             // peers rows are the first kind's: another kind's subject may share an id with one
             const id = this.peerId();
+            // a subject outside the peers (a drawn area) brings its own rows, ranked among theirs
+            if (id === null && q.subject_rows) {
+                const own = this.results.get(`${section.id}/${q.subject_rows}`);
+                if (!own || (!own.rows && !own.error)) return { state: 'loading', all: entry.rows };
+                if (own.error) return { state: 'error', error: own.error };
+                return { state: 'ready', rows: own.rows, all: entry.rows, outsider: true, notComparable: q.not_comparable };
+            }
             return { state: 'ready', rows: id === null ? [] : entry.rows.filter(r => String(r[q.id]) === id), all: entry.rows };
         }
         return { state: 'ready', rows: entry.rows };
@@ -1097,7 +1117,12 @@ export class Report {
             for (const q of Object.values(section.queries)) {
                 if (!q.peers) continue;
                 const entry = this.results.get(`${section.id}/${q.name}`);
-                out[`${section.id}/${q.name}`] = { section, query: q, rows: entry?.rows || null, error: entry?.error || null };
+                const own = q.subject_rows && this.current && this.peerId() === null ? this.results.get(`${section.id}/${q.subject_rows}`) : null;
+                out[`${section.id}/${q.name}`] = {
+                    section, query: q, rows: entry?.rows || null, error: entry?.error || null,
+                    // a subject outside the peers, ranked among them in the Table tab (SchmidtDSE/glen#599)
+                    ...(own && { subjectRows: own.rows || null }),
+                };
             }
         }
         return out;
@@ -1454,6 +1479,7 @@ export class Report {
                     subjectName: this.current?.name,
                     plural: s?.plural,
                     references: this._refData(section, q, card, data.rows),
+                    ...(data.outsider && { outsider: true, notComparable: data.notComparable }),
                 });
             } else {
                 body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(data, s))}</p>`;

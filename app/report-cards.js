@@ -222,7 +222,8 @@ export function compare(a, b) {
  * plus half the ties), flipped when the row's `dir` is −1.
  */
 export function stripRank(card, row, v, vals) {
-    if (card.rank) {
+    // a precomputed rank, when the row has one: an outside subject's rows do not
+    if (card.rank && !isMissing(row[card.rank])) {
         const r = row[card.rank];
         return isMissing(r) ? null : Math.round(Number(r));
     }
@@ -234,7 +235,10 @@ export function stripRank(card, row, v, vals) {
     return Math.round(p);
 }
 
-function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '', plural = '', references = [] }) {
+function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '', plural = '', references = [], outsider = false, notComparable = [] }) {
+    // an outside subject (a drawn area) is placed among the others, except on
+    // variables that do not compare, such as totals that grow with its size
+    const skip = new Set(outsider ? notComparable.map(String) : []);
     const doc = body.ownerDocument;
     const key = card.key;
     const valueCol = card.value;
@@ -266,7 +270,8 @@ function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '
 
         const v = isMissing(r[valueCol]) ? null : Number(r[valueCol]);
         const vals = byKey.get(String(r[key])) || [];
-        const rank = stripRank(card, r, v, vals);
+        const compared = !skip.has(String(r[key]));
+        const rank = compared ? stripRank(card, r, v, vals) : null;
         svg.appendChild(el(doc, 'line', { x1: x0, x2: x1, y1: cy, y2: cy, class: 'report-strip-track' }));
         // each reference's value for this row's variable
         const marks = references.map(ref => {
@@ -285,7 +290,7 @@ function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '
                 mark.appendChild(t);
                 svg.appendChild(mark);
             }
-            if (v !== null) {
+            if (v !== null && compared) {
                 const dot = el(doc, 'circle', { cx: sc(v), cy, r: 5.5, class: 'report-strip-me' });
                 const t = el(doc, 'title', {});
                 t.textContent = `${name}: ${fmt(v, format)}${rank !== null ? `, ${ordinal(rank)} percentile of ${vals.length}` : ''}`;
@@ -297,7 +302,7 @@ function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '
         vt.textContent = fmt(v, format);
         svg.appendChild(vt);
         const rt = el(doc, 'text', { x: W - textW, y: cy + 11, class: 'report-strip-rank' });
-        rt.textContent = rank !== null ? `${ordinal(rank)} percentile` : '';
+        rt.textContent = rank !== null ? `${ordinal(rank)} percentile` : (compared ? '' : 'not compared');
         svg.appendChild(rt);
     });
     body.appendChild(svg);
@@ -306,7 +311,7 @@ function drawStrip(body, card, { rows, all = [], idField = 'id', subjectName = '
     foot.className = 'report-card-note';
     const refNames = references.map(r => r.label).join(', ');
     foot.textContent = ids.size
-        ? `Ticks: all ${ids.size} ${plural || 'others'}. Dot: ${subjectName || 'this one'}.${refNames ? ` Diamond: ${refNames}.` : ''}`
+        ? `Ticks: all ${ids.size} ${plural || 'others'}. Dot: ${subjectName || 'this one'}${outsider ? `, placed among them` : ''}.${refNames ? ` Diamond: ${refNames}.` : ''}${skip.size && rows.some(r => skip.has(String(r[key]))) ? ' Totals that grow with an area\u2019s size are not compared.' : ''}`
         : `The others are still loading.`;
     body.appendChild(foot);
 }

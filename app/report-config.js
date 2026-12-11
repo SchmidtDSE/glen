@@ -223,7 +223,19 @@ async function loadSection(spec, base, fetchText) {
     for (const [name, q] of Object.entries(spec.queries || {})) {
         const sql = await textOf(typeof q === 'string' || isFileRef(q) ? q : (q.file ? { file: q.file } : q.sql), base, fetchText);
         if (!sql) throw new Error(`Query "${name}" in section "${spec.id}" has no SQL.`);
-        queries[name] = { name, sql, peers: Boolean(q?.peers), id: q?.id || 'id' };
+        queries[name] = {
+            name, sql, peers: Boolean(q?.peers), id: q?.id || 'id',
+            // a subject that is not one of the peers (a drawn or uploaded area)
+            // takes its rows from this query and is ranked among the peers (SchmidtDSE/glen#599)
+            subject_rows: typeof q?.subject_rows === 'string' ? q.subject_rows : null,
+            // variables such an outsider is not ranked on, as totals that grow with its size
+            not_comparable: Array.isArray(q?.not_comparable) ? q.not_comparable.map(String) : [],
+        };
+    }
+    for (const q of Object.values(queries)) {
+        if (!q.subject_rows) continue;
+        if (!q.peers) throw new Error(`Query "${q.name}" in section "${spec.id}" has subject_rows but is not a peers query.`);
+        if (!queries[q.subject_rows]) throw new Error(`Query "${q.name}" in section "${spec.id}" takes an outside subject's rows from "${q.subject_rows}", which the section does not define.`);
     }
     const cards = (spec.cards || []).map((c, i) => {
         if (!c?.type) throw new Error(`Card ${i + 1} in section "${spec.id}" has no type.`);

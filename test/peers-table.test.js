@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
-    midRank, SIG, clampW, defaultState, stateString, parseState, tableData, score, rampColor, scoreFill, PeersTable,
+    midRank, SIG, clampW, defaultState, stateString, parseState, tableData, score, scoreArea, rampColor, scoreFill, PeersTable,
 } from '../app/peers-table.js';
 import { createRankingTool } from '../core/report.js';
 
@@ -207,5 +207,73 @@ describe('the table', () => {
         const high = await tool.execute({ scope: true, order: 'bottom' });
         expect(high.of).toBe(2);
         expect(high.scope).toBe('High seas');
+    });
+});
+
+describe('a drawn area ranked among the peers (SchmidtDSE/glen#599)', () => {
+    const withArea = (subjectRows, notComparable = []) => {
+        const r = results();
+        r['bio/bio'].query = { id: 'id', not_comparable: notComparable };
+        r['bio/bio'].subjectRows = subjectRows;
+        r['press/press'].subjectRows = [row('x', 'fishing', 15, -1)];
+        return r;
+    };
+
+    it('places each of its values among the peers, without changing theirs', () => {
+        const d = tableData(spec, subjects, withArea([row('x', 'rich', 2.5), row('x', 'area', 0.7)]));
+        const state = defaultState(spec, d);
+        const before = score(tableData(spec, subjects, results()), state);
+        const a = scoreArea(d, state);
+        // rich 2.5 sits between Beta (2) and Gamma (3); fishing 15 between Alpha (10) and Beta (20), lower is better
+        expect(a.pct['bio.rich']).toBe(66.7);
+        expect(a.pct['press.fishing']).toBe(66.7);
+        expect(score(d, state).rows.map(r => r.pct)).toEqual(before.rows.map(r => r.pct));
+        expect(a.rank).toBeGreaterThanOrEqual(1);
+        expect(a.of).toBe(3);
+    });
+
+    it('leaves out variables that do not compare, for it and for the peers it is ranked against', () => {
+        const d = tableData(spec, subjects, withArea([row('x', 'rich', 2.5), row('x', 'area', 1e9)], ['area']));
+        const a = scoreArea(d, defaultState(spec, d));
+        expect(a.pct['bio.area']).toBeUndefined();
+        expect(a.pillars.bio).toBe(66.7);
+        expect([...d.area.skip]).toEqual(['bio.area']);
+    });
+
+    it('has no area while the subject is one of the peers, and says when its rows are loading', () => {
+        expect(tableData(spec, subjects, results()).area).toBeNull();
+        expect(scoreArea(tableData(spec, subjects, results()), defaultState(spec, tableData(spec, subjects, results())))).toBeNull();
+        const loading = tableData(spec, subjects, withArea(null));
+        expect(loading.area.loading).toBe(true);
+    });
+});
+
+describe('the table with a drawn area chosen', () => {
+    it('pins the area first with the rank it would take, says so, and tells the agent', () => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        const pane = document.getElementById('pane');
+        const r = results();
+        r['bio/bio'].query = { id: 'id', not_comparable: ['area'] };
+        r['bio/bio'].subjectRows = [row('x', 'rich', 2.5), row('x', 'area', 1e9)];
+        r['press/press'].subjectRows = [row('x', 'fishing', 15, -1)];
+        const report = {
+            spec: { subject: { label: 'Site', plural: 'Sites' }, sections: [{ id: 'bio' }, { id: 'press' }] },
+            subjects, current: { id: 'poly:1', name: 'My area', kind: 'area' }, peerId: () => null,
+            peersResults: () => r, choose: vi.fn(), subscribe: () => {},
+            kindOf: (k) => (k === 'area' ? { id: 'area', label: 'Your area', singular: 'Area' } : null),
+        };
+        const table = new PeersTable({ spec, report, pane });
+        table.refresh();
+        const rows = [...pane.querySelectorAll('.peers-table tbody tr')];
+        expect(rows[0].classList.contains('peers-area')).toBe(true);
+        expect(rows[0].textContent).toContain('My area');
+        expect(rows[0].querySelector('.peers-area-kind').textContent).toBe('· Your area');
+        expect(rows[0].cells[0].textContent).toMatch(/^≈\d$/);
+        // the peers' own rows and ranks are unchanged
+        expect(rows.slice(1).map(tr => tr.dataset.id)).toEqual(['a', 'b', 'c']);
+        expect(pane.querySelector('.peers-table tbody').textContent).not.toContain('is-chosen"');
+        expect([...pane.querySelectorAll('.report-card-note')].at(-1).textContent).toMatch(/My area, is not one of the Sites: ≈\d of 3 is the rank it would take among them.*leaving out area/);
+        const d = table.describe();
+        expect(d.chosen_area).toMatchObject({ name: 'My area', of: 3, not_compared: ['bio.area'] });
     });
 });

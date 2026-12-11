@@ -38,7 +38,7 @@ describe('the report config', () => {
         }, { base: 'https://app.test/layers-input.json', fetchText });
         expect(spec.tokens).toEqual({ SOURCE: 's3://bucket' });
         expect(spec.subject).toMatchObject({ label: 'Site', plural: 'Site', pick: ['list'], list: 'SELECT id, name FROM sites' });
-        expect(spec.sections[0].queries.protection).toEqual({ name: 'protection', sql: 'SELECT * FROM scores', peers: true, id: 'id' });
+        expect(spec.sections[0].queries.protection).toEqual({ name: 'protection', sql: 'SELECT * FROM scores', peers: true, id: 'id', subject_rows: null, not_comparable: [] });
     });
 
     it('refuses a card that reads a query its section lacks, and a subject with no list', async () => {
@@ -1264,5 +1264,80 @@ describe('a boundary filter that follows the controls (SchmidtDSE/glen#600)', ()
         const ids = boundaryIds().layers;
         expect(set).toEqual([[ids.fill, next], [ids.line, next], [ids.selected, selectedFilter(boundary, '7', next)]]);
         expect(set[2][1][0]).toBe('all');
+    });
+});
+
+describe('a drawn area ranked among the first kind (SchmidtDSE/glen#599)', () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="pane"></div>'; });
+    const SQUARE = { type: 'Polygon', coordinates: [[[-120, 37], [-119.9, 37], [-119.9, 37.1], [-120, 37.1], [-120, 37]]] };
+    const cfg = {
+        subject: { kinds: [
+            { id: 'eco', label: 'Ecoregions', singular: 'Ecoregion', list: 'LIST', cells: 'ECO {{ID}}' },
+            { id: 'area', label: 'Your area', singular: 'Area', pick: ['draw'] },
+        ] },
+        sections: [{ id: 'bio', queries: {
+            peers: { sql: 'PEERS', peers: true, subject_rows: 'one', not_comparable: ['total'] },
+            one: 'ONE {{CELLS}}',
+        }, cards: [{ type: 'strip', query: 'peers', key: 'variable', value: 'value', title: 'Where it sits' }] }],
+    };
+    const PEERS = ['a', 'b', 'c'].flatMap((id, i) => [{ id, variable: 'rich', value: i + 1 }, { id, variable: 'total', value: 100 * (i + 1) }]);
+
+    it('runs the area\'s own rows only for an area, and places them among the peers on a strip', async () => {
+        const spec = await loadReport(cfg, { base: 'https://app.test/', fetchText });
+        const sent = [];
+        const query = async (sql) => {
+            sent.push(sql);
+            if (sql === 'LIST') return [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }];
+            if (sql === 'PEERS') return PEERS;
+            if (sql.startsWith('ONE')) return [{ variable: 'rich', value: 2.5 }, { variable: 'total', value: 9999 }];
+            return [{ c: '617733120275513343' }];
+        };
+        const pane = document.getElementById('pane');
+        const report = new Report({ spec, query, pane });
+        await report.start();
+        report.choose('a', { kind: 'eco' });
+        await vi.waitFor(() => expect(pane.querySelector('.report-strip')).not.toBeNull());
+        expect(sent.some(s => s.startsWith('ONE'))).toBe(false);
+        report.setKind('area');
+        await report.chooseShape([SQUARE], { name: 'My area' });
+        await vi.waitFor(() => expect(sent.some(s => s.startsWith('ONE'))).toBe(true));
+        await vi.waitFor(() => expect(pane.querySelector('.report-strip-rank')?.textContent).toBe('67th percentile'));
+        const ranks = [...pane.querySelectorAll('.report-strip-rank')].map(t => t.textContent);
+        expect(ranks).toEqual(['67th percentile', 'not compared']);
+        expect(pane.querySelectorAll('.report-strip-me')).toHaveLength(1);
+        expect(pane.querySelector('.report-card-note').textContent).toMatch(/placed among them/);
+        expect(report.peersResults()['bio/peers'].subjectRows).toHaveLength(2);
+    });
+
+    it('checks that subject_rows names a query of the section, on a peers query', async () => {
+        const bad = JSON.parse(JSON.stringify(cfg));
+        bad.sections[0].queries.peers.subject_rows = 'nope';
+        await expect(loadReport(bad, { base: 'https://app.test/', fetchText })).rejects.toThrow('which the section does not define');
+        bad.sections[0].queries.peers = { sql: 'PEERS', subject_rows: 'one' };
+        await expect(loadReport(bad, { base: 'https://app.test/', fetchText })).rejects.toThrow('is not a peers query');
+    });
+});
+
+describe('the Table\'s peers queries with another kind chosen (SchmidtDSE/glen#599)', () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="pane"></div>'; });
+
+    it('run whatever kind is chosen, as the Table ranks the first kind', async () => {
+        const cfg = {
+            subject: { kinds: [
+                { id: 'eco', label: 'Ecoregions', singular: 'Ecoregion', list: 'LIST', cells: 'ECO {{ID}}' },
+                { id: 'area', label: 'Your area', singular: 'Area', pick: ['draw'] },
+            ] },
+            sections: [{ id: 'bio', when: { kind: 'eco' }, queries: { peers: { sql: 'PEERS', peers: true } },
+                cards: [{ type: 'strip', query: 'peers', key: 'variable', value: 'value', when: { kind: 'eco' } }] }],
+        };
+        const spec = await loadReport(cfg, { base: 'https://app.test/', fetchText });
+        const sent = [];
+        const query = async (sql) => { sent.push(sql); return sql === 'LIST' ? [{ id: 'a', name: 'A' }] : sql === 'PEERS' ? [{ id: 'a', variable: 'v', value: 1 }] : [{ c: '617733120275513343' }]; };
+        const report = new Report({ spec, query, pane: document.getElementById('pane') });
+        await report.start();
+        report.setKind('area');
+        await report.chooseShape([{ type: 'Polygon', coordinates: [[[-120, 37], [-119.9, 37], [-119.9, 37.1], [-120, 37]]] }], { name: 'My area' });
+        await vi.waitFor(() => expect(sent).toContain('PEERS'));
+        await vi.waitFor(() => expect(report.peersResults()['bio/peers'].rows).toHaveLength(1));
     });
 });

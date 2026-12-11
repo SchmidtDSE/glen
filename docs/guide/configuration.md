@@ -869,6 +869,17 @@ With `"report": { "lazy": true }`, a section runs its queries only when it comes
 
 The Table tab ranks every subject by an overall score, from the peers queries of the sections it names. Each of those queries returns one row per subject and variable, with the columns `id`, `variable`, `label`, `value` and `dir` (1 when higher is better, −1 when lower is). Values are rounded to 6 significant digits, and a variable's percentile is the mid-rank of `dir × value` among the subjects in view, with ties sharing the midpoint. A section's score is the weighted mean of its variables' percentiles, and the overall score is the weighted mean of the section scores.
 
+**A drawn or uploaded area among them** ([#599](https://github.com/SchmidtDSE/glen/issues/599)). An area is not one of the ranked subjects, so a peers query has no rows for it. A peers query can name another query of its section, with the same columns but no `id`, that gives a subject's own rows (`"subject_rows": "one"`). It runs only while a subject outside the peers is chosen, typically over `{{CELLS}}`:
+
+```json
+"queries": {
+  "pillar": { "file": "sql/pillar-all.sql", "peers": true, "subject_rows": "one", "not_comparable": ["area_km2"] },
+  "one": { "file": "sql/pillar-one.sql" }
+}
+```
+
+With an area chosen, its strip cards place each of its values among the subjects', and the Table tab pins it as the first row, with the rank it would take among them (≈7) under the reader's weights. The subjects' own percentiles and ranks do not change. Variables in `not_comparable`, such as totals that grow with an area's size, are left out of the area's percentiles and score, and out of the scores it is ranked against; its strips say they are not compared. `get_ranking` reports the area as `chosen_area`.
+
 The reader can change the weights (0 to 3) and reverse a variable, and nothing re-runs. `scope` adds a choice between every subject and those whose `field` in that section's query is at least `min`. While the tab is open the map colours each subject's outline by its score with `map.ramp`. The link keeps the scope and weights (`?rank=`), and the agent can read the ranking with `get_ranking`. `open: true` opens the page on this tab. "Adjust the scoring" starts open, so readers see that the weights can change; `"scoring_open": false` starts it folded.
 
 ## App header
