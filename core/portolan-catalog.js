@@ -640,7 +640,12 @@ export class PortolanCatalog {
                         colormap: l.colormap,
                         rescale: l.rescale,
                         legendLabel: l.legendLabel || l.band?.unit || null,
-                        legendType: l.legendType || (l.band?.classes ? 'categorical' : null),
+                        // `legend_type: "stepped"` draws the classes as one bar of
+                        // colour steps, and "categorical" keeps a row each (#602)
+                        legendType: l.legendType === 'stepped'
+                            ? (l.band?.classes ? 'categorical' : null)
+                            : l.legendType || (l.band?.classes ? 'categorical' : null),
+                        legendStepped: l.legendType === 'stepped' ? true : l.legendType === 'categorical' ? false : null,
                         legendClasses: l.band?.classes
                             ? l.band.classes.map(c => ({ value: c.value, name: c.title || c.description || c.name || String(c.value), 'color-hint': c.color_hint || c['color-hint'] }))
                             : null,

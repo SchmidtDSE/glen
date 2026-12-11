@@ -107,3 +107,40 @@ describe('MapManager legend grouping (#328)', () => {
         expect(wrapper.querySelector('.legend-group-title').textContent).toContain('<img');
     });
 });
+
+/** Ordered raster classes as one stepped bar, every class still described (SchmidtDSE/glen#602). */
+describe('MapManager stepped legend (SchmidtDSE/glen#602)', () => {
+    const years = n => Array.from({ length: n }, (_, i) => ({
+        value: i + 1, name: `Lost in ${2001 + i}`,
+        'color-hint': (255 - i * 8).toString(16).padStart(2, '0') + '2020',
+    }));
+    const raster = (classes, legendStepped = null) => ({
+        displayName: 'Tree cover loss', type: 'raster', visible: true,
+        legendType: 'categorical', legendClasses: classes, legendStepped,
+    });
+
+    it('draws many ordered classes as one bar labelled at its ends', async () => {
+        const mm = createLegendManager({ L: raster(years(25)) });
+        await mm._showLegend('L');
+        const section = mm._legendContent.querySelector('.legend-section');
+        expect(section.querySelectorAll('.legend-item')).toHaveLength(0);
+        const steps = section.querySelectorAll('.legend-steps > span');
+        expect(steps).toHaveLength(25);
+        expect(steps[12].title).toBe('Lost in 2013');
+        expect([...section.querySelectorAll('.legend-labels span')].map(s => s.textContent)).toEqual(['Lost in 2001', 'Lost in 2025']);
+        const { legend } = mm.describeLegend('L');
+        expect(legend.display).toBe('stepped');
+        expect(legend.classes).toHaveLength(25);
+        expect(legend.classes[0]).toEqual({ value: 1, label: 'Lost in 2001', color: '#ff2020' });
+    });
+
+    it('keeps a row per class when config asks, or for few classes', async () => {
+        for (const state of [raster(years(25), false), raster(years(4))]) {
+            const mm = createLegendManager({ L: state });
+            await mm._showLegend('L');
+            expect(mm._legendContent.querySelector('.legend-steps')).toBeNull();
+            expect(mm._legendContent.querySelectorAll('.legend-item').length).toBe(state.legendClasses.length);
+            expect(mm.describeLegend('L').legend.display).toBeUndefined();
+        }
+    });
+});

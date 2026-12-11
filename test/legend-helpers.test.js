@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue } from '../app/legend-helpers.js';
+import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue, steppedLegend, STEPPED_MIN_CLASSES } from '../app/legend-helpers.js';
 
 describe('deriveContinuousLegend', () => {
     it('derives gradient + range from an interpolate fill-color expression', () => {
@@ -168,5 +168,45 @@ describe('deriveCategoricalLegend', () => {
 
     it('returns null for a match with no arms', () => {
         expect(deriveCategoricalLegend({ 'fill-color': ['match', ['get', 'g'], '#ccc'] })).toBeNull();
+    });
+});
+
+/** Ordered raster classes as one stepped colour bar (SchmidtDSE/glen#602). */
+describe('steppedLegend', () => {
+    // Hansen loss year, as the collection's render lists it: YlOrRd, 2001 to 2025
+    const RAMP = ['FFFFB2', 'FFF4A0', 'FFEA8E', 'FEDF7C', 'FED46A', 'FEC95B', 'FEBC54', 'FEAF4D', 'FDA247', 'FD9540',
+        'FC863A', 'F97534', 'F6642E', 'F45328', 'F14222', 'EA3421', 'DF2722', 'D41B23', 'CA0F24', 'BF0226',
+        'B30026', 'A60026', '990026', '8D0026', '800026'];
+    const lossYear = RAMP.map((c, i) => ({ value: i + 1, name: `Lost in ${2001 + i}`, 'color-hint': c }));
+    // NLCD's codes, numeric but not consecutive
+    const nlcd = [[11, '466B9F'], [12, 'D1DEF8'], [21, 'DEC5C5'], [22, 'D99282'], [23, 'EB0000'], [24, 'AB0000'],
+        [31, 'B3AC9F'], [41, '68AB5F'], [42, '1C5F2C'], [43, 'B5C58F'], [52, 'CCB879'], [71, 'DFDFC2'],
+        [81, 'DCD939'], [82, 'AB6C28'], [90, 'B8D9EB'], [95, '6C9FB8']].map(([value, c]) => ({ value, name: `Class ${value}`, color_hint: c }));
+
+    it('draws an ordered run of classes as steps in value order', () => {
+        const steps = steppedLegend([...lossYear].reverse());
+        expect(steps).toHaveLength(25);
+        expect(steps[0]).toEqual({ value: 1, name: 'Lost in 2001', color: '#FFFFB2' });
+        expect(steps[24]).toEqual({ value: 25, name: 'Lost in 2025', color: '#800026' });
+    });
+
+    it('keeps rows for few classes, codes that are not a run, and colours off one ramp', () => {
+        expect(steppedLegend(lossYear.slice(0, STEPPED_MIN_CLASSES - 1))).toBeNull();
+        expect(steppedLegend(nlcd)).toBeNull();
+        const shuffled = lossYear.map((c, i) => ({ ...c, 'color-hint': RAMP[(i * 7) % 25] }));
+        expect(steppedLegend(shuffled)).toBeNull();
+        expect(steppedLegend(lossYear.map(c => ({ ...c, value: `code-${c.value}` })))).toBeNull();
+    });
+
+    it('follows config both ways', () => {
+        expect(steppedLegend(lossYear, false)).toBeNull();
+        expect(steppedLegend(nlcd, true)).toHaveLength(16);
+        expect(steppedLegend(lossYear.slice(0, 3), true)).toHaveLength(3);
+    });
+
+    it('leaves out a class with no colour, as the tiles do, and needs two classes', () => {
+        const withClear = [{ value: 0, name: 'No loss' }, ...lossYear];
+        expect(steppedLegend(withClear)).toHaveLength(25);
+        expect(steppedLegend([lossYear[0]], true)).toBeNull();
     });
 });
