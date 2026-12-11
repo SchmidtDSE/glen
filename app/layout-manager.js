@@ -141,7 +141,7 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
 
     initSidebarResize(resizeHandle, defaultWidth);
     initSidebarCollapse(sidebar, hideBtn, showBtn);
-    sidebarHooks.tabs = sidebarTabs(sidebar, { chat, labels: appConfig.tabs });
+    sidebarHooks.tabs = sidebarTabs(sidebar, { chat, labels: appConfig.tabs, open: appConfig.sidebar?.open });
     // Takes over only below the narrow breakpoint, and hands back above it.
     sidebarHooks.sheet = initMobileSheet(sidebar);
 

@@ -311,9 +311,11 @@ async function boot(extraPlugins, progress, given = {}) {
         }
     }
 
-    // The tab the app opens on, once its content is in (sidebar.open): the
-    // reader's own last choice on this page still wins.
+    // The tab the app opens on (sidebar.open) showed from the first frame; a
+    // plugin's tab exists only now. An opening view whose content never came
+    // (the report failed) is dropped.
     if (appConfig.sidebar?.open) sidebarHooks.tabs?.openAppTab(appConfig.sidebar.open);
+    sidebarHooks.tabs?.settle();
 
     /* ── 5. Agent and chat ─────────────────────────────────────────────── */
     if (!chat) {

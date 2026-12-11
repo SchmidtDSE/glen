@@ -798,3 +798,15 @@ body.sidebar-mode .settings-cancel-btn:hover {
     background: var(--chrome-hover);
     color: var(--chrome-fg);
 }
+
+/* The tab a page opens on (sidebar.open), before its content is in. */
+body.sidebar-mode .panel-pending {
+    color: var(--chrome-fg-muted);
+    font-size: 13px;
+    padding: 8px 2px;
+    margin: 0;
+}
+
+body.sidebar-mode .panel-pending[hidden] {
+    display: none;
+}
