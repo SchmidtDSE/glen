@@ -660,7 +660,7 @@ Since v5 every app has one layout ([#572](https://github.com/SchmidtDSE/glen/iss
 
 The tabs are named for what the reader does there. An app may rename any tab with `tabs`, keyed by its id: `layers` (View), `report` (Explore), `table` or `chat`. Pages such as About, Methods and Data are links in the [app header](#app-header)'s nav, not tabs. When the tabs don't fit the sidebar, the tab bar scrolls.
 
-A page opens on Chat when the app has chat, else on Explore when the app has settings or charts, else on View. A tab the reader picks is remembered for that page. The agent never switches tabs: a tab that gains something while another is open, such as a chart the agent drew or a slider it made, gets a dot, and what arrived is brought into view when the reader opens it.
+A page opens on Chat when the app has chat, else on Explore when the app has settings or charts, else on View, unless the app names its own with `sidebar.open`. A tab the reader picks is remembered for that page, and wins over both. The agent never switches tabs: a tab that gains something while another is open, such as a chart the agent drew or a slider it made, gets a dot, and what arrived is brought into view when the reader opens it.
 
 The sidebar's left edge is draggable (width clamps to `[280px, 60vw]`), and a header button hides it for an unobstructed map; a "show" button on the map brings it back. Below a viewport width of 700px the sidebar is a bottom sheet with peek, half and full heights and the same tabs. The legend of a layer with no row and the H3 badge stay on the map.
 
@@ -677,6 +677,7 @@ v4's floating layout, and the splitter between the layer list and the chat, are 
 |---|---|---|---|
 | `default_width` | number | `480` | Starting width in pixels. The reader's last-dragged width (stored in `localStorage`) overrides this on reload, as long as it's within bounds. |
 | `title` | string | `"Data Assistant"` | Text in the sidebar's header, above the tabs. |
+| `open` | string | — | The tab the page opens on, by id (`layers`, `report`, `table`, `chat`, or a plugin's) or label (`"Explore"`). An Explore or Table tab opens once its content is in. A reader who picked a tab on an earlier visit gets that one instead. |
 
 ::: warning Remove hardcoded chat HTML
 If your `index.html` contains a `<div id="chat-container">` block with nested chat elements, **remove it**. The layout builds the chat itself, and removes the old scaffold on boot.

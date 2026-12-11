@@ -119,6 +119,7 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
     if (header) header.after(bar); else sidebar.prepend(bar);
 
     let active = openingTab({ stored: readTab(win), chat, view: views.view });
+    let pendingOpen = null;   // the app's opening tab, waiting for its content (openAppTab)
 
     const tabs = {
         get active() { return active; },
@@ -128,7 +129,10 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
             if (name in VIEWS && !views.has(name)) name = 'layers';
             active = name;
             news.delete(name);
-            if (chosen) writeTab(win, name);
+            if (chosen) {
+                writeTab(win, name);
+                pendingOpen = null;   // the reader's choice wins over the app's
+            }
             if (name in VIEWS) {
                 views.setCovered(false);
                 views.setView(name, { chosen });
@@ -161,6 +165,22 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
             if (readTab(win) === name) tabs.setTab(name);
             else render();
             return p;
+        },
+        /**
+         * Open the tab the app asks to open on (`sidebar.open`), by id or
+         * label, unless the reader has chosen a tab on this page before. An
+         * Explore or Table tab with nothing in it yet opens once its content
+         * arrives, if the reader has not picked a tab by then. Returns
+         * whether the tab is known.
+         */
+        openAppTab(want) {
+            if (typeof want !== 'string' || !want.trim() || readTab(win)) return false;
+            const w = want.trim().toLowerCase();
+            const id = Object.keys(buttons).find(n => n === w || buttons[n].textContent.trim().toLowerCase() === w);
+            if (!id) return false;
+            if (id in VIEWS && !views.has(id)) pendingOpen = id;
+            else tabs.setTab(id);
+            return true;
         },
         /** Mark a plugin's tab as having something new, unless it is open. */
         noteNews(name) {
@@ -199,6 +219,12 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
     // when Report empties) the tab follows, unless Chat is open.
     views.subscribe(v => {
         if (active in VIEWS && active !== v.view) active = v.view;
+        if (pendingOpen && views.has(pendingOpen)) {
+            const id = pendingOpen;
+            pendingOpen = null;
+            tabs.setTab(id);
+            return;
+        }
         render();
     });
 
