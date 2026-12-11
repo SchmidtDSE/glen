@@ -431,9 +431,9 @@ export class SdmTab {
         const box = this.$('[data-panel="upload"]');
         const s = this.state;
         const rec = s.uploadRec;
-        const open = this.env.openUpload && (this.env.canUpload?.() ?? true) ? '<button type="button" class="sdm-upload-btn">Upload GeoJSON</button>' : '';
+        const open = this.env.openUpload && (this.env.canUpload?.() ?? true) ? '<button type="button" class="sdm-upload-btn">Upload a file</button>' : '';
         if (!rec) {
-            box.innerHTML = `${open}<div class="sdm-help">A GeoJSON file of points, in longitude and latitude, up to 50,000. A column such as <code>presence</code> with 0 marks a true absence.</div>`;
+            box.innerHTML = `${open}<div class="sdm-help">A GeoJSON file of points, or a CSV file with longitude and latitude columns (such as a GBIF download), up to 50,000 points. A column such as <code>presence</code> with 0 marks a true absence.</div>`;
         } else {
             const attrs = (rec.attributes || []).filter(a => a.type !== 'json');
             const u = s.uploadOpts;
