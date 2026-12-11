@@ -10,7 +10,7 @@ import {
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
 import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes } from '../core/report.js';
-import { boundaryLayers, selectedFilter, boundaryIds } from '../app/subject-map.js';
+import { boundaryLayers, selectedFilter, boundaryIds, expandFilter, filterUsesTokens, addSubjectBoundary } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
 import { panelSection, SECTION } from '../app/panel-sections.js';
 import { ParamBus } from '../app/params.js';
@@ -1234,5 +1234,35 @@ describe('sections that load when they come into view', () => {
         const none = await make(true);
         none.report.choose('a');
         await vi.waitFor(() => expect(none.sent()).toContain('DEEP a'));
+    });
+});
+
+describe('a boundary filter that follows the controls (SchmidtDSE/glen#600)', () => {
+    const filter = ['all', ['<=', ['get', 'dist_max_km'], '{{WIDTH}}'], ['==', ['get', 'realm'], '{{REALM}}'], ['in', 'band {{WIDTH}} km', ['literal', ['x']]]];
+
+    it('puts the tokens in, a number as a number, and leaves tokens it does not know', () => {
+        expect(expandFilter(filter, { WIDTH: '50', REALM: 'Temperate' })).toEqual(
+            ['all', ['<=', ['get', 'dist_max_km'], 50], ['==', ['get', 'realm'], 'Temperate'], ['in', 'band 50 km', ['literal', ['x']]]]);
+        expect(expandFilter(filter, {})).toEqual(filter);
+        expect(filterUsesTokens(filter)).toBe(true);
+        expect(filterUsesTokens(['==', ['get', 'a'], 1])).toBe(false);
+        expect(filterUsesTokens(null)).toBe(false);
+    });
+
+    it('redraws the outlines and the chosen one with a new filter', () => {
+        const set = [];
+        const map = {
+            addSource() {}, addLayer() {}, on() {}, getLayer: () => true,
+            setFilter: (id, f) => set.push([id, f]), getCanvas: () => ({ style: {} }),
+        };
+        const boundary = { url: 'https://x/b.pmtiles', source_layer: 'b', id_prop: 'id', filter };
+        const o = addSubjectBoundary(map, boundary, { filter: expandFilter(filter, { WIDTH: '50', REALM: 'T' }) });
+        o.select('7');
+        const next = expandFilter(filter, { WIDTH: '100', REALM: 'T' });
+        set.length = 0;
+        o.setFilter(next);
+        const ids = boundaryIds().layers;
+        expect(set).toEqual([[ids.fill, next], [ids.line, next], [ids.selected, selectedFilter(boundary, '7', next)]]);
+        expect(set[2][1][0]).toBe('all');
     });
 });
