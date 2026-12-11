@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeAll, beforeEach } from 'vitest';
-import { initialView, loadHighlighter, HIGHLIGHT_THEME, addScripts, addStylesheets, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, resolveModels, NO_MODEL_SERVICE, MODEL_SERVICE_UNAVAILABLE } from '../core/boot.js';
+import { initialView, loadHighlighter, HIGHLIGHT_THEME, addScripts, addStylesheets, addFavicon, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, resolveModels, NO_MODEL_SERVICE, MODEL_SERVICE_UNAVAILABLE } from '../core/boot.js';
 
 describe('initialView', () => {
     it('opens on the whole world without a view', () => {
@@ -246,5 +246,24 @@ describe('runReadyHooks', () => {
         expect(started).toEqual(['hex', 'bad', 'charts']);
         releaseSlow();
         await expect(done).resolves.toBeUndefined();
+    });
+});
+
+describe('addFavicon', () => {
+    beforeEach(() => { document.head.innerHTML = ''; });
+    const base = 'https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@v5.4.0/core/boot.js';
+
+    it('gives a page with no icon GLEN\'s mark from the same release', () => {
+        const link = addFavicon({ base });
+        expect(link.href).toBe('https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@v5.4.0/app/assets/favicon.svg');
+        expect(document.head.querySelectorAll('link[rel="icon"]')).toHaveLength(1);
+    });
+
+    it('leaves an app\'s own icon alone, in any of its rel spellings', () => {
+        for (const rel of ['icon', 'shortcut icon', 'Icon']) {
+            document.head.innerHTML = `<link rel="${rel}" href="/mine.png">`;
+            expect(addFavicon({ base })).toBeNull();
+            expect(document.head.querySelectorAll('link').length).toBe(1);
+        }
     });
 });

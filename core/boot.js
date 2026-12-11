@@ -123,6 +123,24 @@ export function glenStylesheets(base = import.meta.url) {
     return ['style.css', 'chat.css', 'sidebar.css'].map((f) => ({ href: new URL(`../app/${f}`, base).href }));
 }
 
+/**
+ * Give the page GLEN's mark as its browser-tab icon, unless it sets its own.
+ * An app's own `<link rel="icon">` (any of rel's icon forms) is left alone.
+ * @param {Object} [opts]
+ * @param {Document} [opts.doc]
+ * @param {string} [opts.base] - this module's URL, to find the icon beside its release
+ * @returns {HTMLLinkElement|null} the link added, or null when the page had one
+ */
+export function addFavicon({ doc = document, base = import.meta.url } = {}) {
+    if (doc.head.querySelector('link[rel~="icon" i]')) return null;
+    const link = doc.createElement('link');
+    link.rel = 'icon';
+    link.type = 'image/svg+xml';
+    link.href = new URL('../app/assets/favicon.svg', base).href;
+    doc.head.appendChild(link);
+    return link;
+}
+
 const sameUrl = (el, attr, url, doc) => {
     const v = el.getAttribute(attr);
     return v != null && new URL(v, doc.baseURI).href === url;

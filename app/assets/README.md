@@ -10,9 +10,9 @@ https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/app/assets/<file>
 
 | File | Use |
 |---|---|
-| `glen-logo.svg` | GLEN mark for **light** backgrounds. **Placeholder** until a real one exists |
+| `glen-logo.svg` | GLEN mark and wordmark for **light** backgrounds |
 | `glen-logo-white.svg` | Same, knockout, for **dark** backgrounds |
-| `favicon.svg` | Browser-tab icon. **Placeholder** — a plain hexagon, nodding to the H3 grid, until GLEN has a mark |
+| `favicon.svg` | Browser-tab icon: the GLEN mark alone, dark on a light tab and light on a dark one |
 | `dse-mark.png` | Monogram — "DSE" + sprout, no wordmark. Legible small; **light** backgrounds |
 | `dse-mark-white.png` | Monogram, knockout, for **dark** backgrounds. **Derived, not official** — see below |
 | `dse-logo-black.png` | Full horizontal lockup for **light** backgrounds |
@@ -46,32 +46,23 @@ reissues the mark.
 
 ## Favicon
 
-`favicon.svg` is a placeholder: a single filled hexagon, kept plain so it
-survives a 16px browser tab. It stands in until GLEN has a real mark, at which
-point replace it here.
+`favicon.svg` is the GLEN mark alone, the same icon as the GLEN website's. It
+switches ink with the browser's colour scheme, so it reads in a light or a dark
+tab bar.
 
-Downstream apps link it from their `index.html`:
-
-```html
-<link rel="icon" type="image/svg+xml"
-      href="https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/app/assets/favicon.svg">
-```
-
-An app with its own branding should point this at its own icon instead.
+glen core adds it to a page that has no icon of its own (`addFavicon` in
+`core/boot.js`), from the same release as the page's glen. An app with its own
+branding sets its own `<link rel="icon">` in its `index.html`, and glen leaves
+it alone.
 
 ## GLEN mark
 
-A **regular** hexagon — the H3 motif the map is built on — holding a speech
-bubble, for the chat that drives it. The wordmark sits beside the mark, not
-inside it: inside a regular hexagon it renders around 8px at the header's 28px
-height and cannot be read, and stretching the hexagon to make room stops it
-being a hexagon.
+The hexed G from the GLEN website (https://schmidtdse.github.io/glen-website/,
+its `img/icons/GLightMode.svg` and `GDarkMode.svg`): one stroked path, a hexagon
+for the H3 grid that turns in to make a G. The inks are the website's, `#383227`
+on light backgrounds and `#F6F2ED` on dark ones. The wordmark sits beside the
+mark, as on the website.
 
-The bubble is solid rather than outlined. At a 28px header height the hexagon
-is only ~24px across, and a stroked bubble inside a stroked hexagon turns to
-mush.
-
-`test/glen-logo.test.js` asserts the six edges and six radii are equal so that
-trade cannot be quietly re-made, and that every corner of the bubble and the
-tip of its tail land inside the hexagon. It is a placeholder; replace both variants
-together when a real mark exists.
+`test/glen-logo.test.js` checks that both variants and the favicon draw the
+website's path exactly, in its inks. If the website's mark changes, copy the new
+path here and update the test.

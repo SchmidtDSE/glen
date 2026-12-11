@@ -34,7 +34,7 @@ import { PortolanCatalog, exportCatalogView } from './portolan-catalog.js';
 import { createCoreMapTools } from './map-tools.js';
 import { loadPrompts } from './prompt.js';
 import { ensurePanelActions } from '../app/panel-actions.js';
-import { initialView, loadHighlighter, loadStylesheets, addScripts, addStylesheets, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, resolveModels, runReadyHooks } from './boot.js';
+import { initialView, loadHighlighter, loadStylesheets, addScripts, addStylesheets, addFavicon, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, resolveModels, runReadyHooks } from './boot.js';
 import { createBootProgress } from '../app/boot-progress.js';
 import { createExportParts } from './export-parts.js';
 import { bindMapLink, linkParams, parseMapView } from '../app/link-state.js';
@@ -50,6 +50,8 @@ const AUTO_START = typeof window !== 'undefined' && !window.GLEN_CORE_MANUAL_STA
 let earlyProgress = AUTO_START ? createBootProgress() : null;
 // MapLibre, PMTiles and glen's stylesheets, unless the page already has them
 // (SchmidtDSE/glen#511). They start downloading now, beside the config.
+// GLEN's mark in the browser tab, unless the app's page sets its own icon
+if (typeof document !== 'undefined') addFavicon();
 const pageDeps = typeof document !== 'undefined'
     ? Promise.all([addStylesheets([...PAGE_STYLESHEETS, ...glenStylesheets()]), addScripts(PAGE_SCRIPTS)])
     : Promise.resolve();
