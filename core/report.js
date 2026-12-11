@@ -192,6 +192,8 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     if (!pane) throw new Error('the page has no layer panel for the report');
     const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane, extensions: ctx.reportExtensions || null });
     ctx.report = report;
+    // Shows the kind on show's outlines and hides the others' (set below)
+    let showOutlines = () => {};
 
     if (spec.subject) {
         ctx.tools.registerLocal(createChooseSubjectTool(report));
@@ -237,9 +239,10 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
             }).catch(err => console.error('[report] Subject outlines failed:', err));
         }
         if (report.shapeKinds.length) wireShapes(ctx, report);
-        report.onKind((kind) => {
+        showOutlines = (kind = report.kind) => {
             for (const [id, o] of outlines) o.show(id === kind);
-        });
+        };
+        report.onKind(showOutlines);
         report.subscribe((row, { source }) => {
             for (const [id, o] of outlines) o.select(row?.kind === id ? row.id : null);
             // A click on the map keeps the view; a link that gives one keeps it too.
@@ -263,6 +266,10 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     if (shown) report.showSections(shown, { source: 'start' });
     report.onSections((ids) => updateLink({ [SECTIONS_LINK_KEY]: sectionsLinkValue(report, ids) }));
     report.start({ initial: linkParams().get(SUBJECT_LINK_KEY) });
+    // start() sets the first kind without telling onKind. Outlines the map
+    // drew while the Table was starting were shown for no kind, so hidden,
+    // and could not be clicked.
+    showOutlines();
     return report;
 }
 
