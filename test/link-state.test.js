@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    parseMapView, formatMapView, parseLayerList, linkWith, updateLink, linkParams, bindMapLink, RESERVED_LINK_KEYS,
+    parseMapView, formatMapView, parseLayerList, linkWith, updateLink, linkParams, bindMapLink, RESERVED_LINK_KEYS, freshLink,
 } from '../app/link-state.js';
 
 beforeEach(() => history.replaceState(null, '', '/app/'));
@@ -129,5 +129,20 @@ describe('bindMapLink', () => {
         bindMapLink(mm, ['a']);
         mm.showLayer('hex-1');
         expect(location.search).toBe('');
+    });
+});
+
+/** The app's name links to a fresh start, keeping only what picks the app. */
+describe('freshLink', () => {
+    it('drops the reader\'s choices and the fragment', () => {
+        expect(freshLink('https://ex.org/app/?map=7/18/-77&layers=a,b&years=2005&subject=county:06001#data'))
+            .toBe('https://ex.org/app/');
+    });
+
+    it('keeps the keys that pick a hosted app', () => {
+        expect(freshLink('https://ex.org/maps/?app=padus&map=7/18/-77'))
+            .toBe('https://ex.org/maps/?app=padus');
+        expect(freshLink('https://ex.org/maps/?layers=x&c=abc123&config=https%3A%2F%2Fex.org%2Fa.json'))
+            .toBe('https://ex.org/maps/?config=https%3A%2F%2Fex.org%2Fa.json&c=abc123');
     });
 });

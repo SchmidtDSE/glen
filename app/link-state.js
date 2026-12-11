@@ -22,6 +22,34 @@
 /** Query keys that belong to core, which a control's id may not use. */
 export const RESERVED_LINK_KEYS = new Set(['map', 'layers', 'harness', 'subject', 'sections', 'sdm']);
 
+/**
+ * Query keys that say which app a page is, not what the reader chose: a
+ * hosted app's config (`app`, `config`, `c`) and a development harness.
+ */
+const APP_LINK_KEYS = ['app', 'config', 'c', 'harness'];
+
+/** What the link to a fresh start says when hovered. */
+export const FRESH_LINK_TITLE = 'Start again, with nothing chosen';
+
+/**
+ * The page's link with none of the reader's choices: no view, layers,
+ * controls, subject or fragment, only the keys that pick the app itself
+ * (SchmidtDSE/glen#506). The app's name links here, so a reader can start
+ * again from the app's own defaults.
+ * @param {string} href
+ * @returns {string}
+ */
+export function freshLink(href) {
+    const url = new URL(href);
+    const keep = new URLSearchParams();
+    for (const key of APP_LINK_KEYS) {
+        for (const v of url.searchParams.getAll(key)) keep.append(key, v);
+    }
+    url.search = keep.toString();
+    url.hash = '';
+    return url.href;
+}
+
 const finite = (s) => (s !== '' && s != null && Number.isFinite(Number(s)) ? Number(s) : null);
 
 /**

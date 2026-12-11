@@ -27,6 +27,7 @@
 
 import { githubIcon, leafIcon, infoIcon, mailIcon, databaseIcon } from './icons.js';
 import { resolveDataLink } from './data-page.js';
+import { freshLink, FRESH_LINK_TITLE } from './link-state.js';
 
 /** Carbon dashboard for NRP-hosted LLM usage, shown as a nav entry. */
 export const CARBON_DASHBOARD_URL = 'https://carbon-api.nrp-nautilus.io/';
@@ -63,7 +64,7 @@ export function defaultBrandLogo() {
         src: asset('glen-logo.svg'),
         src_dark: asset('glen-logo-white.svg'),
         alt: 'GLEN',
-        href: 'https://schmidtdse.github.io/glen-website/a/',
+        href: 'https://schmidtdse.github.io/glen-website/',
     };
 }
 
@@ -278,7 +279,8 @@ export function buildAppHeader(appConfig, doc = document) {
     const brandZone = el(doc, 'div', { class: 'app-header-brand' });
     if (cfg.brand) brandZone.appendChild(logoEl(doc, cfg.brand, 'app-header-logo'));
     if (cfg.title) {
-        const title = el(doc, 'span', { class: 'app-header-title' });
+        // The app's name starts it again from its defaults
+        const title = el(doc, 'a', { class: 'app-header-title', href: freshLink(doc.location?.href || globalThis.location.href), title: FRESH_LINK_TITLE });
         title.textContent = cfg.title;
         brandZone.appendChild(title);
     }

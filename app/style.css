@@ -2730,3 +2730,14 @@ body.theme-dark .app-header-logo--dark {
 .legend-colorbar.legend-steps > span {
     flex: 1 1 0;
 }
+
+/* The app's name links to a fresh start (SchmidtDSE/glen#506) */
+a.app-header-title,
+.sidebar-title-link {
+    color: inherit;
+    text-decoration: none;
+}
+a.app-header-title:hover,
+.sidebar-title-link:hover {
+    text-decoration: underline;
+}
