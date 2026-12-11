@@ -113,6 +113,8 @@ export class MapManager {
         this._basemaps = structuredClone(BASEMAPS);
         const customBasemap = options.customBasemap;
         this._customBasemapLabel = customBasemap?.label || null;
+        // A line of plain text above the layer list (`layers_note`)
+        this._layersNote = typeof options.layersNote === 'string' && options.layersNote.trim() ? options.layersNote.trim() : null;
         if (customBasemap?.url) {
             this._basemaps.natgeo.source.tiles = [customBasemap.url];
             this._basemaps.natgeo.source.attribution = customBasemap.attribution || '';
@@ -2451,6 +2453,12 @@ export class MapManager {
         }
         mapBody.appendChild(btnGroup);
 
+        if (this._layersNote) {
+            const note = document.createElement('p');
+            note.className = 'layers-note';
+            note.textContent = this._layersNote;
+            layersBody.appendChild(note);
+        }
         const layerControls = document.createElement('div');
         layerControls.id = 'layer-controls-container';
         layerControls.className = 'checkbox-group';
