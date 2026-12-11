@@ -216,6 +216,9 @@ export function panelViews(pane) {
     const stored = readView(win);
     // what arrived in a view while it was not on show, revealed when it is
     const waiting = new Map();
+    // views the app opens on before their content is in (sidebar.open), each
+    // with a loading note until it arrives
+    const expected = new Map();   // name → the note
 
     const views = {
         view: stored || 'layers',
@@ -225,7 +228,32 @@ export function panelViews(pane) {
         chosen: Boolean(stored),
         /** Whether a view has anything to show. */
         has(name) {
-            return name === 'report' ? views.available : hasView(pane, name);
+            return expected.has(name) || (name === 'report' ? views.available : hasView(pane, name));
+        },
+        /**
+         * Count a view as there before its content is, for a page that opens
+         * on it: it shows a loading note until the content arrives, or until
+         * settle() says none is coming.
+         */
+        expect(name) {
+            if (!(name in VIEWS) || name === 'layers' || expected.has(name) || hasView(pane, name)) return;
+            const note = doc.createElement('p');
+            note.className = 'panel-pending';
+            note.dataset.view = name;
+            note.setAttribute('aria-busy', 'true');
+            note.textContent = 'Loading…';
+            pane.appendChild(note);
+            expected.set(name, note);
+            render();
+        },
+        /** Stop expecting content that did not come: the view goes if it is empty. */
+        settle(name) {
+            const note = expected.get(name);
+            if (!note) return;
+            note.remove();
+            expected.delete(name);
+            if (views.view === name && !views.has(name)) views.view = 'layers';
+            render();
         },
         setView(name, { chosen: byVisitor = false } = {}) {
             if (!(name in VIEWS)) return;
@@ -267,6 +295,7 @@ export function panelViews(pane) {
 
     function render() {
         pane.dataset.view = views.view;
+        for (const [name, note] of expected) note.hidden = views.view !== name || views.covered;
         // the first section the view shows has no rule above it
         const shown = VIEWS[views.view].map(n => findSection(pane, n)).filter(sec => sec && !sec.hidden);
         for (const sec of pane.querySelectorAll(':scope > .panel-section')) sec.classList.toggle('view-first', sec === shown[0]);
@@ -280,6 +309,10 @@ export function panelViews(pane) {
     function sync() {
         const was = views.available;
         views.available = hasReport(pane);
+        // an expected view's content has arrived: its loading note goes
+        for (const [name, note] of [...expected]) {
+            if (hasView(pane, name)) { note.remove(); expected.delete(name); }
+        }
         if (views.available && !was && !views.chosen && !views.news.has('report')) {
             views.chosen = true;
             views.view = 'report';

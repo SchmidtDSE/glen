@@ -274,12 +274,12 @@ describe('legends under their rows on a phone', () => {
 
 describe('the tab an app opens on (sidebar.open)', () => {
     beforeEach(() => localStorage.clear());
-    function build() {
+    function build(open) {
         document.body.innerHTML = '<aside id="sidebar"><div id="sidebar-header"></div><div id="sidebar-layers-pane"></div></aside>';
         const pane = document.getElementById('sidebar-layers-pane');
         panelSection(pane, SECTION.MAP, { title: 'Basemap' });
         panelSection(pane, SECTION.LAYERS, { title: 'Layers' });
-        const tabs = sidebarTabs(document.getElementById('sidebar'), { chat: true });
+        const tabs = sidebarTabs(document.getElementById('sidebar'), { chat: true, open });
         return { tabs, pane };
     }
     const fillExplore = async (pane) => {
@@ -287,27 +287,43 @@ describe('the tab an app opens on (sidebar.open)', () => {
         section.hidden = false;
         await tick();
     };
+    const tab = name => document.querySelector(`.sidebar-tab[data-tab="${name}"]`);
 
-    it('opens on the app\'s tab, by id or label, once its content arrives', async () => {
-        const { tabs, pane } = build();
-        expect(tabs.active).toBe('chat');
-        expect(tabs.openAppTab('Explore')).toBe(true);
-        expect(tabs.active).toBe('chat');      // nothing in Explore yet
-        await fillExplore(pane);
+    it('opens on Explore from the first frame, loading until the report is in', async () => {
+        const { tabs, pane } = build('Explore');
         expect(tabs.active).toBe('report');
-        expect(tabs.openAppTab('nowhere')).toBe(false);
+        expect(document.body.dataset.tab).toBe('report');
+        expect(tab('report').hidden).toBe(false);
+        const note = pane.querySelector('.panel-pending');
+        expect(note.hidden).toBe(false);
+        expect(note.getAttribute('aria-busy')).toBe('true');
+        await tick();
+        expect(tab('report').classList.contains('is-busy')).toBe(true);
+        await fillExplore(pane);
+        expect(pane.querySelector('.panel-pending')).toBeNull();
+        expect(tabs.active).toBe('report');
+        tabs.settle();
+        expect(tabs.active).toBe('report');
     });
 
-    it('gives way to the reader: a tab picked before, or picked while Explore was empty', async () => {
-        const first = build();
-        first.tabs.openAppTab('report');
+    it('opens on what it would have when no report comes, and gives way to the reader', async () => {
+        const none = build('report');
+        none.tabs.settle();
+        expect(none.tabs.active).toBe('chat');
+        expect(tab('report').hidden).toBe(true);
+        expect(none.pane.querySelector('.panel-pending')).toBeNull();
+        // a tab the reader picked on an earlier visit wins
         document.querySelector('.sidebar-tab[data-tab="layers"]').click();
-        await fillExplore(first.pane);
-        expect(first.tabs.active).toBe('layers');
-        // remembered on the next visit
-        const again = build();
-        expect(again.tabs.openAppTab('report')).toBe(false);
-        await fillExplore(again.pane);
+        const again = build('report');
         expect(again.tabs.active).toBe('layers');
+        expect(again.pane.querySelector('.panel-pending')).toBeNull();
+    });
+
+    it('opens on a plugin\'s tab once the plugin adds it', () => {
+        const { tabs } = build('SDM');
+        expect(tabs.active).toBe('chat');
+        tabs.addTab('sdm', 'SDM');
+        expect(tabs.openAppTab('SDM')).toBe(true);
+        expect(tabs.active).toBe('sdm');
     });
 });

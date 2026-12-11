@@ -677,7 +677,7 @@ v4's floating layout, and the splitter between the layer list and the chat, are 
 |---|---|---|---|
 | `default_width` | number | `480` | Starting width in pixels. The reader's last-dragged width (stored in `localStorage`) overrides this on reload, as long as it's within bounds. |
 | `title` | string | `"Data Assistant"` | Text in the sidebar's header, above the tabs. |
-| `open` | string | — | The tab the page opens on, by id (`layers`, `report`, `table`, `chat`, or a plugin's) or label (`"Explore"`). An Explore or Table tab opens once its content is in. A reader who picked a tab on an earlier visit gets that one instead. |
+| `open` | string | — | The tab the page opens on, by id (`layers`, `report`, `table`, `chat`, or a plugin's) or label (`"Explore"`). The page opens on it at once; an Explore or Table tab says it is loading until its content is in, and if none comes (the report failed) the page shows the tab it would have opened on. A reader who picked a tab on an earlier visit gets that one instead. |
 
 ::: warning Remove hardcoded chat HTML
 If your `index.html` contains a `<div id="chat-container">` block with nested chat elements, **remove it**. The layout builds the chat itself, and removes the old scaffold on boot.

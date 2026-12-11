@@ -86,7 +86,7 @@ export function openingTab({ stored, chat, view }) {
  * @returns {{ readonly active: string, setTab: (name: string, opts?: {chosen?: boolean}) => void,
  *   addTab: (name: string, label: string) => HTMLElement|null, noteNews: (name: string) => void, bar: HTMLElement }}
  */
-export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
+export function sidebarTabs(sidebar, { chat = true, labels = {}, open = null } = {}) {
     const doc = sidebar.ownerDocument;
     const win = doc.defaultView;
     const pane = doc.getElementById('sidebar-layers-pane');
@@ -119,6 +119,18 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
     if (header) header.after(bar); else sidebar.prepend(bar);
 
     let active = openingTab({ stored: readTab(win), chat, view: views.view });
+    // The app's own opening tab (sidebar.open), from the first frame: Explore
+    // or Table shows loading until its content is in. The reader's last
+    // choice on this page still wins.
+    const want = typeof open === 'string' ? open.trim().toLowerCase() : '';
+    const openId = want ? Object.keys(buttons).find(n => n === want || buttons[n].textContent.trim().toLowerCase() === want) : null;
+    if (openId && !readTab(win)) {
+        if (openId in VIEWS) {
+            views.expect(openId);
+            views.setView(openId);
+        }
+        active = openId;
+    }
     let pendingOpen = null;   // the app's opening tab, waiting for its content (openAppTab)
 
     const tabs = {
@@ -182,6 +194,20 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
             else tabs.setTab(id);
             return true;
         },
+        /**
+         * The app's start-up is done: an opening view whose content never
+         * came is dropped, and the page shows what it would have opened on.
+         */
+        settle() {
+            if (!openId || !(openId in VIEWS)) return;
+            const was = active;
+            views.settle(openId);
+            if (was === openId && !views.has(openId)) {
+                active = openingTab({ stored: null, chat, view: views.view });
+                if (active in VIEWS) views.setView(active); else views.setCovered(true);
+            }
+            render();
+        },
         /** Mark a plugin's tab as having something new, unless it is open. */
         noteNews(name) {
             if (!(name in panes) || name === active) return;
@@ -194,7 +220,8 @@ export function sidebarTabs(sidebar, { chat = true, labels = {} } = {}) {
     function busy(name) {
         if (name === 'chat') return doc.getElementById('chat-messages')?.getAttribute('aria-busy') === 'true';
         if (name in panes) return Boolean(panes[name].querySelector('[aria-busy="true"]'));
-        return VIEWS[name].some(s => findSection(pane, s)?.querySelector('[aria-busy="true"]'));
+        return VIEWS[name].some(s => findSection(pane, s)?.querySelector('[aria-busy="true"]'))
+            || Boolean(pane.querySelector(`.panel-pending[data-view="${name}"]`));
     }
 
     function render() {
