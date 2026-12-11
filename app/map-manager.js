@@ -16,7 +16,7 @@ import { coerceFilter, fieldKind, filterFields } from './filter-types.js';
 import { filterUsesTokens } from './filter-tokens.js';
 import { numericStyleValue, numericStyleNote } from './style-numbers.js';
 import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpression, rewriteValueColumn, PALETTES, buildHeightExpression, buildFlatHeightExpression, defaultExtrusionMaxHeight, applicableScale, describeHexRange } from './hex-layer-helpers.js';
-import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue } from './legend-helpers.js';
+import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue, steppedLegend } from './legend-helpers.js';
 import { mountOverlay, SLOT } from './overlay-rail.js';
 import { ensurePanelActions } from './panel-actions.js';
 import { panelSection, panelViews, revealInPanel, SECTION } from './panel-sections.js';
@@ -260,7 +260,7 @@ export class MapManager {
      * Register a single layer on the map.
      */
     registerLayer(config) {
-        const { layerId, datasetId, group, groupCollapsed, sidebar, displayName, type, paint, outlinePaint, renderType, columns, tooltipFields, defaultVisible, colormap, rescale, legendLabel, legendType, legendClasses, legendRange, legendGradient } = config;
+        const { layerId, datasetId, group, groupCollapsed, sidebar, displayName, type, paint, outlinePaint, renderType, columns, tooltipFields, defaultVisible, colormap, rescale, legendLabel, legendType, legendClasses, legendStepped, legendRange, legendGradient } = config;
         // A default filter with the controls' tokens in it is theirs to fill in
         // (param-filters.js, SchmidtDSE/glen#604); drawn unfilled it would hide
         // every feature, so until then the layer shows them all.
@@ -388,6 +388,7 @@ export class MapManager {
                 legendLabel: legendLabel || null,
                 legendType: legendType || null,
                 legendClasses: legendClasses || null,
+                legendStepped: typeof legendStepped === 'boolean' ? legendStepped : null,
                 legendRange: legendRange || null,
                 legendGradient: legendGradient || null,
                 control: null,   // filled in by _registerControl when config.control is set
@@ -489,6 +490,8 @@ export class MapManager {
             legendLabel: legendLabel || null,
             legendType: legendType || null,
             legendClasses: legendClasses || null,
+            // Ordered classes as one stepped bar: true, false, or decided by the classes (#602)
+            legendStepped: typeof legendStepped === 'boolean' ? legendStepped : null,
             legendRange: legendRange || null,
             legendGradient: legendGradient || null,
             control: null,   // filled in by _registerControl when config.control is set
@@ -1846,17 +1849,22 @@ export class MapManager {
         if (!state) return { error: `Unknown layer: ${layerId}` };
 
         const type = this._resolvedLegendType(state);
-        const categorical = type === 'categorical' ? this._categoricalLegend(state) : null;
+        // A raster's classes too, so the agent can name a class's colour (#602)
+        const categorical = type === 'categorical' || type === 'raster' ? this._categoricalLegend(state) : null;
+        const stepped = categorical && this._steppedLegend(state, categorical);
         return {
             displayName: state.displayName,
             legend: {
                 type,
                 rendered: !!type && state.visible && !state.legendHidden,
                 ...(state.legendLabel && { units: state.legendLabel }),
+                // Drawn as one stepped bar; every class is still listed (#602)
+                ...(stepped && { display: 'stepped' }),
                 ...(categorical && {
                     classes: categorical.classes.map(c => ({
                         ...(c.value !== undefined && { value: c.value }),
                         label: c.name ?? `Class ${c.value}`,
+                        ...(state.type === 'raster' && (c['color-hint'] || c.color_hint) && { color: this._safeColorHint(c['color-hint'] || c.color_hint) }),
                     })),
                 }),
             },
@@ -3098,6 +3106,16 @@ export class MapManager {
     }
 
     /**
+     * A raster's classes as one stepped colour bar, or null for rows
+     * (SchmidtDSE/glen#602). Only a raster's own classes: a recoloured vector's
+     * classes come from its paint, in no order.
+     */
+    _steppedLegend(state, categorical) {
+        if (state.type !== 'raster' || categorical.derived) return null;
+        return steppedLegend(categorical.classes, state.legendStepped ?? null);
+    }
+
+    /**
      * An agent-supplied label for one legend class, or null. Values arrive from
      * the model as strings even when the paint matches numbers, so compare
      * stringified (and join array-valued match arms the way they render).
@@ -3514,7 +3532,29 @@ export class MapManager {
             ? this._continuousVectorLegend(state)
             : null;
 
-        if (categorical) {
+        const steps = categorical && this._steppedLegend(state, categorical);
+
+        if (steps) {
+            // Ordered classes, such as loss years, as one bar of colour steps
+            // labelled at its ends; each step names its class on hover (#602)
+            const bar = document.createElement('div');
+            bar.className = 'legend-colorbar legend-steps';
+            for (const step of steps) {
+                const span = document.createElement('span');
+                span.style.background = this._safeColorHint(step.color);
+                span.title = step.name;
+                bar.appendChild(span);
+            }
+            const labels = document.createElement('div');
+            labels.className = 'legend-labels';
+            for (const step of [steps[0], steps[steps.length - 1]]) {
+                const span = document.createElement('span');
+                span.textContent = step.name;
+                labels.appendChild(span);
+            }
+            item.appendChild(bar);
+            item.appendChild(labels);
+        } else if (categorical) {
             for (const cls of categorical.classes) {
                 const row = document.createElement('div');
                 row.className = 'legend-item';

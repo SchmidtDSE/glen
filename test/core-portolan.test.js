@@ -346,6 +346,31 @@ describe('PortolanCatalog', () => {
         expect(d.styles).toContainEqual(expect.objectContaining({ name: 'categorical', colours_by: expect.objectContaining({ property: 'Damage', values: ['road_damage', 'road_blockage'] }) }));
     });
 
+    it('passes legend_type "stepped" and "categorical" to the legend, and keeps the class colours in the tiles (SchmidtDSE/glen#602)', async () => {
+        const url = 'https://example.org/cat/loss/collection.json';
+        const loss = {
+            type: 'Collection', id: 'loss', links: [],
+            assets: { data: { href: './loss.tif', type: 'image/tiff; application=geotiff; profile=cloud-optimized', roles: ['data'],
+                bands: [{ 'classification:classes': [
+                    { value: 1, title: 'Lost in 2001', color_hint: 'FFFFB2' },
+                    { value: 2, title: 'Lost in 2002', color_hint: 'FD9540' },
+                    { value: 3, title: 'Lost in 2003', color_hint: '800026' },
+                ] }] } },
+        };
+        const load = async (legend_type) => {
+            const c = new PortolanCatalog({ ...deps, fetchJson: async (u) => (u === url ? structuredClone(loss) : deps.fetchJson(u)) });
+            await c.load({ collections: [{ collection_url: url, assets: [{ id: 'data', ...(legend_type && { legend_type }) }] }] });
+            return c.getMapLayerConfigs()[0];
+        };
+        const stepped = await load('stepped');
+        expect(stepped).toMatchObject({ legendType: 'categorical', legendStepped: true });
+        expect(stepped.legendClasses).toHaveLength(3);
+        expect(decodeURIComponent(stepped.source.tiles[0])).toContain('"3":[128,0,38,255]');
+        expect(await load('categorical')).toMatchObject({ legendType: 'categorical', legendStepped: false });
+        expect(await load(null)).toMatchObject({ legendType: 'categorical', legendStepped: null });
+        expect((await load(null)).source.tiles[0]).toBe(stepped.source.tiles[0]);
+    });
+
     it("draws a raster with its collection's published render (#440)", async () => {
         const url = 'https://example.org/cat/kids/collection.json';
         const kids = {

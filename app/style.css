@@ -2714,3 +2714,12 @@ body.theme-dark .app-header-logo--dark {
 .sdm-notes { padding-left: 18px; color: var(--text-2); }
 .sdm-links { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 6px; }
 .sdm-code { max-height: 320px; overflow: auto; font-size: 11px; background: var(--surface); padding: 8px; border-radius: 6px; white-space: pre; }
+
+/* Ordered raster classes as one bar of colour steps (SchmidtDSE/glen#602) */
+.legend-colorbar.legend-steps {
+    display: flex;
+    overflow: hidden;
+}
+.legend-colorbar.legend-steps > span {
+    flex: 1 1 0;
+}

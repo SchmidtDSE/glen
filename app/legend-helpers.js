@@ -174,3 +174,58 @@ export function legendFromPaint(paint) {
     if (deriveContinuousLegend(paint)) return { legendType: 'continuous', legendClasses: null };
     return { legendType: null, legendClasses: null };
 }
+
+/** Fewest classes that turn into a stepped colour bar without config asking (SchmidtDSE/glen#602). */
+export const STEPPED_MIN_CLASSES = 9;
+
+/** An "RRGGBB" or "#RRGGBB" colour as [r, g, b], or null. */
+function rgb(hint) {
+    const h = String(hint ?? '').replace(/^#/, '');
+    return /^[0-9a-fA-F]{6}$/.test(h) ? [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)) : null;
+}
+
+/** Relative luminance (WCAG) of [r, g, b]. */
+function luminance([r, g, b]) {
+    const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/**
+ * A raster's classes as one stepped colour bar, in value order, or null when
+ * they stay one row each (SchmidtDSE/glen#602). The tiles are not affected:
+ * they keep the classes' own colours either way.
+ *
+ * Every class needs a numeric value; a class with no colour is left out, as
+ * the tiles leave it clear. With `mode` true (config `legend_type: "stepped"`)
+ * that is all. With `mode` false (`legend_type: "categorical"`) the rows stay.
+ * Otherwise the bar is drawn only for an ordered variable, such as a year:
+ * at least {@link STEPPED_MIN_CLASSES} classes whose values are consecutive
+ * integers and whose colours get steadily lighter or darker along one ramp.
+ * Numbered land-cover codes fail one test or the other and keep their rows.
+ *
+ * @param {Array<Object>} classes - legend classes (`value`, `name`, `color-hint`)
+ * @param {boolean|null} [mode]
+ * @returns {Array<{value: number, name: string, color: string}>|null}
+ */
+export function steppedLegend(classes, mode = null) {
+    if (mode === false || !Array.isArray(classes)) return null;
+    const steps = [];
+    for (const c of classes) {
+        const value = c?.value === '' || c?.value == null ? NaN : Number(c.value);
+        if (!Number.isFinite(value)) return null;
+        const colour = rgb(c['color-hint'] ?? c.color_hint);
+        if (!colour) continue;
+        steps.push({ value, name: c.name ?? c.title ?? String(c.value), color: `#${String(c['color-hint'] ?? c.color_hint).replace(/^#/, '')}`, colour });
+    }
+    if (steps.length < 2) return null;
+    steps.sort((a, b) => a.value - b.value);
+    if (mode !== true) {
+        if (steps.length < STEPPED_MIN_CLASSES) return null;
+        if (steps.some((s, i) => i && (!Number.isInteger(s.value) || s.value !== steps[i - 1].value + 1))) return null;
+        const lum = steps.map(s => luminance(s.colour));
+        const rising = lum.every((l, i) => !i || l >= lum[i - 1] - 0.005);
+        const falling = lum.every((l, i) => !i || l <= lum[i - 1] + 0.005);
+        if (!rising && !falling) return null;
+    }
+    return steps.map(({ value, name, color }) => ({ value, name, color }));
+}
