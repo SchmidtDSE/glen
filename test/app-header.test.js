@@ -318,6 +318,16 @@ describe('buildAppHeader', () => {
         expect(document.querySelectorAll('#app-header-nav a')).toHaveLength(3);
     });
 
+    it('links the app\'s name to a fresh start (SchmidtDSE/glen#506)', () => {
+        history.replaceState(null, '', '/app/?map=7/18/-77&layers=a#data');
+        buildAppHeader({ header: { enabled: true, title: 'Coasts' } }, document);
+        const title = document.querySelector('.app-header-title');
+        expect(title.tagName).toBe('A');
+        expect(title.textContent).toBe('Coasts');
+        expect(title.getAttribute('href')).toBe(`${location.origin}/app/`);
+        history.replaceState(null, '', '/');
+    });
+
     it('absorbs nothing when there is no nav to show', () => {
         const res = buildAppHeader(
             { header: { enabled: true, title: 'X' }, links: { contact: false, data: false } }, document);

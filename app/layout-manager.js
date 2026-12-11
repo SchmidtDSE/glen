@@ -23,6 +23,7 @@
 
 import { buildAppHeader, resolveHeaderConfig } from './app-header.js';
 import { applyTheme } from './theme.js';
+import { freshLink, FRESH_LINK_TITLE } from './link-state.js';
 import { initMobileSheet } from './mobile-sheet.js';
 import { sidebarTabs } from './sidebar-tabs.js';
 import { micIcon } from './icons.js';
@@ -72,7 +73,10 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
 
     const header = el('div', { id: 'sidebar-header' });
     const h3 = el('h3');
-    h3.textContent = title;
+    // The app's name starts it again from its defaults
+    const home = el('a', { class: 'sidebar-title-link', href: freshLink(location.href), title: FRESH_LINK_TITLE });
+    home.textContent = title;
+    h3.appendChild(home);
     const hideBtn = el('button', { id: 'sidebar-hide', title: 'Hide sidebar' });
     hideBtn.textContent = '→';
     header.append(h3, hideBtn);

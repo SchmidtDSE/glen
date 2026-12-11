@@ -93,6 +93,8 @@ https://my-app.example.org/?map=9/18.1/-77.3&layers=parishes,road-blockages&year
 
 The address is rewritten in place, so moving the map adds nothing to the browser's history. Layers the agent drew (hex layers, uploads) and charts it made are not in the link. A value in a link is checked before it is used: a view must be on the globe, a layer must be one of the app's, and a control's value must be one of its options.
 
+The app's name, in the header and at the top of the sidebar, links to the page with none of these keys, so a reader can start again from the app's defaults. The keys that pick a hosted app (`app`, `config`, `c`) stay.
+
 ## Collections
 
 Each entry in `collections` is a collection's URL, its id (found under `catalog`), or an object:
