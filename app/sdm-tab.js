@@ -589,6 +589,7 @@ export class SdmTab {
             this._status(r.cached || secs < 3 ? 'Done (stored result).' : `Done in ${secs} s.`);
             s.result = r;
             s.spec = spec;
+            s.of = of;
             s.view = 'current';
             this.$('.sdm-intro').hidden = true;
             this._showLayers(r.artifacts.map_layers);
@@ -763,6 +764,30 @@ export class SdmTab {
             pre.hidden = !open;
             pre.textContent = open ? code[b.dataset.lang]() : '';
         }));
+    }
+
+    /**
+     * The tab's part of the export (core/export-parts.js): the fitted model
+     * as a section (app/sdm-export.js), once there is one.
+     * @param {Object} [opts] - { pageUrl, now }
+     */
+    exportPart({ pageUrl = () => (typeof location !== 'undefined' ? location.href : '') } = {}) {
+        return {
+            ready: () => Boolean(this.state.result && this.state.spec),
+            sections: async () => {
+                const { sdmTurn, cardFigure } = await import('./sdm-export.js');
+                const s = this.state;
+                if (!s.result || !s.spec) return [];
+                this._exportTurns = [sdmTurn({ spec: s.spec, result: s.result, of: s.of || {} }, {
+                    serverUrl: this.env.serverUrl(),
+                    methodsUrl: this.o.methods_url,
+                    pageUrl: pageUrl(),
+                    figure: cardFigure(this.$('.sdm-card')),
+                })];
+                return this._exportTurns;
+            },
+            turns: () => this._exportTurns || [],
+        };
     }
 
     _renderProtected(share) {

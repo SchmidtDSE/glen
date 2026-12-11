@@ -30,6 +30,7 @@ import { SdmTab } from '../../app/sdm-tab.js';
 import { parseLinkSpec } from '../../app/sdm.js';
 import { loadH3 } from '../../app/h3-grid.js';
 import { updateLink, linkParams } from '../../app/link-state.js';
+import { glenStylesheets } from '../boot.js';
 
 /** The page link's key for a fitted request. */
 export const SDM_LINK_KEY = 'sdm';
@@ -82,6 +83,33 @@ export default {
             if (spec && tab.ready && tab.applySpec(spec)) return tab.fit();
             return null;
         })();
+        // the fitted model in the export, after the report (no .zip: SchmidtDSE/glen#585)
+        if (ctx.addExport) ctx.addExport(sdmExportPart(tab, { win }));
         ctx.sdm = { tab, ready: start };
     },
 };
+
+/**
+ * The SDM tab's part of the export: its section, and its card's styles from
+ * glen's stylesheet over the export's light palette (app/report-export.js).
+ */
+export function sdmExportPart(tab, {
+    win = globalThis.window,
+    fetchCss = (url) => fetch(url).then(r => (r.ok ? r.text() : '')),
+    cssUrl = glenStylesheets(import.meta.url)[0].href,
+} = {}) {
+    const part = tab.exportPart({ pageUrl: () => win?.location?.href || '' });
+    let cssText = null;
+    let css = '';
+    return {
+        ready: part.ready,
+        async sections() {
+            const turns = await part.sections();
+            const { figureCss } = await import('../../app/report-export.js');
+            cssText ??= await fetchCss(cssUrl).catch(() => '');
+            css = turns.length ? figureCss(turns, cssText) : '';
+            return turns;
+        },
+        css: () => css,
+    };
+}

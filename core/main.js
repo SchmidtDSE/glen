@@ -36,6 +36,7 @@ import { loadPrompts } from './prompt.js';
 import { ensurePanelActions } from '../app/panel-actions.js';
 import { initialView, loadHighlighter, loadStylesheets, addScripts, addStylesheets, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, resolveModels, runReadyHooks } from './boot.js';
 import { createBootProgress } from '../app/boot-progress.js';
+import { createExportParts } from './export-parts.js';
 import { bindMapLink, linkParams, parseMapView } from '../app/link-state.js';
 
 // glen-harness comes from jsDelivr at the release tag in harness.js, as apps
@@ -62,19 +63,19 @@ const pageDeps = typeof document !== 'undefined'
  */
 function glenChatUI(ChatUI, ctx) {
     return class GlenChatUI extends ChatUI {
-        /** The report's sections, before the questions (core/report.js). */
+        /** The report's sections, then the plugins' parts, before the questions (export-parts.js). */
         exportSections() {
-            return ctx.reportExport?.sections() ?? [];
+            return ctx.exportParts.sections(ctx.reportExport);
         }
 
         exportCss() {
-            return ctx.reportExport?.css() ?? '';
+            return ctx.exportParts.css(ctx.reportExport);
         }
 
-        /** A report with a subject chosen is worth exporting before any question. */
+        /** A report with a subject chosen, or a plugin's result, is worth exporting before any question. */
         hasExportSections() {
             const r = ctx.report;
-            return Boolean(r && (r.current || !r.spec.subject));
+            return Boolean(r && (r.current || !r.spec.subject)) || ctx.exportParts.ready();
         }
 
         exportRow() {
@@ -238,6 +239,7 @@ async function boot(extraPlugins, progress, given = {}) {
     const promptParts = [];
     const readyHooks = [];
     const reportExt = { cards: new Map(), tokens: new Map() };
+    const exportParts = createExportParts();
     const ctx = {
         version: CORE_VERSION,
         config: appConfig,
@@ -274,6 +276,13 @@ async function boot(extraPlugins, progress, given = {}) {
         /** h3-js, the page's one copy, loaded with SRI on first use (app/h3-grid.js). */
         loadH3: () => import('../app/h3-grid.js').then(m => m.loadH3()),
         noteTabNews: (name) => sidebarHooks.tabs?.noteNews(name),
+        /**
+         * A plugin's part of the export, after the report's and before the
+         * chat's questions (core/export-parts.js): addExport({ ready,
+         * sections, css }) returns a function that removes it.
+         */
+        exportParts,
+        addExport: (part) => exportParts.add(part),
         agent: null,
         ui: null,
     };
