@@ -1,0 +1,36 @@
+{
+  "view": {
+    "center": [
+      -55,
+      -10
+    ],
+    "zoom": 5
+  },
+  "collections": [
+    {
+      "collection_id": "tree-cover-loss",
+      "collection_url": "https://s3-west.nrp-nautilus.io/public-forest-change/tree-cover-loss/stac-collection.json",
+      "group": "Forest change",
+      "assets": [
+        {
+          "id": "loss-year-cog",
+          "display_name": "Tree cover loss year",
+          "visible": true
+        }
+      ]
+    },
+    {
+      "collection_id": "nlcd",
+      "collection_url": "https://s3-west.nrp-nautilus.io/public-land-cover/nlcd/stac-collection.json",
+      "assets": [
+        {
+          "id": "nlcd-cog-2024",
+          "display_name": "Land Cover (NLCD 2024)",
+          "group": "Land Cover",
+          "legend_type": "categorical",
+          "visible": true
+        }
+      ]
+    }
+  ]
+}
