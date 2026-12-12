@@ -356,11 +356,7 @@ export class TrajectoryAnimation {
             <div class="rc-row">
                 <button type="button" class="rc-play anim-play" title="Play / Pause" aria-label="Play or pause">❚❚</button>
                 ${modeSelect}
-                <select class="anim-speed" title="Speed" aria-label="Speed">
-                    <option value="1">1×</option>
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                </select>
+                <select class="anim-speed" title="Speed" aria-label="Speed">${speedOptionsHtml(this.speed)}</select>
             </div>
         `;
         mountSetting(panel, SETTING.ANIMATION, { railSlot: SLOT.ANIMATION });
@@ -554,7 +550,8 @@ export class TrajectoryAnimation {
         }
         if (speed != null && Number(speed) > 0) {
             this.speed = Number(speed);
-            if (this._speedEl) this._speedEl.value = String(this.speed);
+            // The menu gains the agent's speed when it is not one of its own.
+            if (this._speedEl) this._speedEl.innerHTML = speedOptionsHtml(this.speed);
         }
         if (play === true || play === false) {
             this.playing = play;
@@ -743,6 +740,22 @@ export function entityMatches(expr, props) {
         return values.includes(props?.[f]) ? hit : miss;
     }
     return undefined;
+}
+
+/** The speeds the panel's menu offers. */
+const SPEEDS = [1, 2, 4];
+
+/**
+ * The speed menu's options, with `speed` selected: the usual 1×, 2× and 4×,
+ * and `speed` in its place among them when it is not one of those, so a speed
+ * the agent sets always shows. Pure, and exported for tests.
+ */
+export function speedOptionsHtml(speed = 1) {
+    const s = Number(speed) > 0 ? Number(speed) : 1;
+    const speeds = SPEEDS.includes(s) ? SPEEDS : [...SPEEDS, s].sort((a, b) => a - b);
+    return speeds
+        .map(v => `<option value="${v}"${v === s ? ' selected' : ''}>${v}×</option>`)
+        .join('');
 }
 
 /** The `circle-*` paint properties in an asset's style, except the colour. */

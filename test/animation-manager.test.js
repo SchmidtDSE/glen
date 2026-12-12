@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     sampleTrack, cellBoundary, TrajectoryAnimation,
     cycleYearStart, cycleOffset, cycleLabel, parseCycleDate, trailPieces, entityMatches,
+    speedOptionsHtml,
 } from '../app/animation-manager.js';
 
 const T = (h) => new Date(`2026-01-01T${String(h).padStart(2, '0')}:00:00Z`).getTime();
@@ -145,6 +146,25 @@ describe('the seasonal clock', () => {
         expect(parseCycleDate('05-15', '08-01')).toBe(parseCycleDate('2009-05-15', '08-01'));
         expect(cycleLabel(parseCycleDate('05-15', '08-01'), '08-01')).toBe('15 May');
         expect(parseCycleDate('spring', '08-01')).toBeNaN();
+    });
+});
+
+describe('the speed menu', () => {
+    it('offers 1×, 2× and 4× with the speed selected', () => {
+        expect(speedOptionsHtml(2)).toBe(
+            '<option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option>');
+    });
+
+    it('adds a speed the agent sets in its place among the others', () => {
+        expect(speedOptionsHtml(3)).toBe(
+            '<option value="1">1×</option><option value="2">2×</option>'
+            + '<option value="3" selected>3×</option><option value="4">4×</option>');
+        expect(speedOptionsHtml(0.5)).toMatch(/^<option value="0.5" selected>0.5×<\/option><option value="1">/);
+    });
+
+    it('falls back to 1× for a speed that is not a positive number', () => {
+        expect(speedOptionsHtml(undefined)).toContain('<option value="1" selected>');
+        expect(speedOptionsHtml(-2)).toContain('<option value="1" selected>');
     });
 });
 
