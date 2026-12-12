@@ -19,8 +19,14 @@
  *     cell footprint is drawn instead of a dot, so the rendered extent matches
  *     the resolution of the data.
  *
- * Owns MapLibre sublayers (track-lines, cells, dots, labels) and a small
- * playback-controls panel. Lifecycle methods (setVisible / setFilter /
+ * In smooth mode a layer can also draw a fading trail behind each moving
+ * entity (`trail_hours`), fold many years of tracks onto one seasonal clock
+ * (`cycle: "year"`), and leave out entities outside their own time range
+ * (`show_idle: false`). Together these animate thousands of migrations, such
+ * as GPS-collared elk and deer, without clutter.
+ *
+ * Owns MapLibre sublayers (track-lines, trails, cells, dots, labels) and a
+ * small playback-controls panel. Lifecycle methods (setVisible / setFilter /
  * destroy) let MapManager treat it like any other layer.
  */
 
@@ -42,7 +48,18 @@ const DEFAULTS = {
     hold_hours: null,        // how long an observation stays up (see _holdMs)
     hex_resolution: null,    // H3 resolution of the observations, if gridded
     hex_opacity: 0.55,
+    trail_hours: null,       // smooth mode: a fading trail this long behind each entity
+    trail_width: 2,
+    trail_opacity: 0.9,
+    trail_segments: 8,       // pieces the trail is drawn in, each fainter toward the tail
+    cycle: null,             // 'year': fold every track onto one year
+    cycle_start: '01-01',    // MM-DD the folded year starts on
+    show_idle: true,         // false: draw an entity only within its own time range
 };
+
+const DAY_MS = 24 * 3600 * 1000;
+const YEAR_MS = 365 * DAY_MS;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** Hold applied to a stepped observation when the data carries no end time. */
 const DEFAULT_HOLD_HOURS = 6;
@@ -76,19 +93,21 @@ export class TrajectoryAnimation {
         const safe = this.layerId;
         this.sourceIds = {
             lines: `src-${safe}-anim-lines`,
+            trails: `src-${safe}-anim-trails`,
             cells: `src-${safe}-anim-cells`,
             dots:  `src-${safe}-anim-dots`,
             labels: `src-${safe}-anim-labels`,
         };
         this.layerIds = {
             lines: `layer-${safe}-anim-lines`,
+            trails: `layer-${safe}-anim-trails`,
             cellFill: `layer-${safe}-anim-cells-fill`,
             cellLine: `layer-${safe}-anim-cells-outline`,
             dots:  `layer-${safe}-anim-dots`,
             labels: `layer-${safe}-anim-labels`,
         };
 
-        this.tracksByEntity = new Map();   // id → { coords, times, endTimes }
+        this.tracksByEntity = new Map();   // id → { coords, times, endTimes, start, end }
         this.staticPositions = new Map();  // id → [lon, lat]
         this.propsByEntity = new Map();    // id → scalar feature properties
         this.allEntities = [];
@@ -150,24 +169,39 @@ export class TrajectoryAnimation {
             const rawTimes = feat.properties?.[timestamp_field];
             if (id == null || !Array.isArray(rawTimes)) continue;
             const coords = feat.geometry.coordinates;
-            const times = rawTimes.map(t => new Date(t).getTime());
+            let times = rawTimes.map(t => new Date(t).getTime());
             if (coords.length !== times.length || coords.length < 2) continue;
+            // On a seasonal clock the whole track moves by one shift, taken
+            // from its first fix, so a track that crosses the cycle's start
+            // stays in one piece.
+            const shift = this.config.cycle === 'year'
+                ? cycleShift(times[0], this.config.cycle_start) : 0;
+            if (shift) times = times.map(t => t - shift);
             // Optional parallel array: the last time each waypoint was still
             // being reported. Only honoured when it lines up 1:1 with the
             // waypoints — a mismatched array is data we can't trust.
             const rawEnds = end_timestamp_field
                 ? feat.properties?.[end_timestamp_field] : null;
             const endTimes = Array.isArray(rawEnds) && rawEnds.length === times.length
-                ? rawEnds.map(t => new Date(t).getTime())
+                ? rawEnds.map(t => new Date(t).getTime() - shift)
                 : null;
-            this.tracksByEntity.set(id, { coords, times, endTimes });
+            const end = endTimes ? endTimes[endTimes.length - 1] : times[times.length - 1];
+            this.tracksByEntity.set(id, { coords, times, endTimes, start: times[0], end });
             this.propsByEntity.set(id, scalarProps(feat.properties));
             this.globalStart = Math.min(this.globalStart, times[0]);
-            this.globalEnd = Math.max(
-                this.globalEnd,
-                endTimes ? endTimes[endTimes.length - 1] : times[times.length - 1],
-            );
+            this.globalEnd = Math.max(this.globalEnd, end);
         }
+        // A seasonal clock plays the whole year, whatever the data covers.
+        if (this.config.cycle === 'year' && this.tracksByEntity.size) {
+            this.globalStart = 0;
+            this.globalEnd = Math.max(YEAR_MS, this.globalEnd);
+        }
+    }
+
+    /** Milliseconds of trail drawn behind each entity, or 0 for none. */
+    _trailMs() {
+        const h = Number(this.config.trail_hours);
+        return this.mode === 'smooth' && h > 0 ? h * 3600 * 1000 : 0;
     }
 
     _parseStatic(geojson) {
@@ -227,6 +261,22 @@ export class TrajectoryAnimation {
 
         const emptyFC = { type: 'FeatureCollection', features: [] };
 
+        // Trails are drawn as short pieces whose opacity falls toward the
+        // tail. A line-gradient would fade them more smoothly, but it cannot
+        // take a colour per feature, and the paint here may colour by species.
+        map.addSource(this.sourceIds.trails, { type: 'geojson', data: emptyFC });
+        map.addLayer({
+            id: this.layerIds.trails,
+            source: this.sourceIds.trails,
+            type: 'line',
+            layout: { 'line-cap': 'butt', 'line-join': 'round' },
+            paint: {
+                'line-color': lineColor,
+                'line-width': this.config.trail_width,
+                'line-opacity': ['*', this.config.trail_opacity, ['get', '_fade']],
+            },
+        });
+
         if (this.cellsEnabled) {
             map.addSource(this.sourceIds.cells, { type: 'geojson', data: emptyFC });
             map.addLayer({
@@ -259,6 +309,9 @@ export class TrajectoryAnimation {
                 'circle-color': circleColor,
                 'circle-stroke-width': 2,
                 'circle-stroke-color': circleStroke,
+                // Any other circle paint from the config, such as
+                // circle-blur for a glow or circle-stroke-width: 0.
+                ...circlePaint(this.paint),
             },
         });
 
@@ -351,6 +404,7 @@ export class TrajectoryAnimation {
     _layerVisible(key) {
         const smooth = this.mode === 'smooth';
         if (key === 'lines') return smooth && this.config.show_track_line;
+        if (key === 'trails') return this._trailMs() > 0;
         if (key === 'cellFill' || key === 'cellLine') return !smooth;
         if (key === 'dots') return smooth || !this.cellsEnabled;
         return true;   // labels
@@ -364,7 +418,7 @@ export class TrajectoryAnimation {
                 this._layerVisible('lines') ? this.config.track_line_opacity : 0,
             );
         }
-        for (const key of ['cellFill', 'cellLine', 'dots']) {
+        for (const key of ['trails', 'cellFill', 'cellLine', 'dots']) {
             const id = this.layerIds[key];
             if (!map.getLayer(id)) continue;
             const on = this.visible && this._layerVisible(key);
@@ -391,9 +445,11 @@ export class TrajectoryAnimation {
     }
 
     _renderFrame() {
-        const { points, cells } = this._buildFrame(this.animTime);
+        const { points, cells, trails } = this._buildFrame(this.animTime);
         const dotsSrc = this.map.getSource(this.sourceIds.dots);
         if (dotsSrc) dotsSrc.setData(points);
+        const trailsSrc = this.map.getSource(this.sourceIds.trails);
+        if (trailsSrc) trailsSrc.setData(trails);
         const cellsSrc = this.map.getSource(this.sourceIds.cells);
         if (cellsSrc) cellsSrc.setData(cells);
         if (this.config.show_labels) {
@@ -408,16 +464,33 @@ export class TrajectoryAnimation {
      * and, in stepped mode with gridded data, the matching cell footprints.
      */
     _buildFrame(time) {
-        const { id_field, hex_resolution } = this.config;
+        const { id_field, hex_resolution, show_idle, trail_segments } = this.config;
         const stepped = this.mode === 'stepped';
         const holdMs = this._holdMs();
+        const trailMs = this._trailMs();
         const points = [];
         const cells = [];
+        const trails = [];
         for (const id of this.allEntities) {
             if (this.allowedIds && !this.allowedIds.has(id)) continue;
             let pos;
             const track = this.tracksByEntity.get(id);
             if (track) {
+                // An idle entity (before its first fix or after its last) is
+                // left out, but its trail drains away after it arrives.
+                const idle = !stepped && show_idle === false
+                    && (time < track.start || time > track.end);
+                if (trailMs && time >= track.start && time <= track.end + trailMs) {
+                    const props = { ...this.propsByEntity.get(id), [id_field]: id };
+                    for (const piece of trailPieces(track, time, trailMs, trail_segments)) {
+                        trails.push({
+                            type: 'Feature',
+                            geometry: { type: 'LineString', coordinates: piece.coords },
+                            properties: { ...props, _fade: piece.fade },
+                        });
+                    }
+                }
+                if (idle) continue;
                 pos = sampleTrack(track, time, { stepped, holdMs });
             } else {
                 // Entities known only from the static-positions asset don't
@@ -445,15 +518,63 @@ export class TrajectoryAnimation {
         return {
             points: { type: 'FeatureCollection', features: points },
             cells: { type: 'FeatureCollection', features: cells },
+            trails: { type: 'FeatureCollection', features: trails },
         };
     }
 
     _formatTime(epochMs) {
         if (!isFinite(epochMs) || this.globalEnd === 1) return '';
+        if (this.config.cycle === 'year') return cycleLabel(epochMs, this.config.cycle_start);
         const d = new Date(epochMs);
         return d.toLocaleString(undefined, {
             month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
         });
+    }
+
+    // ---- Playback, for the agent's set_time tool ----
+
+    /**
+     * Jump to a date, start or stop playback, or change the speed.
+     * On a seasonal clock a date's year is ignored: "05-15" and "2016-05-15"
+     * both mean 15 May.
+     *
+     * @param {{date?: string, play?: boolean, speed?: number}} args
+     * @returns {{success: boolean, error?: string}}
+     */
+    setTime({ date, play, speed } = {}) {
+        if (date) {
+            const t = this.config.cycle === 'year'
+                ? parseCycleDate(date, this.config.cycle_start)
+                : new Date(date).getTime();
+            if (!isFinite(t)) {
+                return { success: false, error: `Could not read the date "${date}".` };
+            }
+            this.animTime = Math.min(this.globalEnd, Math.max(this.globalStart, t));
+        }
+        if (speed != null && Number(speed) > 0) {
+            this.speed = Number(speed);
+            if (this._speedEl) this._speedEl.value = String(this.speed);
+        }
+        if (play === true || play === false) {
+            this.playing = play;
+            if (play) this.lastFrame = null;
+            if (this._playBtn) this._playBtn.textContent = play ? '❚❚' : '▶';
+        }
+        this._renderFrame();
+        return { success: true };
+    }
+
+    /** The time on screen and the range played, for get_map_state and set_time. */
+    describe() {
+        const label = (t) => this._formatTime(t);
+        return {
+            time: label(this.animTime),
+            first: label(this.globalStart),
+            last: label(this.globalEnd),
+            playing: this.playing,
+            speed: this.speed,
+            ...(this.config.cycle === 'year' && { cycle: 'year', cycleStart: this.config.cycle_start }),
+        };
     }
 
     // ---- Lifecycle ----
@@ -477,9 +598,11 @@ export class TrajectoryAnimation {
     /**
      * Apply a filter expression to the animated layers. The track-lines
      * sublayer gets the filter directly (MapLibre handles it). For
-     * setData-driven dots/cells/labels we derive the set of entity IDs that
-     * pass the filter by querying the tracks source with MapLibre's own
-     * expression evaluator — no JS re-implementation of filter semantics.
+     * setData-driven dots/cells/trails/labels we derive the set of entity IDs
+     * that pass the filter. The common forms (see `entityMatches`) are read
+     * against each entity's properties, which covers every entity. Any other
+     * expression is evaluated by MapLibre against the tracks source, which
+     * sees only the features in tiles it has loaded.
      */
     setFilter(expr) {
         this.filterExpr = expr;
@@ -490,8 +613,19 @@ export class TrajectoryAnimation {
             this.allowedIds = null;
             return;
         }
-        this.allowedIds = new Set();
         const { id_field } = this.config;
+        const own = new Set();
+        let readable = true;
+        for (const id of this.allEntities) {
+            const hit = entityMatches(expr, { ...this.propsByEntity.get(id), [id_field]: id });
+            if (hit === undefined) { readable = false; break; }
+            if (hit) own.add(id);
+        }
+        if (readable) {
+            this.allowedIds = own;
+            return;
+        }
+        this.allowedIds = new Set();
         const matched = this.map.getSource(this.sourceIds.lines)
             ? this.map.querySourceFeatures(this.sourceIds.lines, { filter: expr })
             : [];
@@ -571,6 +705,153 @@ function lerp(a, b, t) {
 }
 
 /**
+ * Whether an entity with these properties passes a MapLibre filter, for the
+ * forms the agent's set_filter tool writes: `==` and `!=` on `["get", f]` (or
+ * the legacy bare field name), `match` with a list or a single value, and
+ * `all`, `any` and `!` over those. Returns undefined for any other form, so
+ * the caller can fall back to MapLibre. Pure, and exported for tests.
+ */
+export function entityMatches(expr, props) {
+    if (!Array.isArray(expr)) return typeof expr === 'boolean' ? expr : undefined;
+    const field = (e) => (Array.isArray(e) ? (e[0] === 'get' && typeof e[1] === 'string' ? e[1] : undefined) : e);
+    const [op, ...args] = expr;
+    if (op === 'all' || op === 'any') {
+        let out = op === 'all';
+        for (const e of args) {
+            const r = entityMatches(e, props);
+            if (r === undefined) return undefined;
+            out = op === 'all' ? out && r : out || r;
+        }
+        return out;
+    }
+    if (op === '!') {
+        const r = entityMatches(args[0], props);
+        return r === undefined ? undefined : !r;
+    }
+    if (op === '==' || op === '!=') {
+        const f = field(args[0]);
+        if (typeof f !== 'string' || Array.isArray(args[1])) return undefined;
+        const eq = props?.[f] === args[1];
+        return op === '==' ? eq : !eq;
+    }
+    if (op === 'match' && args.length === 4) {
+        const f = field(args[0]);
+        const [labels, hit, miss] = args.slice(1);
+        if (typeof f !== 'string' || typeof hit !== 'boolean' || typeof miss !== 'boolean') return undefined;
+        const values = Array.isArray(labels) ? labels : [labels];
+        return values.includes(props?.[f]) ? hit : miss;
+    }
+    return undefined;
+}
+
+/** The `circle-*` paint properties in an asset's style, except the colour. */
+function circlePaint(paint) {
+    const out = {};
+    for (const [k, v] of Object.entries(paint || {})) {
+        if (k.startsWith('circle-') && k !== 'circle-color') out[k] = v;
+    }
+    return out;
+}
+
+/**
+ * Start of the folded year that contains `epochMs`, in UTC: the most recent
+ * `cycleStart` (MM-DD) on or before it. Pure, and exported for tests.
+ */
+export function cycleYearStart(epochMs, cycleStart = '01-01') {
+    const [m, d] = String(cycleStart).split('-').map(Number);
+    const y = new Date(epochMs).getUTCFullYear();
+    const here = Date.UTC(y, (m || 1) - 1, d || 1);
+    return epochMs >= here ? here : Date.UTC(y - 1, (m || 1) - 1, d || 1);
+}
+
+/**
+ * How far to move a track that starts at `firstMs` so that its time is
+ * measured from the start of its folded year: the track then plays on a clock
+ * that runs from 0 to one year.
+ */
+export function cycleShift(firstMs, cycleStart) {
+    return cycleYearStart(firstMs, cycleStart);
+}
+
+/**
+ * The date at `offsetMs` into a folded year, as "15 May". A year has 365
+ * days here; 29 February is read as 1 March.
+ */
+export function cycleLabel(offsetMs, cycleStart = '01-01') {
+    const [m, d] = String(cycleStart).split('-').map(Number);
+    // A year that has no 29 February after the cycle's start.
+    const base = Date.UTC(2001, (m || 1) - 1, d || 1);
+    const day = new Date(base + Math.floor(offsetMs / DAY_MS) * DAY_MS);
+    return `${day.getUTCDate()} ${MONTHS[day.getUTCMonth()]}`;
+}
+
+/**
+ * Offset into the folded year of a date given as MM-DD or YYYY-MM-DD (whose
+ * year is ignored), or NaN.
+ */
+export function parseCycleDate(text, cycleStart = '01-01') {
+    const m = String(text).trim().match(/^(?:\d{4}-)?(\d{1,2})-(\d{1,2})$/);
+    if (!m) return NaN;
+    const [sm, sd] = String(cycleStart).split('-').map(Number);
+    const start = Date.UTC(2001, (sm || 1) - 1, sd || 1);
+    let t = Date.UTC(2001, Number(m[1]) - 1, Number(m[2]));
+    if (t < start) t = Date.UTC(2002, Number(m[1]) - 1, Number(m[2]));
+    return t - start;
+}
+
+/** Index of the last time at or before `time` (times ascending), or -1. */
+function lastAtOrBefore(times, time) {
+    let lo = 0, hi = times.length - 1;
+    if (time < times[0]) return -1;
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (times[mid] <= time) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+}
+
+/**
+ * The part of a track between times `a` and `b`, as coordinates: the
+ * interpolated positions at both ends and every waypoint between them.
+ */
+function trackSlice(track, a, b) {
+    const { coords, times } = track;
+    const out = [interpolate(track, a)];
+    for (let i = lastAtOrBefore(times, a) + 1; i < times.length && times[i] < b; i++) {
+        out.push(coords[i]);
+    }
+    out.push(interpolate(track, b));
+    return out;
+}
+
+/**
+ * The trail behind a track at `time`: the stretch travelled in the last
+ * `trailMs` (never before the first fix or after the last), cut into
+ * `segments` pieces of equal time. `fade` runs from 1/segments at the tail to
+ * 1 at the head. Pure, and exported for tests.
+ *
+ * @returns {Array<{coords: Array, fade: number}>}
+ */
+export function trailPieces(track, time, trailMs, segments = 8) {
+    const start = track.times[0];
+    const end = track.times[track.times.length - 1];
+    const head = Math.min(time, end);
+    const tail = Math.max(start, time - trailMs);
+    if (!(head > tail) || !(trailMs > 0)) return [];
+    const n = Math.max(1, Math.round(segments));
+    const pieces = [];
+    for (let k = 0; k < n; k++) {
+        // Pieces are cut on the full trail's length in time, so the fade
+        // stays put along the path as an arriving trail drains away.
+        const a = Math.max(tail, time - trailMs + (k * trailMs) / n);
+        const b = Math.min(head, time - trailMs + ((k + 1) * trailMs) / n);
+        if (!(b > a)) continue;
+        pieces.push({ coords: trackSlice(track, a, b), fade: (k + 1) / n });
+    }
+    return pieces;
+}
+
+/**
  * Position of a track at `time`. Pure, and exported for tests.
  *
  * Smooth mode interpolates between waypoints and therefore always returns a
@@ -603,15 +884,12 @@ export function sampleTrack(track, time, opts = {}) {
 function interpolate(track, time) {
     const { coords, times } = track;
     if (time <= times[0]) return coords[0];
-    if (time >= times[times.length - 1]) return coords[coords.length - 1];
-    // Binary search would be faster for very long tracks; linear is fine here.
-    for (let i = 0; i < times.length - 1; i++) {
-        if (time >= times[i] && time < times[i + 1]) {
-            const frac = (time - times[i]) / (times[i + 1] - times[i]);
-            return lerp(coords[i], coords[i + 1], frac);
-        }
-    }
-    return coords[coords.length - 1];
+    // A time past the end, or one that is not a number, gives the last fix.
+    if (!(time < times[times.length - 1])) return coords[coords.length - 1];
+    // Binary search: a layer may hold thousands of tracks of hundreds of fixes.
+    const i = lastAtOrBefore(times, time);
+    const span = times[i + 1] - times[i];
+    return span > 0 ? lerp(coords[i], coords[i + 1], (time - times[i]) / span) : coords[i];
 }
 
 /**

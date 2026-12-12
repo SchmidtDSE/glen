@@ -816,6 +816,7 @@ export class MapManager {
      * @param {number} [args.step]   play every Nth frame
      * @param {number} [args.frame_ms] time each frame is shown
      * @param {boolean} [args.play]  start (true) or stop (false) playback
+     * @param {number} [args.speed]  a trajectory layer's playback speed
      * @returns {Promise<Object>}
      */
     async setTime(args = {}) {
@@ -823,8 +824,21 @@ export class MapManager {
         if (!state) {
             return { success: false, error: `Unknown layer: ${args.layer_id}. Available: ${this.getLayerIds().join(', ')}` };
         }
+        // An animated trajectory layer: a date to jump to, play or pause, speed.
+        if (state.type === 'animation') {
+            const anim = state.animation;
+            if (!anim) return { success: false, error: `"${args.layer_id}" is still loading.` };
+            if (!state.visible) {
+                this.showLayer(args.layer_id);
+                this.syncCheckbox?.(args.layer_id);
+            }
+            const r = anim.setTime({ date: args.date, play: args.play, speed: args.speed });
+            if (!r.success) return { ...r, ...anim.describe() };
+            return { success: true, layer: args.layer_id, displayName: state.displayName, ...anim.describe() };
+        }
         if (!state.framePlayerReady) {
-            const series = [...this.layers].filter(([, s]) => s.framePlayerReady).map(([id]) => id);
+            const series = [...this.layers]
+                .filter(([, s]) => s.framePlayerReady || s.type === 'animation').map(([id]) => id);
             return { success: false, error: `"${args.layer_id}" is not a time series. Time-series layers: ${series.join(', ') || 'none'}.` };
         }
         const ready = await state.framePlayerReady;
@@ -2178,6 +2192,9 @@ export class MapManager {
                 // A raster time series: the date on screen and the dates it
                 // can show, so the agent can answer "which day is this" (#421).
                 ...(state.framePlayer && { timeSeries: state.framePlayer.describe() }),
+                // An animated trajectory layer: the date on screen, the range
+                // it plays and whether it is playing.
+                ...(state.animation && { animation: state.animation.describe() }),
             };
         }
         const out = { success: true, layers };

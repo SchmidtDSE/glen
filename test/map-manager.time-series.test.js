@@ -222,6 +222,29 @@ describe('raster time series in MapManager (#421)', () => {
     });
 });
 
+describe('set_time on an animated trajectory layer', () => {
+    it('passes the date, play and speed to the animation and reports its state', async () => {
+        const anim = { setTime: vi.fn(() => ({ success: true })), describe: () => ({ time: '1 May', playing: true }) };
+        const self = {
+            layers: new Map([['tracks', { type: 'animation', animation: anim, visible: true, displayName: 'Migrations' }]]),
+            getLayerIds: () => ['tracks'],
+        };
+        const r = await MapManager.prototype.setTime.call(self, { layer_id: 'tracks', date: '05-01', play: true, speed: 2 });
+        expect(anim.setTime).toHaveBeenCalledWith({ date: '05-01', play: true, speed: 2 });
+        expect(r).toEqual({ success: true, layer: 'tracks', displayName: 'Migrations', time: '1 May', playing: true });
+    });
+
+    it('shows the layer first if it is hidden, and says when it is still loading', async () => {
+        const anim = { setTime: () => ({ success: true }), describe: () => ({}) };
+        const state = { type: 'animation', animation: anim, visible: false };
+        const self = { layers: new Map([['tracks', state]]), getLayerIds: () => ['tracks'], showLayer: vi.fn() };
+        await MapManager.prototype.setTime.call(self, { layer_id: 'tracks', play: true });
+        expect(self.showLayer).toHaveBeenCalledWith('tracks');
+        state.animation = null;
+        expect(await MapManager.prototype.setTime.call(self, { layer_id: 'tracks' })).toMatchObject({ success: false });
+    });
+});
+
 describe('set_time tool', () => {
     it('passes its arguments to MapManager.setTime', async () => {
         const mm = { setTime: vi.fn(async (a) => ({ success: true, date: a.date })) };

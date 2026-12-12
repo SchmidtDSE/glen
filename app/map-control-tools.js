@@ -516,9 +516,9 @@ export function flyTo(mapManager, layerExtent, { layer_id, bbox, center, zoom } 
 }
 
 /**
- * Build the `set_time` tool for raster time series (#421). Registered only
- * when the app has a layer with a frame control, so other apps' prompts carry
- * no extra schema.
+ * Build the `set_time` tool for raster time series (#421) and animated
+ * trajectory layers. Registered only when the app has such a layer, so other
+ * apps' prompts carry no extra schema.
  *
  * @param {import('./map-manager.js').MapManager} mapManager
  * @returns {Object} a tool definition
@@ -526,7 +526,7 @@ export function flyTo(mapManager, layerExtent, { layer_id, bbox, center, zoom } 
 export function createSetTimeTool(mapManager) {
     return {
         name: 'set_time',
-        description: `Set the date shown by a time-series raster layer, choose which dates it plays, and start or stop playback. Time-series layers report a \`timeSeries\` block in get_map_state, with the date on screen and the first and last dates available.
+        description: `Set the date shown by a time-series raster layer or an animated trajectory layer, choose which dates a raster plays, and start or stop playback. Time-series layers report a \`timeSeries\` block in get_map_state, and trajectory layers an \`animation\` block, each with the date on screen and the first and last dates.
 
 Use it when the user asks for a date ("show SST anomaly on 1 March"), a period ("animate the last three months", "play 2015 to 2016"), a speed, or to stop the animation.
 
@@ -535,18 +535,22 @@ Use it when the user asks for a date ("show SST anomaly on 1 March"), a period (
 - step: play every Nth frame (e.g. 4 for every fourth day). The most recent frame is always kept.
 - frame_ms: how long each frame is shown, in milliseconds.
 - play: true to start playback, false to stop.
+- speed: a trajectory layer's playback speed, as a multiple of its normal speed (1, 2, 4).
+
+A trajectory layer takes only date, play and speed. When its \`animation\` block has \`cycle: "year"\`, it plays every year's tracks on one seasonal clock, and a date is a day of the year (MM-DD); give "05-01" to show 1 May.
 
 The layer is shown if it is hidden. The result gives the date on screen and the range now playing; report those rather than the dates you asked for, since a date snaps to the nearest available frame.`,
         inputSchema: {
             type: 'object',
             properties: {
-                layer_id: { type: 'string', description: 'Time-series raster layer ID' },
-                date: { type: 'string', description: 'Date to show, YYYY-MM-DD or YYYY-MM' },
+                layer_id: { type: 'string', description: 'Time-series raster or trajectory layer ID' },
+                date: { type: 'string', description: 'Date to show: YYYY-MM-DD or YYYY-MM, or MM-DD on a seasonal trajectory layer' },
                 start: { type: 'string', description: 'First date to play' },
                 end: { type: 'string', description: 'Last date to play' },
                 step: { type: 'integer', description: 'Play every Nth frame' },
                 frame_ms: { type: 'integer', description: 'Milliseconds each frame is shown' },
                 play: { type: 'boolean', description: 'true to start playback, false to stop' },
+                speed: { type: 'number', description: 'Trajectory layer playback speed, a multiple of normal' },
             },
             required: ['layer_id'],
         },
