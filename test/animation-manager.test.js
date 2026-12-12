@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     sampleTrack, cellBoundary, TrajectoryAnimation,
-    cycleYearStart, cycleLabel, parseCycleDate, trailPieces, entityMatches,
+    cycleYearStart, cycleOffset, cycleLabel, parseCycleDate, trailPieces, entityMatches,
 } from '../app/animation-manager.js';
 
 const T = (h) => new Date(`2026-01-01T${String(h).padStart(2, '0')}:00:00Z`).getTime();
@@ -115,6 +115,22 @@ describe('the seasonal clock', () => {
         expect(cycleYearStart(D('2017-04-20'), '08-01')).toBe(D('2016-08-01'));
         expect(cycleYearStart(D('2017-08-01'), '08-01')).toBe(D('2017-08-01'));
         expect(cycleYearStart(D('2017-04-20'))).toBe(D('2017-01-01'));
+    });
+
+    it('leaves out 29 February, so a leap year labels the dates it played', () => {
+        const start = D('2016-01-01');
+        expect(cycleLabel(cycleOffset(D('2016-02-28'), start))).toBe('28 Feb');
+        expect(cycleLabel(cycleOffset(D('2016-02-29') + 12 * HOUR, start))).toBe('1 Mar');
+        expect(cycleOffset(D('2016-02-29') + 12 * HOUR, start)).toBe(cycleOffset(D('2016-03-01'), start));
+        expect(cycleLabel(cycleOffset(D('2016-03-01'), start))).toBe('1 Mar');
+        expect(cycleLabel(cycleOffset(D('2016-12-31'), start))).toBe('31 Dec');
+        // A cycle that starts in August reaches the leap day the next year.
+        const aug = D('2015-08-01');
+        expect(cycleLabel(cycleOffset(D('2016-05-15'), aug), '08-01')).toBe('15 May');
+        expect(cycleOffset(D('2016-05-15'), aug)).toBe(cycleOffset(D('2017-05-15'), D('2016-08-01')));
+        // A track that runs on past a year keeps counting without leap days.
+        expect(cycleOffset(D('2017-03-01'), start)).toBe(365 * DAY + 59 * DAY);
+        expect(cycleOffset(D('2015-06-01'), D('2015-01-01'))).toBe(D('2015-06-01') - D('2015-01-01'));
     });
 
     it('labels an offset as a day and month', () => {

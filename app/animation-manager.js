@@ -171,19 +171,20 @@ export class TrajectoryAnimation {
             const coords = feat.geometry.coordinates;
             let times = rawTimes.map(t => new Date(t).getTime());
             if (coords.length !== times.length || coords.length < 2) continue;
-            // On a seasonal clock the whole track moves by one shift, taken
-            // from its first fix, so a track that crosses the cycle's start
-            // stays in one piece.
-            const shift = this.config.cycle === 'year'
-                ? cycleShift(times[0], this.config.cycle_start) : 0;
-            if (shift) times = times.map(t => t - shift);
+            // On a seasonal clock the whole track is measured from the start
+            // of the folded year of its first fix, so a track that crosses the
+            // cycle's start stays in one piece.
+            const yearStart = this.config.cycle === 'year'
+                ? cycleYearStart(times[0], this.config.cycle_start) : null;
+            const fold = yearStart == null ? (t => t) : (t => cycleOffset(t, yearStart));
+            times = times.map(fold);
             // Optional parallel array: the last time each waypoint was still
             // being reported. Only honoured when it lines up 1:1 with the
             // waypoints — a mismatched array is data we can't trust.
             const rawEnds = end_timestamp_field
                 ? feat.properties?.[end_timestamp_field] : null;
             const endTimes = Array.isArray(rawEnds) && rawEnds.length === times.length
-                ? rawEnds.map(t => new Date(t).getTime() - shift)
+                ? rawEnds.map(t => fold(new Date(t).getTime()))
                 : null;
             const end = endTimes ? endTimes[endTimes.length - 1] : times[times.length - 1];
             this.tracksByEntity.set(id, { coords, times, endTimes, start: times[0], end });
@@ -765,12 +766,20 @@ export function cycleYearStart(epochMs, cycleStart = '01-01') {
 }
 
 /**
- * How far to move a track that starts at `firstMs` so that its time is
- * measured from the start of its folded year: the track then plays on a clock
- * that runs from 0 to one year.
+ * Time from `yearStart` to `epochMs` on the seasonal clock, whose years have
+ * 365 days like the labels: each 29 February in between is left out, and a
+ * time on 29 February is read as the start of 1 March. The result never
+ * decreases as `epochMs` grows. Pure, and exported for tests.
  */
-export function cycleShift(firstMs, cycleStart) {
-    return cycleYearStart(firstMs, cycleStart);
+export function cycleOffset(epochMs, yearStart) {
+    let offset = epochMs - yearStart;
+    const last = new Date(epochMs).getUTCFullYear();
+    for (let y = new Date(yearStart).getUTCFullYear(); y <= last; y++) {
+        const leapDay = Date.UTC(y, 1, 29);
+        if (new Date(leapDay).getUTCMonth() !== 1 || leapDay < yearStart) continue;
+        offset -= Math.max(0, Math.min(epochMs, leapDay + DAY_MS) - leapDay);
+    }
+    return offset;
 }
 
 /**
