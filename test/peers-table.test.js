@@ -133,6 +133,25 @@ describe('the table', () => {
         expect(onState).toHaveBeenLastCalledWith('scope');
     });
 
+    it('opens on the scope when the config says so, and keeps every subject in the link', async () => {
+        const onSpec = { ...spec, scope: { ...spec.scope, default: true } };
+        const onState = vi.fn();
+        const table = new PeersTable({ spec: onSpec, report, pane, onState });
+        table.refresh();
+        expect([...pane.querySelectorAll('.peers-table tbody tr')].map(tr => tr.dataset.id)).toEqual(['a', 'c']);
+        expect(pane.querySelector('.peers-scope-btn[data-scope="true"]').getAttribute('aria-pressed')).toBe('true');
+        expect((await table.describe()).scope).toBe('High seas');
+        pane.querySelector('.peers-scope-btn[data-scope="false"]').click();
+        expect([...pane.querySelectorAll('.peers-table tbody tr')].map(tr => tr.dataset.id)).toEqual(['a', 'b', 'c']);
+        expect(onState).toHaveBeenLastCalledWith('all');
+
+        const d = tableData(onSpec, subjects, results());
+        expect(stateString(defaultState(onSpec, d), onSpec, d)).toBe('');
+        expect(parseState('all', onSpec, d).scope).toBe(false);
+        expect(parseState('', onSpec, d).scope).toBe(true);
+        expect(defaultState(spec, d).scope).toBe(false);
+    });
+
     it('starts with the scoring open, unless the config folds it', () => {
         new PeersTable({ spec, report, pane }).refresh();
         expect(pane.querySelector('.peers-scoring').open).toBe(true);
