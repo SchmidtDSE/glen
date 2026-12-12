@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { sampleTrack, cellBoundary } from '../app/animation-manager.js';
+import {
+    sampleTrack, cellBoundary, TrajectoryAnimation,
+    cycleYearStart, cycleLabel, parseCycleDate, trailPieces, entityMatches,
+} from '../app/animation-manager.js';
 
 const T = (h) => new Date(`2026-01-01T${String(h).padStart(2, '0')}:00:00Z`).getTime();
 const HOUR = 3600 * 1000;
@@ -87,5 +90,178 @@ describe('cellBoundary', () => {
     it('returns null without an h3 library or a resolution', () => {
         expect(cellBoundary([-121, 40], 6)).toBeNull();
         expect(cellBoundary([-121, 40], null, fakeH3)).toBeNull();
+    });
+});
+
+const DAY = 24 * HOUR;
+const D = (iso) => new Date(`${iso}T00:00:00Z`).getTime();
+
+describe('sampleTrack on a long track', () => {
+    it('finds the right segment among many fixes', () => {
+        const n = 1000;
+        const long = {
+            coords: Array.from({ length: n }, (_, i) => [i, 0]),
+            times: Array.from({ length: n }, (_, i) => i * HOUR),
+        };
+        expect(sampleTrack(long, 500.25 * HOUR)).toEqual([500.25, 0]);
+        expect(sampleTrack(long, 0)).toEqual([0, 0]);
+        expect(sampleTrack(long, 999 * HOUR)).toEqual([999, 0]);
+    });
+});
+
+describe('the seasonal clock', () => {
+    it('starts each folded year on the cycle start, before or after New Year', () => {
+        expect(cycleYearStart(D('2016-10-15'), '08-01')).toBe(D('2016-08-01'));
+        expect(cycleYearStart(D('2017-04-20'), '08-01')).toBe(D('2016-08-01'));
+        expect(cycleYearStart(D('2017-08-01'), '08-01')).toBe(D('2017-08-01'));
+        expect(cycleYearStart(D('2017-04-20'))).toBe(D('2017-01-01'));
+    });
+
+    it('labels an offset as a day and month', () => {
+        expect(cycleLabel(0, '08-01')).toBe('1 Aug');
+        expect(cycleLabel(31 * DAY, '08-01')).toBe('1 Sep');
+        expect(cycleLabel(152 * DAY + 3 * HOUR, '08-01')).toBe('31 Dec');
+        expect(cycleLabel(153 * DAY, '08-01')).toBe('1 Jan');
+    });
+
+    it('reads MM-DD, and ignores the year of YYYY-MM-DD', () => {
+        expect(parseCycleDate('08-01', '08-01')).toBe(0);
+        expect(parseCycleDate('05-15', '08-01')).toBe(parseCycleDate('2009-05-15', '08-01'));
+        expect(cycleLabel(parseCycleDate('05-15', '08-01'), '08-01')).toBe('15 May');
+        expect(parseCycleDate('spring', '08-01')).toBeNaN();
+    });
+});
+
+describe('trailPieces', () => {
+    // Ten days due east, one fix a day.
+    const tr = {
+        coords: Array.from({ length: 11 }, (_, i) => [i, 0]),
+        times: Array.from({ length: 11 }, (_, i) => i * DAY),
+    };
+
+    it('covers the last trailMs, fading from the tail to the head', () => {
+        const pieces = trailPieces(tr, 6 * DAY, 4 * DAY, 4);
+        expect(pieces).toHaveLength(4);
+        expect(pieces.map(p => p.fade)).toEqual([0.25, 0.5, 0.75, 1]);
+        expect(pieces[0].coords[0]).toEqual([2, 0]);
+        expect(pieces[3].coords.at(-1)).toEqual([6, 0]);
+    });
+
+    it('keeps the waypoints inside each piece', () => {
+        const [piece] = trailPieces(tr, 6 * DAY, 4 * DAY, 1);
+        expect(piece.coords).toEqual([[2, 0], [3, 0], [4, 0], [5, 0], [6, 0]]);
+    });
+
+    it('starts short at the first fix and drains after the last', () => {
+        // One day after the first fix, only the head quarter of the trail exists.
+        expect(trailPieces(tr, 1 * DAY, 4 * DAY, 4).map(p => p.fade)).toEqual([1]);
+        expect(trailPieces(tr, 2.5 * DAY, 4 * DAY, 4).map(p => p.fade)).toEqual([0.5, 0.75, 1]);
+        const draining = trailPieces(tr, 12 * DAY, 4 * DAY, 4);
+        expect(draining.map(p => p.fade)).toEqual([0.25, 0.5]);
+        expect(draining.at(-1).coords.at(-1)).toEqual([10, 0]);
+        expect(trailPieces(tr, 15 * DAY, 4 * DAY, 4)).toEqual([]);
+        expect(trailPieces(tr, -DAY, 4 * DAY, 4)).toEqual([]);
+    });
+});
+
+describe('entityMatches', () => {
+    const elk = { id: 'a', species: 'Elk', herd: 'Jackson' };
+
+    it('reads the forms set_filter writes', () => {
+        expect(entityMatches(['==', ['get', 'species'], 'Elk'], elk)).toBe(true);
+        expect(entityMatches(['==', 'species', 'Elk'], elk)).toBe(true);
+        expect(entityMatches(['!=', ['get', 'species'], 'Elk'], elk)).toBe(false);
+        expect(entityMatches(['match', ['get', 'species'], ['Elk', 'MuleDeer'], true, false], elk)).toBe(true);
+        expect(entityMatches(['match', ['get', 'species'], 'Pronghorn', true, false], elk)).toBe(false);
+        expect(entityMatches(['all', ['==', ['get', 'species'], 'Elk'], ['==', ['get', 'herd'], 'Piney']], elk)).toBe(false);
+        expect(entityMatches(['any', ['==', ['get', 'species'], 'Moose'], ['==', ['get', 'herd'], 'Jackson']], elk)).toBe(true);
+        expect(entityMatches(['!', ['==', ['get', 'herd'], 'Jackson']], elk)).toBe(false);
+    });
+
+    it('returns undefined for any other form, so MapLibre decides', () => {
+        expect(entityMatches(['>=', ['get', 'year'], 2010], elk)).toBeUndefined();
+        expect(entityMatches(['all', ['==', ['get', 'species'], 'Elk'], ['>', ['get', 'n'], 1]], elk)).toBeUndefined();
+        expect(entityMatches(['==', ['get', 'species'], ['literal', 'Elk']], elk)).toBeUndefined();
+    });
+});
+
+/**
+ * A trajectory layer with its tracks parsed, built without its panel or map
+ * layers (the panel needs a DOM, which these tests do not have).
+ */
+function layerFrom(features, config) {
+    const anim = Object.create(TrajectoryAnimation.prototype);
+    Object.assign(anim, {
+        config: {
+            timestamp_field: 'timestamps', id_field: 'id', mode: 'smooth', show_idle: true,
+            trail_hours: null, trail_segments: 8, cycle: null, cycle_start: '01-01', ...config,
+        },
+        mode: 'smooth', paint: {}, map: { getSource: () => null, getLayer: () => null },
+        sourceIds: {}, layerIds: {},
+        tracksByEntity: new Map(), staticPositions: new Map(), propsByEntity: new Map(),
+        globalStart: Infinity, globalEnd: -Infinity, allowedIds: null, playing: true, speed: 1,
+    });
+    anim._parseTracks({ type: 'FeatureCollection', features });
+    anim.allEntities = [...anim.tracksByEntity.keys()];
+    anim.animTime = anim.globalStart;
+    return anim;
+}
+
+const migration = (id, species, from, days) => ({
+    type: 'Feature',
+    properties: { id, species, timestamps: [D(from), D(from) + days * DAY] },
+    geometry: { type: 'LineString', coordinates: [[-110, 43], [-110, 44]] },
+});
+
+describe('a seasonal trajectory layer', () => {
+    // Two spring migrations in different years and one in the fall.
+    const features = [
+        migration('elk-2009', 'Elk', '2009-04-20', 20),
+        migration('elk-2016', 'Elk', '2016-04-25', 20),
+        migration('pronghorn-2012', 'Pronghorn', '2012-10-10', 10),
+    ];
+    const cfg = { cycle: 'year', cycle_start: '08-01', show_idle: false, trail_hours: 72, trail_segments: 3 };
+
+    it('plays every year on one clock from the cycle start', () => {
+        const anim = layerFrom(features, cfg);
+        expect(anim.globalStart).toBe(0);
+        expect(anim.globalEnd).toBeGreaterThanOrEqual(365 * DAY);
+        expect(anim.describe()).toMatchObject({ first: '1 Aug', cycle: 'year', cycleStart: '08-01' });
+    });
+
+    it('shows only the animals moving on a date, with their trails', () => {
+        const anim = layerFrom(features, cfg);
+        anim.setTime({ date: '05-01', play: false });
+        const { points, trails } = anim._buildFrame(anim.animTime);
+        expect(points.features.map(f => f.properties.id).sort()).toEqual(['elk-2009', 'elk-2016']);
+        expect(trails.features.length).toBe(6);
+        expect(trails.features.every(f => f.properties.species === 'Elk' && f.properties._fade > 0)).toBe(true);
+        expect(anim.describe()).toMatchObject({ time: '1 May', playing: false });
+    });
+
+    it('filters by any property of the tracks, wherever they are', () => {
+        const anim = layerFrom(features, cfg);
+        anim.setFilter(['==', ['get', 'species'], 'Pronghorn']);
+        expect([...anim.allowedIds]).toEqual(['pronghorn-2012']);
+        anim.setTime({ date: '10-12' });
+        expect(anim._buildFrame(anim.animTime).points.features.map(f => f.properties.id)).toEqual(['pronghorn-2012']);
+    });
+
+    it('keeps idle animals at their ends when show_idle is left on', () => {
+        const anim = layerFrom(features, { cycle: 'year', cycle_start: '08-01' });
+        anim.setTime({ date: '05-01' });
+        expect(anim._buildFrame(anim.animTime).points.features).toHaveLength(3);
+    });
+
+    it('reports a date it cannot read', () => {
+        const anim = layerFrom(features, cfg);
+        expect(anim.setTime({ date: 'next spring' })).toMatchObject({ success: false });
+    });
+
+    it('draws no trail in stepped mode', () => {
+        const anim = layerFrom(features, cfg);
+        anim.mode = 'stepped';
+        anim.setTime({ date: '05-01' });
+        expect(anim._buildFrame(anim.animTime).trails.features).toEqual([]);
     });
 });

@@ -112,9 +112,9 @@ Colour maps: viridis, magma, inferno, plasma, cividis, ylorrd, ylgnbu, blues, gr
             inputSchema: { type: 'object', properties: {}, required: [] },
             execute: () => json({ success: true, datasets: catalog.getAll().map(ds => ({ id: ds.id, title: ds.title })) }),
         },
-        // Only an app with a series of items gets set_time (#462), as in the
-        // full app, so other apps' tool lists are unchanged.
-        ...([...catalog.layers.values()].some(l => l.series || l.frames) ? [createSetTimeTool(mapManager)] : []),
+        // Only an app with a series of items or an animated trajectory layer
+        // gets set_time (#462), so other apps' tool lists are unchanged.
+        ...([...catalog.layers.values()].some(l => l.series || l.frames || l.animation) ? [createSetTimeTool(mapManager)] : []),
     ];
 }
 

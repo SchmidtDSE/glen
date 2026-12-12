@@ -307,7 +307,7 @@ For GeoJSON assets containing `LineString` features with a parallel timestamp ar
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `type` | string | — | **Required.** Currently only `"trajectory"` is supported. |
-| `timestamp_field` | string | `"timestamps"` | Feature property holding an array of ISO timestamps — one per coordinate in the LineString. |
+| `timestamp_field` | string | `"timestamps"` | Feature property holding an array of timestamps, one per coordinate in the LineString: ISO strings, or numbers of milliseconds since 1970. |
 | `id_field` | string | `"id"` | Feature property used to group features (one animated dot per unique value). Also used by `set_filter`. |
 | `loop` | boolean | `true` | Restart at `globalStart` when reaching `globalEnd`. |
 | `duration_seconds` | number | `30` | Real-time seconds for one pass through the time range. |
@@ -322,6 +322,13 @@ For GeoJSON assets containing `LineString` features with a parallel timestamp ar
 | `hold_hours` | number | `0` with `end_timestamp_field`, else `6` | How long a stepped observation stays on screen past the time it was last seen. |
 | `hex_resolution` | number | — | H3 resolution of the observations, when they are grid cells rather than points. In `stepped` mode the cell footprint is drawn in place of the dot. Requires `h3-js` on the page. |
 | `hex_opacity` | number | `0.55` | Fill opacity of those cell footprints. |
+| `trail_hours` | number | — | In `smooth` mode, draw a trail this many hours long behind each moving entity, fading from its head to its tail. Its colour is the asset's `line-color`. |
+| `trail_width` | number | `2` | Width of the trail in pixels. |
+| `trail_opacity` | number | `0.9` | Opacity of the trail at its head. |
+| `trail_segments` | number | `8` | Pieces the trail is drawn in, each fainter toward the tail. |
+| `show_idle` | boolean | `true` | `false` leaves an entity off the map before its first fix and after its last, so only those moving at the time on screen are drawn. Its trail drains away after it arrives. |
+| `cycle` | string | — | `"year"` folds every track onto one year, so tracks from many years play together on a seasonal clock. The panel and `set_time` then use days of the year, such as 15 May. |
+| `cycle_start` | string | `"01-01"` | The day (MM-DD) the folded year starts on. |
 
 ### Smooth vs. stepped
 
@@ -364,6 +371,38 @@ Set `hex_resolution` when each observation is a grid cell — a wildlife tracker
   ]
 }
 ```
+
+### Migrations on a seasonal clock
+
+Wildlife migrations are a common case for `trail_hours`, `show_idle` and `cycle`. Each feature is one animal's migration in one year, with an id of its own. Folding the years onto one seasonal clock shows a herd's whole record as a single season, and hiding idle animals keeps thousands of tracks legible. Paint can colour the trails and heads by any property, and `circle-blur` gives the heads a glow.
+
+```json
+{
+  "id": "migrations",
+  "display_name": "Ungulate migrations",
+  "visible": true,
+  "animation": {
+    "type": "trajectory",
+    "id_field": "migration_id",
+    "cycle": "year",
+    "cycle_start": "08-01",
+    "duration_seconds": 120,
+    "show_idle": false,
+    "show_track_line": false,
+    "show_labels": false,
+    "trail_hours": 168,
+    "dot_radius": 3
+  },
+  "default_style": {
+    "line-color":   ["match", ["get", "species"], "Elk", "#ff8a5c", "MuleDeer", "#ffce54", "Pronghorn", "#68d8ff", "#ffffff"],
+    "circle-color": ["match", ["get", "species"], "Elk", "#ff8a5c", "MuleDeer", "#ffce54", "Pronghorn", "#68d8ff", "#ffffff"],
+    "circle-blur": 0.6,
+    "circle-stroke-width": 0
+  }
+}
+```
+
+`set_filter` on a trajectory layer can test any property of the tracks, such as `["==", ["get", "species"], "Elk"]`, and the agent's `set_time` tool can jump to a day of the year, play, pause and change the speed.
 
 For *temporal filtering of static features* — stepping a year/date field on an ordinary vector layer rather than animating moving points — use a reactive-parameter control (below) instead. Raster time-series playback remains future work.
 
@@ -434,7 +473,7 @@ The layer's STAC asset (for example a `-latest.tif`) is what the layer shows whi
 | `max_wait_ms` | integer | `8000` | Longest playback waits for a frame's tiles before moving on. The map keeps the last loaded frame until the next one arrives. |
 | `label` | string | layer name | Text shown on the player. |
 
-The agent controls the player with the **`set_time`** tool, which is registered only in apps that configure a time series. It can jump to a date, change the range or step, set the speed, and start or stop playback. `get_map_state` reports each time series' date on screen and the dates available.
+The agent controls the player with the **`set_time`** tool, which is registered only in apps that configure a time series or an animated trajectory layer. It can jump to a date, change the range or step, set the speed, and start or stop playback. `get_map_state` reports each time series' date on screen and the dates available.
 
 ```json
 {

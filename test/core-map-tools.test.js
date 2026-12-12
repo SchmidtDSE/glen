@@ -184,4 +184,10 @@ describe('set_time for the full app\'s time series', () => {
         catalog.layers.get('pop').frames = { control: { bind: 'frame', frames: 'x' }, source: { indexUrl: 'https://x' } };
         expect(createCoreMapTools(mapManager, catalog).map(t => t.name)).toContain('set_time');
     });
+
+    it('is offered for an animated trajectory layer', () => {
+        const { mapManager, catalog } = setup();
+        catalog.layers.get('roads').animation = { type: 'trajectory', cycle: 'year' };
+        expect(createCoreMapTools(mapManager, catalog).map(t => t.name)).toContain('set_time');
+    });
 });
