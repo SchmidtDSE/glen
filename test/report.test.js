@@ -960,6 +960,76 @@ describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
         expect(calls.pop()).toEqual(['upload-b', null]);
     });
 
+    describe('stored on the query server (SchmidtDSE/geo-query#586)', () => {
+        const PATH = 's3://glen-tiles/uploads/public/abc.parquet';
+        const COLUMNS = ['h0', 'h8', 'h10', 'feature', 'part', 'year', 'treatment', 'id'].map(name => ({ name, type: null }));
+        async function stored({ table = async () => ({ path: PATH, rows: 9, columns: COLUMNS }), cfg = config } = {}) {
+            const spec = await loadReport(cfg, { base: 'https://app.test/', fetchText });
+            const query = vi.fn(async () => [{ n: 1, grp: 'Burn' }]);
+            const uploadTable = vi.fn(table);
+            return { query, uploadTable, report: new Report({ spec, query, pane, uploadTable }) };
+        }
+
+        it('reads the area\'s cells from the stored file, and lists nothing', async () => {
+            const { report, query, uploadTable } = await stored();
+            await report.start();
+            const row = await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires', text: '{"the":"file"}' });
+            expect(uploadTable).toHaveBeenCalledWith('{"the":"file"}');
+            expect(row).toMatchObject({ name: 'fires', kind: 'area', xmin: -120 });
+            expect(report.tokens().SHAPE).toBe(`SELECT DISTINCT h0::UBIGINT AS h0, h8::UBIGINT AS h8, h10::UBIGINT AS h10 FROM read_parquet('${PATH}') WHERE h10 IS NOT NULL`);
+            expect(query.mock.calls.some(c => /h3_compact_cells|h3_polygon_wkt_to_cells/.test(c[0]))).toBe(false);
+        });
+
+        it('filters and breaks the file down there, naming values as the browser does', async () => {
+            const cfg = JSON.parse(JSON.stringify(config));
+            cfg.sections[0].queries.by = 'BY {{SHAPE_GROUPS}}';
+            const { report, uploadTable } = await stored({ cfg });
+            await report.start();
+            await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+            // with no text given, the features go up as a FeatureCollection
+            expect(JSON.parse(uploadTable.mock.calls[0][0])).toMatchObject({ type: 'FeatureCollection', features: [{ properties: { id: 'a' } }, {}, {}] });
+            await report.setShapeFilter({ column: 'treatment', values: ['Thin', "O'Neil"] });
+            expect(report.current.name).toBe('fires (treatment: Thin, O\'Neil)');
+            expect(report.tokens().SHAPE).toMatch(/WHERE h10 IS NOT NULL AND CAST\("treatment" AS VARCHAR\) IN \('Thin', 'O''Neil'\)$/);
+            await report.setShapeFilter({ column: 'year', min: 2020, max: 2023 });
+            expect(report.tokens().SHAPE).toMatch(/TRY_CAST\("year" AS DOUBLE\) >= 2020 AND TRY_CAST\("year" AS DOUBLE\) <= 2023$/);
+            await report.setShapeGroupBy('year');
+            const groups = report.tokens().SHAPE_GROUPS;
+            expect(groups).toMatch(/CAST\(CAST\("year" AS BIGINT\) AS VARCHAR\) ELSE CAST\("year" AS VARCHAR\) END AS grp FROM read_parquet/);
+            expect(groups).toMatch(/TRY_CAST\("year" AS DOUBLE\) >= 2020/);
+            // the file went up once, whatever the filter
+            expect(uploadTable).toHaveBeenCalledTimes(1);
+        });
+
+        it('fills in the browser when the server has no store, fails, or lacks a column', async () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const unsupported = Object.assign(new Error('no store'), { name: 'UploadUnsupported' });
+            for (const table of [async () => { throw unsupported; }, async () => { throw new Error('HTTP 500'); }, () => null]) {
+                const { report } = await stored({ table });
+                await report.start();
+                await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+                expect(report.tokens().SHAPE).not.toMatch(/read_parquet/);
+            }
+            // a server without the store says so once, quietly; a failure is worth a warning
+            expect(warn.mock.calls.filter(c => /could not store/i.test(c[0]))).toHaveLength(1);
+            const { report } = await stored({ table: async () => ({ path: PATH, rows: 1, columns: COLUMNS.filter(c => c.name !== 'treatment') }) });
+            await report.start();
+            await report.chooseShape(null, { features: FILE, attributes: ATTRS, name: 'fires' });
+            expect(report.tokens().SHAPE).toMatch(/read_parquet/);
+            await report.setShapeFilter({ column: 'treatment', values: ['Thin'] });
+            expect(report.tokens().SHAPE).not.toMatch(/read_parquet/);
+            warn.mockRestore();
+        });
+
+        it('stores no drawn area', async () => {
+            const { report, uploadTable } = await stored();
+            await report.start();
+            await report.chooseShape([SQUARE], { name: 'Drawn area' });
+            expect(uploadTable).not.toHaveBeenCalled();
+            expect(report.tokens().SHAPE).not.toMatch(/read_parquet/);
+        });
+    });
+
     it('drops an upload\'s columns for a drawn area or another subject', async () => {
         const { report } = await make();
         await report.start();

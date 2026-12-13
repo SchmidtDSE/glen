@@ -1317,6 +1317,7 @@ A plugin that fails to load or throws is logged and skipped, and the map and its
 | `prompt` | An MCP prompt of this server's to add to the system prompt, such as duckdb-mcp's `geospatial-analyst`. |
 | `include`, `exclude` | Tool names: register only these, or all but these. |
 | `optional` | `true` to connect in the background, so the app starts without waiting for this server. Its tools join when it answers, and it is tried once. Its `prompt` is not added, since the system prompt is built before it answers. |
+| `uploads_url` | First server only: where it stores a visitor's uploaded files ([below](#stored-on-the-query-server)). By default the `uploads` route beside the endpoint, so `…/api/mcp` gives `…/api/uploads`; `false` for none. |
 
 **The first server is the primary.** The deploy-time `config.json` sets its URL and token with `mcp_server_url` and `mcp_auth_token`, so a deployment can inject the duckdb-mcp URL there while other servers stay listed in `layers-input.json`. When two servers list a tool of the same name, the one listed first keeps it. Each server gets three tries at start, a few seconds apart. A server that still cannot be reached is skipped, and each server reconnects on its own. If the primary cannot be reached, the chat says that SQL queries will fail, and the agent keeps a `query` tool for it: the next query reconnects, and the server's own tools come back without a reload.
 
@@ -1446,13 +1447,14 @@ An **Upload a file** button appears in the layer panel's action row, and a file 
 Where the file goes depends on where the app's SQL runs (SchmidtDSE/glen#463):
 
 - **SQL in the browser** (a [geo-query-wasm worker](#mcp-servers) in `plugins/mcp.js`): the file goes to the worker, and SQL reads it at `/upload/<name>.geojson`. Nothing is stored anywhere and the file never leaves the visitor's browser, so no bucket is needed. The worker also reports the file's columns, which the agent receives with it. The app's worker file and this plugin's `geo_query_wasm` must name the same geo-query-wasm release, v0.8.0 or later.
-- **SQL on a server**: the file is `PUT` to a public bucket and the agent gets its URL, as in the v3 full app. See the warning at the end of this section.
+- **SQL on a server that stores uploads**: the file is stored on the query server, private to the app's token, and the agent gets its path ([below](#stored-on-the-query-server)).
+- **SQL on another server**: the file is `PUT` to a public bucket and the agent gets its URL, as in the v3 full app. See the warning at the end of this section.
 
 Its options:
 
 | Field | Default | Description |
 |---|---|---|
-| `storage` | `browser` with a worker server, else `s3` | Where files go: `browser` (the SQL worker) or `s3` (the bucket below). |
+| `storage` | `browser` with a worker server, else the query server's store with `s3` behind it | Where files go: `browser` (the SQL worker), `server` (the query server's store and nothing else, for an app whose uploads must stay private) or `s3` (the bucket below). |
 | `geo_query_wasm` | `v0.8.0` | The geo-query-wasm release whose file helpers to load, for `browser`. Match the app's worker file. |
 | `bucket_url` | `https://s3-west.nrp-nautilus.io/public-output` | Bucket the file is written to, for `s3`. |
 | `prefix` | `uploads` | Key prefix inside the bucket, for `s3`. Files are named by content hash. |
@@ -1502,6 +1504,17 @@ FROM pts JOIN read_parquet('s3://…/hex/h0=*/data_0.parquet', hive_partitioning
 The hint tells the agent to join at the finest resolution both sides have and to prefer this join to an exact geometry test. On 1,001 points against PAD-US fee lands (hex at resolution 10), the `h10` join found 438 points in 3.5 s, and `ST_Within` against the polygon GeoParquet found 439 in 7.8 s. An `h8` join found 517, because a point matches whenever anything in its larger cell does.
 
 The cells are computed when the agent queries rather than stored in the file. Parsing the GeoJSON dominates the cost of a query, and storing the cells made the file up to 2.8 times larger and slower to read; #435 has the benchmark.
+
+#### Stored on the query server
+
+A query server with a private tile bucket and upload keys (geo-query v0.15 on prod, dev and schmidtdse) stores a visitor's file once and lets later queries read it by path ([SchmidtDSE/geo-query#586](https://github.com/SchmidtDSE/geo-query/issues/586)). glen sends the file to the `uploads` route beside the first server's MCP endpoint, with that server's headers and token. The server converts it to parquet under the token's own prefix, `s3://<tile bucket>/uploads/<token name>/<hash>.parquet`. Polygons become one row per resolution-10 cell per feature part, with `h0`, `h8`, `h10`, `feature`, `part` and the file's columns but no geometry. Points keep their geometry and gain `h0`, `h8` and `h10`. Files are kept for 30 days, up to 100 MiB each.
+
+Two things use it:
+
+- **The chat's uploads.** `get_uploaded_dataset` gives the agent the path and a SQL source with every resolution from `h10` to `h0`, and the file stays off the public bucket.
+- **The report's uploaded area.** The sections read the area's cells from the stored file, and the filters and breakdowns by the file's columns run there too. Without the store, each query carries the area's cells: 3.8 MB of SQL for 23,188 Sierra fire and treatment polygons.
+
+A drawn area is not stored, as its polygon is short SQL. A server without the route answers 404 or 405, and glen then fills the area in each query and puts the chat's file in the public bucket, as before. An app behind its own proxy needs a route for `/api/uploads` beside `/api/mcp`, adding the same token, with `client_max_body_size` raised to the server's cap. Apps that share a token share its prefix, though a file there can only be found by its hash, so an app whose uploads must stay private needs its own token and `"storage": "server"`.
 
 ::: warning With `s3`, the bucket must accept anonymous browser uploads
 The browser writes the file directly, so the bucket needs anonymous `PUT` **and** a CORS rule allowing `PUT` from your app's origin. Read-only CORS is the common default, and uploads fail at the preflight with a 403. On Ceph RGW the first rule whose `AllowedOrigin` matches wins, so put a specific-origin `PUT` rule before any broad `*` rule. Uploaded files are public.

@@ -12,6 +12,10 @@ export { validateUploadGeoJSON, explodeMultiPoints, allPropertyKeys, toLonLat } 
  *      uploaded area (SchmidtDSE/glen#585): size cap, projection, polygons or
  *      points, polygons simplified, attribute columns kept,
  *   2. handed to a store, which puts it where the SQL can read it:
+ *      - serverUploadStore stores it on the query server (geo-query's
+ *        PUT /uploads, SchmidtDSE/geo-query#586), private to the app's token,
+ *        as a parquet file whose rows already carry H3 cells; a server
+ *        without that store falls back to s3UploadStore;
  *      - s3UploadStore PUTs it to the public-output S3 bucket (browser → S3,
  *        a plain fetch PUT — NOT an SDK chunked upload, which the anonymous
  *        endpoint corrupts), for SQL that runs on a server;
@@ -155,6 +159,46 @@ export function s3UploadStore(cfg, fetchImpl = (...a) => fetch(...a)) {
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             return { url };
+        },
+    };
+}
+
+/**
+ * A SQL source for a file stored on the query server: its rows with every
+ * H3 resolution from h10 to h0, as the point uploads' `pointHexSql` gives.
+ * The stored rows carry h0, h8 and h10; the rest are derived from h10, never
+ * from a coordinate. A polygon file has one row per res-10 cell per feature
+ * part; a point file one row per point. Rows of other geometries have no cell
+ * and are left out.
+ * @param {string} path - the stored file, an s3:// path (upload-table.js checks it)
+ * @returns {string}
+ */
+export function storedTableSql(path) {
+    const native = `h${POINT_RESOLUTION}`;
+    const parents = POINT_CELL_COLUMNS.slice(1).map(c => `h3_cell_to_parent(${native}::UBIGINT, ${c.slice(1)}) AS ${c}`);
+    return `(SELECT * EXCLUDE (h0, h8, ${native}), ${native}::UBIGINT AS ${native}, ${parents.join(', ')} ` +
+        `FROM read_parquet(${sqlString(path)}) WHERE ${native} IS NOT NULL)`;
+}
+
+/**
+ * Store the file on the query server (ctx.uploadTable, app/upload-table.js).
+ * A server without the store, or one that fails, hands the file to
+ * `fallback` (the public bucket) when there is one.
+ * @param {(text: string) => Promise<{path: string, rows: number, columns: Object[]}>} uploadTable
+ * @param {{verb: string, put: Function}|null} [fallback]
+ */
+export function serverUploadStore(uploadTable, fallback = null) {
+    return {
+        verb: 'Uploading',
+        async put(args) {
+            try {
+                const table = await uploadTable(args.text);
+                return { url: table.path, table };
+            } catch (err) {
+                if (!fallback) throw err;
+                if (err?.name !== 'UploadUnsupported') console.warn('[upload] The query server could not store the file; using the public bucket:', err?.message || err);
+                return fallback.put(args);
+            }
         },
     };
 }
@@ -334,7 +378,7 @@ export class UploadManager {
         });
         if (!added.success) return this._fail(added.error || 'Could not add layer to map.');
         window.dispatchEvent(new CustomEvent('geojson-read', {
-            detail: { id: hash, displayName, kind: v.kind, geojson: parsed, attributes: r.attributes, layerId: added.layer_id },
+            detail: { id: hash, displayName, kind: v.kind, geojson: parsed, text, attributes: r.attributes, layerId: added.layer_id },
         }));
 
         this._setStatus(`${this.store.verb} "${file.name}"…`);
@@ -353,8 +397,15 @@ export class UploadManager {
             propertyKeys, featureCount: v.features.length,
             attributes: r.attributes,
         };
-        if (stored.columns) record.columns = stored.columns;
-        if (v.kind === 'point') record.sqlSource = pointHexSql(url, allPropertyKeys(v.features));
+        if (stored.table) {
+            // on the query server: rows with H3 cells, polygons as their cells
+            record.stored = true;
+            record.columns = stored.table.columns;
+            record.sqlSource = storedTableSql(url);
+        } else {
+            if (stored.columns) record.columns = stored.columns;
+            if (v.kind === 'point') record.sqlSource = pointHexSql(url, allPropertyKeys(v.features));
+        }
         // Keep one record per url (idempotent re-upload).
         this.uploads = this.uploads.filter(u => u.url !== url);
         this.uploads.push(record);

@@ -13,11 +13,17 @@
  *   - In the browser (a geo-query-wasm worker server): the file goes to the
  *     worker and SQL reads it under /upload/ (SchmidtDSE/glen#463). It is
  *     stored nowhere and never leaves the visitor's browser.
- *   - On a server: the file is PUT to a public S3 bucket and SQL reads its URL,
- *     as in the full app.
+ *   - On a server that stores uploads (geo-query's PUT /uploads,
+ *     SchmidtDSE/geo-query#586): the file is stored there, private to the
+ *     app's token, as parquet rows with H3 cells, and SQL reads it by path.
+ *   - On another server: the file is PUT to a public S3 bucket and SQL reads
+ *     its URL, as in the full app.
  *
- * `storage` chooses: "browser", "s3", or, by default, the browser when
- * plugins/mcp.js runs a worker server and S3 otherwise. The other options are
+ * `storage` chooses: "browser", "server" (the query server's store and
+ * nothing else, for an app whose uploads must stay private), "s3", or, by
+ * default, the browser when plugins/mcp.js runs a worker server, else the
+ * query server's store when plugins/mcp.js offers one (`ctx.uploadTable`),
+ * falling back to S3. The other options are
  * the full app's upload settings (bucket, prefix, size caps, ingest link), and
  * `geo_query_wasm`, the geo-query-wasm release whose file helpers to load
  * (match the worker's); see docs/guide/configuration.md.
@@ -32,10 +38,15 @@ import { DEFAULT_GEO_QUERY_WASM, geoQueryWasmUrl } from '../geo-query-wasm.js';
  * in the config does not matter: plugins/mcp.js sets `ctx.sqlWorker` when it
  * runs a worker server.
  */
-export function chooseStore(ctx, options, { s3UploadStore, workerUploadStore, cfg, loadFiles }) {
-    const storage = options.storage || (ctx.sqlWorker ? 'browser' : 's3');
+export function chooseStore(ctx, options, { s3UploadStore, workerUploadStore, serverUploadStore, cfg, loadFiles }) {
+    const storage = options.storage || (ctx.sqlWorker ? 'browser' : ctx.uploadTable ? 'auto' : 's3');
     if (storage === 's3') return s3UploadStore(cfg);
-    if (storage !== 'browser') throw new Error(`uploads plugin: storage must be "browser" or "s3", not "${storage}"`);
+    if (storage === 'auto') return serverUploadStore(ctx.uploadTable, s3UploadStore(cfg));
+    if (storage === 'server') {
+        if (!ctx.uploadTable) throw new Error('this app\'s query server stores no uploads');
+        return serverUploadStore(ctx.uploadTable);
+    }
+    if (storage !== 'browser') throw new Error(`uploads plugin: storage must be "browser", "server" or "s3", not "${storage}"`);
     if (!ctx.sqlWorker) throw new Error('this app runs no SQL in the browser to give the file to');
     return workerUploadStore(ctx.sqlWorker, loadFiles);
 }
@@ -50,13 +61,13 @@ const plugin = {
 
     async setup(ctx, options = {}) {
         options = options || {};
-        const [{ UploadManager, POINT_CELL_COLUMNS, s3UploadStore, workerUploadStore }, { createUploadedDatasetTool, wireUploadNotices }] = await Promise.all([
+        const [{ UploadManager, POINT_CELL_COLUMNS, s3UploadStore, workerUploadStore, serverUploadStore }, { createUploadedDatasetTool, wireUploadNotices }] = await Promise.all([
             import('../../app/upload-manager.js'),
             import('../../app/upload-tools.js'),
         ]);
         let chosen = null;
         const pick = () => (chosen ??= chooseStore(ctx, options, {
-            s3UploadStore, workerUploadStore, cfg: uploads.cfg,
+            s3UploadStore, workerUploadStore, serverUploadStore, cfg: uploads.cfg,
             loadFiles: () => this.loadFiles(options.geo_query_wasm || DEFAULT_GEO_QUERY_WASM),
         }));
         const store = {

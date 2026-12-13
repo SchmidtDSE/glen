@@ -56,6 +56,13 @@
  * replaces a worker that stopped answering. plugins/uploads.js gives the
  * worker a visitor's files through it.
  *
+ * The first server, when it is not a worker, is also where a visitor's
+ * uploaded files are stored, at the `/uploads` route beside its MCP endpoint
+ * (`…/api/mcp` → `…/api/uploads`, SchmidtDSE/geo-query#586): `ctx.uploadTable`
+ * (app/upload-table.js), used by the report's uploaded area and the uploads
+ * plugin. A server without the route answers 404 and both keep their own way.
+ * The entry's `uploads_url` names another route, or `false` for none.
+ *
  * When the first server is on another origin and its entry has no
  * Authorization header, a visitor can enter their own token for it in the
  * chat's settings (glen#442). It is saved in their browser and sent to that
@@ -67,6 +74,7 @@ import { createCatalogTools, MCP_CATALOG_TOOLS } from '../../app/catalog-tools.j
 import { createFilterByQueryTool } from '../../app/query-filter-tool.js';
 import { PICK_LAYER_NUDGE } from '../../app/map-control-tools.js';
 import { runQuery } from '../run-query.js';
+import { createUploadTable, uploadsUrl } from '../../app/upload-table.js';
 import { harnessUrl } from '../harness.js';
 
 // From the same glen-harness as core/main.js (core/harness.js).
@@ -103,10 +111,11 @@ export function resolveServers(options = {}, config = {}, runtime = {}) {
     // The full app's `auth_token` is a bearer token for that server alone.
     const withToken = (headers, token) => (token && !Object.keys(headers || {}).some((k) => k.toLowerCase() === 'authorization')
         ? { ...(headers || {}), Authorization: `Bearer ${token}` } : (headers || {}));
-    return servers.map(({ url, headers, auth_token: token, prompt, include, exclude, worker, worker_config, optional }) => ({
+    return servers.map(({ url, headers, auth_token: token, prompt, include, exclude, worker, worker_config, optional, uploads_url: uploads }) => ({
         ...(given(worker)
             ? { url: `worker:${worker}`, worker, worker_config: worker_config || {}, headers: {}, prompt, include, exclude }
-            : { url, headers: withToken(headers, token), prompt, include, exclude }),
+            : { url, headers: withToken(headers, token), prompt, include, exclude,
+                ...(uploads === false || given(uploads) ? { uploads_url: uploads } : {}) }),
         ...(optional === true ? { optional: true } : {}),
     }));
 }
@@ -293,6 +302,15 @@ export default {
         // their own (plugins/uploads.js, SchmidtDSE/glen#463).
         const firstWorker = clients.find((c) => c.workerHandle);
         if (firstWorker) ctx.sqlWorker = firstWorker.workerHandle;
+        // The first server's store for uploaded files (SchmidtDSE/geo-query#586),
+        // beside its MCP endpoint and sent with its headers and token, for the
+        // report's uploaded area and the uploads plugin. Its queries read the
+        // stored file, so it must be the server whose `query` the page uses.
+        const storeUrl = servers[0].worker || servers[0].uploads_url === false ? null
+            : servers[0].uploads_url || uploadsUrl(servers[0].url);
+        if (storeUrl) {
+            ctx.uploadTable = createUploadTable({ url: storeUrl, headers: () => primary.client?.headers || servers[0].headers });
+        }
         const required = await Promise.all(servers.map(async (server, rank) => {
             const filters = { rank, include: server.include, exclude: server.exclude };
             const client = clients[rank];

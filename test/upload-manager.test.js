@@ -11,6 +11,8 @@ import {
     contentHash,
     s3UploadStore,
     workerUploadStore,
+    serverUploadStore,
+    storedTableSql,
     toLonLat,
     UploadManager,
 } from '../app/upload-manager.js';
@@ -295,6 +297,45 @@ describe('projections', () => {
         const r = validateUploadGeoJSON(poly([[[500000, 4200000], [500100, 4200000], [500100, 4200100], [500000, 4200000]]]));
         expect(r.ok).toBe(false);
         expect(r.error).toMatch(/outside longitude\/latitude range.*projected/);
+    });
+});
+
+describe('a file stored on the query server (SchmidtDSE/geo-query#586)', () => {
+    const table = { path: 's3://b/uploads/public/a.parquet', rows: 3, columns: [{ name: 'h10', type: null }] };
+
+    it('gives the stored path, and falls back when the server cannot store it', async () => {
+        expect(await serverUploadStore(async () => table).put({ text: '{}', hash: 'x' })).toEqual({ url: table.path, table });
+        const fallback = { put: vi.fn(async () => ({ url: 'https://s3/x' })) };
+        const unsupported = Object.assign(new Error('none'), { name: 'UploadUnsupported' });
+        expect(await serverUploadStore(async () => { throw unsupported; }, fallback).put({ text: '{}', hash: 'x' })).toEqual({ url: 'https://s3/x' });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        expect(await serverUploadStore(async () => { throw new Error('HTTP 500'); }, fallback).put({ text: '{}', hash: 'x' })).toEqual({ url: 'https://s3/x' });
+        expect(warn).toHaveBeenCalledTimes(1);
+        warn.mockRestore();
+        // with no fallback (storage: "server") the upload fails
+        await expect(serverUploadStore(async () => { throw new Error('HTTP 500'); }).put({ text: '{}' })).rejects.toThrow(/HTTP 500/);
+    });
+
+    it('reads the stored rows with every resolution from h10, never from a coordinate', () => {
+        const sql = storedTableSql(table.path);
+        expect(sql).toMatch(/^\(SELECT \* EXCLUDE \(h0, h8, h10\), h10::UBIGINT AS h10, h3_cell_to_parent\(h10::UBIGINT, 9\) AS h9, /);
+        expect(sql).toMatch(/h3_cell_to_parent\(h10::UBIGINT, 0\) AS h0 FROM read_parquet\('s3:\/\/b\/uploads\/public\/a\.parquet'\) WHERE h10 IS NOT NULL\)$/);
+        expect(sql).not.toMatch(/ST_Read|h3_latlng_to_cell/);
+    });
+
+    it('records the stored file for the agent', async () => {
+        const target = new EventTarget();
+        vi.stubGlobal('window', target);
+        const read = [];
+        target.addEventListener('geojson-read', (e) => read.push(e.detail));
+        const store = { verb: 'Uploading', put: async () => ({ url: table.path, table }) };
+        const m = new UploadManager({ map: {}, addUploadedLayer: () => ({ success: true, layer_id: 'up-1' }) }, {}, { store });
+        const text = JSON.stringify({ type: 'FeatureCollection', features: [poly(SQUARE, { owner: 'BLM' })] });
+        const r = await m.handleFile({ name: 'parcels.geojson', size: text.length, text: async () => text });
+        vi.unstubAllGlobals();
+        expect(r).toMatchObject({ success: true, url: table.path, stored: true, columns: table.columns, sqlSource: storedTableSql(table.path) });
+        // the page gets the file's text, so the report stores the same file
+        expect(read[0].text).toBe(text);
     });
 });
 
