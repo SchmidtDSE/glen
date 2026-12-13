@@ -8,6 +8,7 @@ vi.mock('../app/upload-manager.js', () => ({
     UploadManager: class { constructor(mm, cfg, deps) { this.mm = mm; this.cfg = cfg; this.store = deps?.store; } init() { this.ready = true; } getUploads() { return []; } },
     s3UploadStore: (cfg) => ({ verb: 'Uploading', kind: 's3', cfg, put: async () => ({ url: 'https://s3/x' }) }),
     workerUploadStore: (w, loadFiles) => ({ verb: 'Adding', kind: 'browser', put: async () => { await loadFiles(); return { url: '/upload/x.geojson' }; } }),
+    serverUploadStore: (table, fallback) => ({ verb: 'Uploading', kind: 'server', fallback, put: async (a) => ({ url: (await table(a.text)).path }) }),
 }));
 
 const { default: draw } = await import('../core/plugins/draw.js');
@@ -57,10 +58,25 @@ describe('glen core draw and uploads plugins (#441)', () => {
     });
 
     it('takes storage from the options, and refuses "browser" with no SQL worker', () => {
-        const stores = { s3UploadStore: () => 's3', workerUploadStore: () => 'browser', cfg: {}, loadFiles: () => {} };
+        const stores = { s3UploadStore: () => 's3', workerUploadStore: () => 'browser', serverUploadStore: (t, f) => ({ server: t, fallback: f }), cfg: {}, loadFiles: () => {} };
         expect(chooseStore({ sqlWorker: {} }, { storage: 's3' }, stores)).toBe('s3');
         expect(() => chooseStore({}, { storage: 'browser' }, stores)).toThrow(/no SQL in the browser/);
-        expect(() => chooseStore({}, { storage: 'ftp' }, stores)).toThrow(/"browser" or "s3"/);
+        expect(() => chooseStore({}, { storage: 'ftp' }, stores)).toThrow(/"browser", "server" or "s3"/);
+        // the query server's store (SchmidtDSE/geo-query#586): by default with S3 behind it, alone when asked
+        const uploadTable = () => {};
+        expect(chooseStore({ uploadTable }, {}, stores)).toEqual({ server: uploadTable, fallback: 's3' });
+        expect(chooseStore({ uploadTable }, { storage: 'server' }, stores)).toEqual({ server: uploadTable, fallback: undefined });
+        expect(() => chooseStore({}, { storage: 'server' }, stores)).toThrow(/stores no uploads/);
+        // a worker's SQL cannot read the server's store
+        expect(chooseStore({ uploadTable, sqlWorker: {} }, {}, stores)).toBe('browser');
+    });
+
+    it('stores uploads on the query server when it offers a store', async () => {
+        const c = ctx();
+        c.uploadTable = vi.fn(async () => ({ path: 's3://b/uploads/public/ab.parquet', rows: 3, columns: [] }));
+        await uploads.setup(c, {});
+        expect(await c.uploads.store.put({ text: '{"a":1}', hash: 'x' })).toEqual({ url: 's3://b/uploads/public/ab.parquet' });
+        expect(c.uploadTable).toHaveBeenCalledWith('{"a":1}');
     });
 
     it('fails an upload it cannot place, with the reason', async () => {

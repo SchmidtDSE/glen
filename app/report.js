@@ -27,7 +27,7 @@
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen } from './params.js';
 import { resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, lookupId, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
-import { shapeAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, filterExpression, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
+import { shapeAoi, storedAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, filterExpression, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
 import { renderCard, pickRow } from './report-cards.js';
 import { escapeHtml, fmt } from './chart-format.js';
 
@@ -43,13 +43,17 @@ export class Report {
      * @param {string} [opts.title] - the section's heading
      * @param {Object} [opts.extensions] - { cards, tokens }: card types and
      *   tokens an app's plugin adds (ctx.cardType, ctx.reportToken)
+     * @param {(text: string) => Promise<Object>|null} [opts.uploadTable] - stores
+     *   an uploaded file on the query server and gives its path (ctx.uploadTable,
+     *   app/upload-table.js), or null when the server stores none
      */
-    constructor({ spec, query, params = null, pane, title, extensions = null }) {
+    constructor({ spec, query, params = null, pane, title, extensions = null, uploadTable = null }) {
         // A subject written as one kind, as loadReport() gave before kinds.
         this.spec = spec.subject && !spec.subject.kinds
             ? { ...spec, subject: { ...spec.subject, kinds: [{ id: 'subject', label: spec.subject.plural || spec.subject.label, singular: spec.subject.label, plural: spec.subject.plural || spec.subject.label, pick: [].concat(spec.subject.pick || ['list']), list: spec.subject.list, cells: spec.subject.cells || null, boundary: spec.subject.boundary || null, hint: spec.subject.hint || null }], region: null } }
             : spec;
         this.query = query;
+        this.uploadTable = uploadTable;
         this.params = params;
         this.pane = pane;
         this.lists = new Map();
@@ -666,12 +670,18 @@ export class Report {
      * that SQL (h0, h8, h10). An uploaded file of points is a subject too:
      * the cells under its points.
      *
+     * An uploaded file is also stored once on the query server when it can
+     * store uploads (SchmidtDSE/geo-query#586): the sections then read its
+     * cells from that file by path, filtered and broken down there, and
+     * nothing is filled or listed in the browser.
+     *
      * @param {Object[]} geometries - drawn GeoJSON Polygon or MultiPolygon geometries
-     * @param {{name?: string, kind?: string, source?: string}} [opts]
+     * @param {{name?: string, kind?: string, source?: string, text?: string}} [opts]
+     *   text: the uploaded file as read, to store as given
      * @returns {Promise<Object|null>} the subject's row, or null when there
      *   is no area kind, no polygon, or a newer area replaced this one
      */
-    async chooseShape(geometries, { name = 'Drawn area', kind = null, source = 'reader', features = null, attributes = null, layerId = null } = {}) {
+    async chooseShape(geometries, { name = 'Drawn area', kind = null, source = 'reader', features = null, attributes = null, layerId = null, text = null } = {}) {
         const k = kind ? this.kindOf(kind) : this.shapeKinds[0];
         if (!k || !isShapePick(k.pick)) return null;
         const isPoly = g => g && (g.type === 'Polygon' || g.type === 'MultiPolygon');
@@ -686,6 +696,7 @@ export class Report {
             filter: null, groupBy: null,
             points: !feats.some(f => isPoly(f.geometry)),
             layerId,
+            stored: Array.isArray(features) ? this._storeShape(text, feats) : null,
         };
         this._showShapeAttrs();
         return this._runShape(source);
@@ -710,6 +721,25 @@ export class Report {
         return this._runShape(source);
     }
 
+    /**
+     * The uploaded file stored on the query server, or null when it cannot be:
+     * a promise that never fails, so the sections fill in the browser instead.
+     */
+    _storeShape(text, features) {
+        if (!this.uploadTable) return null;
+        let p;
+        try {
+            p = this.uploadTable(typeof text === 'string' && text ? text : JSON.stringify({ type: 'FeatureCollection', features }));
+        } catch (err) {
+            p = Promise.reject(err);
+        }
+        if (!p || typeof p.then !== 'function') return null;
+        return p.catch((err) => {
+            if (err?.name !== 'UploadUnsupported') console.warn('[report] Could not store the file on the query server; each query fills it:', err?.message || err);
+            return null;
+        });
+    }
+
     async _runShape(source) {
         const sh = this.shape;
         const k = this.kindOf(sh.kind);
@@ -723,8 +753,14 @@ export class Report {
         const polys = kept.map(f => f.geometry);
         const run = ++this._shapeRun;
         if (this.kind !== k.id) this._selectKind(k.id);
-        const aoi = shapeAoi(polys, sh.name);
         this._shapeStatus(sh.points ? 'Finding the points\u2019 cells\u2026' : 'Finding the area\u2019s cells\u2026');
+        // a file stored on the query server: its cells are read from it there
+        const stored = sh.stored ? await sh.stored : null;
+        if (run !== this._shapeRun) return null;
+        const types = Object.fromEntries(sh.columns.map(c => [c.name, c.type]));
+        const onServer = stored ? storedAoi(stored, { filter: sh.filter, groupBy: sh.groupBy, types }) : null;
+        if (onServer) return this._shapeRow(sh, k, polys, onServer.key, onServer.shape, onServer.groups, source);
+        const aoi = shapeAoi(polys, sh.name);
         const list = async (fn, fallback, what) => {
             try {
                 return (await fn()) || fallback;
@@ -740,11 +776,16 @@ export class Report {
             grouped ? list(() => compactGroups(sql => this.query(sql), grouped), grouped.sql, 'each group\u2019s cells') : null,
         ]);
         if (run !== this._shapeRun) return null;
+        return this._shapeRow(sh, k, polys, aoi.key, shape, groups, source);
+    }
+
+    /** The area's subject row, made current. */
+    _shapeRow(sh, k, polys, id, shape, groups, source) {
         this._shapeStatus(null);
         const b = geometryBounds(polys);
         const ft = filterText(sh.filter);
         const row = {
-            id: aoi.key, name: ft ? `${sh.name} (${ft})` : sh.name, kind: k.id, shape,
+            id, name: ft ? `${sh.name} (${ft})` : sh.name, kind: k.id, shape,
             ...(groups ? { shape_groups: groups, group_by: sh.groupBy } : {}),
             ...(b ? { xmin: b[0], ymin: b[1], xmax: b[2], ymax: b[3] } : {}),
         };

@@ -20,7 +20,8 @@ export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS) {
         name: 'get_uploaded_dataset',
         description:
             'Get the files the user uploaded to the map: polygon boundaries, or points such as their own ' +
-            'occurrence records. Returns where each GeoJSON file is (`url`: a URL, or a path such as /upload/<name>.geojson); ' +
+            'occurrence records. Returns where each file is (`url`: a URL, a path such as /upload/<name>.geojson, ' +
+            'or an s3:// parquet file the query server stored); ' +
             'the agent does NOT receive the geometry. ' +
             'Read a boundary in the query tool with ST_Read(url) and use it as an area-of-interest mask. ' +
             'A point upload comes with a ready `sql_source` that adds H3 cell columns h10…h0 (UBIGINT, like the ' +
@@ -34,7 +35,18 @@ export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS) {
                 return JSON.stringify({ success: false, error: 'No uploaded dataset. Ask the user to upload a GeoJSON of polygons or points first.' });
             }
             const hints = [];
-            if (uploads.some(u => u.kind !== 'point')) {
+            if (uploads.some(u => u.stored)) {
+                hints.push(
+                    "Stored uploads (`stored: true`): the server holds the file as parquet rows that already carry H3 cells. " +
+                    "Use its sql_source exactly as given, as a table in FROM or a CTE; never ST_Read it and never recompute its cells. " +
+                    "A polygon file has one row per res-10 cell per feature part, with `feature`, `part` and the file's columns but no geometry; " +
+                    "a point file has one row per point. Join on h10 and h0: " +
+                    "WITH up AS (SELECT DISTINCT h0, h10 FROM <sql_source>) SELECT ... FROM up JOIN data d ON d.h10 = up.h10 AND d.h0 = up.h0. " +
+                    "Take DISTINCT cells for the area as a whole, since a cell under two features appears twice. " +
+                    "For a coarser dataset join on its resolution's column (h8, say) with DISTINCT, as the cells nest.",
+                );
+            }
+            if (uploads.some(u => u.kind !== 'point' && !u.stored)) {
                 hints.push(
                     "Boundaries: read the file with ST_Read in SQL, never inline the geometry. For an H3-indexed dataset, convert the " +
                     "boundary once to cells and JOIN, also on h0, which catalog hex data is partitioned by: " +
@@ -50,7 +62,7 @@ export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS) {
                     "SELECT ... FROM data, aoi WHERE ST_Within(data.geom, aoi.g).",
                 );
             }
-            if (uploads.some(u => u.kind === 'point')) {
+            if (uploads.some(u => u.kind === 'point' && !u.stored)) {
                 hints.push(
                     "Points: use the dataset's sql_source exactly as given, as a table in FROM or a CTE; " +
                     "do not recompute the cells yourself. " +
@@ -73,6 +85,7 @@ export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS) {
                     feature_count: u.featureCount,
                     property_keys: u.propertyKeys,
                     ...(u.columns ? { columns: u.columns } : u.attributes ? { attributes: u.attributes } : {}),
+                    ...(u.stored ? { stored: true } : {}),
                     ...(u.sqlSource ? { sql_source: u.sqlSource, cell_columns: POINT_CELL_COLUMNS } : {}),
                 })),
                 hint: hints.join(' '),

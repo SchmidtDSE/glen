@@ -44,6 +44,17 @@ describe('upload tools (shared by the full app and glen core)', () => {
         expect(JSON.parse(createUploadedDatasetTool({ getUploads: () => [] }, []).execute()).success).toBe(false);
     });
 
+    it('gives a file the query server stored as its SQL source of cells, with its own hint', () => {
+        const tool = createUploadedDatasetTool({ getUploads: () => [
+            { url: 's3://b/uploads/public/a.parquet', displayName: 'Fires', kind: 'polygon', featureCount: 3, stored: true, sqlSource: '(SELECT 2)', columns: [{ name: 'h10', type: null }] },
+        ] }, ['h10', 'h0']);
+        const out = JSON.parse(tool.execute());
+        expect(out.datasets[0]).toMatchObject({ url: 's3://b/uploads/public/a.parquet', stored: true, sql_source: '(SELECT 2)', columns: [{ name: 'h10', type: null }] });
+        expect(out.hint).toMatch(/^Stored uploads/);
+        // no ST_Read recipe for a file the server already holds as cells
+        expect(out.hint).not.toMatch(/Boundaries:|ST_Read\('<url>'\)/);
+    });
+
     it('tells the chat about an upload or a failure, and nudges the agent', () => {
         const c = chat();
         wireUploadNotices(c);

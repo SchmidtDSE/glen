@@ -190,7 +190,11 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     if (!spec.subject && !spec.sections.length) return null;
     const pane = document.getElementById(ctx.layout?.menuMountId || '');
     if (!pane) throw new Error('the page has no layer panel for the report');
-    const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane, extensions: ctx.reportExtensions || null });
+    // An uploaded file is stored on the query server when it stores uploads
+    // (SchmidtDSE/geo-query#586); asked at the upload, as the SQL plugin may
+    // set ctx.uploadTable after the report starts.
+    const uploadTable = (text) => (ctx.uploadTable ? ctx.uploadTable(text) : null);
+    const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane, extensions: ctx.reportExtensions || null, uploadTable });
     ctx.report = report;
     // Shows the kind on show's outlines and hides the others' (set below)
     let showOutlines = () => {};
@@ -426,7 +430,7 @@ export function wireShapes(ctx, report, win = window) {
         if ((rec?.kind !== 'polygon' && rec?.kind !== 'point') || !rec.geojson?.features || !onShow()) return;
         const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('upload'));
         if (!k) return;
-        report.chooseShape(null, { features: rec.geojson.features, attributes: rec.attributes, kind: k.id, name: rec.displayName || (rec.kind === 'point' ? 'Uploaded points' : 'Uploaded area'), source: 'upload', layerId: rec.layerId || null });
+        report.chooseShape(null, { features: rec.geojson.features, attributes: rec.attributes, kind: k.id, name: rec.displayName || (rec.kind === 'point' ? 'Uploaded points' : 'Uploaded area'), source: 'upload', layerId: rec.layerId || null, text: rec.text || null });
     };
     win.addEventListener('region-drawn', onDrawn);
     win.addEventListener('region-cleared', onCleared);

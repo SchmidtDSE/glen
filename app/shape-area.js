@@ -329,3 +329,61 @@ export async function compactGroups(query, grouped) {
     const cells = `SELECT grp, unnest(h3_cell_to_children(p, 10)) AS c FROM (SELECT grp, unnest(ps) AS p FROM (VALUES ${values}) t(grp, ps))`;
     return `SELECT h3_cell_to_parent(c, 0) AS h0, h3_cell_to_parent(c, 8) AS h8, c AS h10, grp FROM (${cells})`;
 }
+
+// ── An upload stored on the query server (SchmidtDSE/geo-query#586) ─────
+
+const sqlIdent = s => `"${String(s).replace(/"/g, '""')}"`;
+
+/**
+ * A column's value as the text the browser gives it (valueKey): a whole
+ * number without a decimal point ("2020", not "2020.0"), so filters and
+ * groups name values the same way whether the cells come from the browser
+ * or from a stored file.
+ */
+function textOf(column, type) {
+    const c = sqlIdent(column);
+    return type === 'number'
+        ? `CASE WHEN ${c} = trunc(${c}) AND abs(${c}) < 1e15 THEN CAST(CAST(${c} AS BIGINT) AS VARCHAR) ELSE CAST(${c} AS VARCHAR) END`
+        : `CAST(${c} AS VARCHAR)`;
+}
+
+/** The filter of filterFeatures as a SQL condition on a stored file's columns, or null for none. */
+export function storedFilterSql(filter, type) {
+    if (!filter?.column) return null;
+    if (Array.isArray(filter.values)) {
+        return filter.values.length ? `${textOf(filter.column, type)} IN (${filter.values.map(v => sqlText(String(v))).join(', ')})` : 'false';
+    }
+    const v = `TRY_CAST(${sqlIdent(filter.column)} AS DOUBLE)`;
+    const parts = [`${v} IS NOT NULL`];
+    if (isNum(filter.min)) parts.push(`${v} >= ${filter.min}`);
+    if (isNum(filter.max)) parts.push(`${v} <= ${filter.max}`);
+    return parts.join(' AND ');
+}
+
+/**
+ * The area's SQL over a file stored on the query server: `{{SHAPE}}` (h0, h8,
+ * h10) and, broken down by a column, `{{SHAPE_GROUPS}}` (with `grp`), both
+ * read from the file with the filter applied there. The stored rows already
+ * hold each feature's res-10 cells, so nothing is filled or listed. Null when
+ * the file lacks a column this needs, so the caller fills in the browser.
+ *
+ * @param {{path: string, columns: {name: string}[]}} stored - from upload-table.js
+ * @param {{filter?: Object, groupBy?: string|null, types?: Object<string,string>}} [opts]
+ *   types: each column's type, from featureColumns
+ * @returns {{key: string, shape: string, groups: string|null}|null}
+ */
+export function storedAoi(stored, { filter = null, groupBy = null, types = {} } = {}) {
+    const have = new Set((stored?.columns || []).map(c => c.name));
+    const needs = ['h0', 'h8', 'h10', ...(filter?.column ? [filter.column] : []), ...(groupBy ? [groupBy] : [])];
+    if (!needs.every(c => have.has(c))) return null;
+    const where = ['h10 IS NOT NULL', storedFilterSql(filter, types[filter?.column])].filter(Boolean);
+    const cells = 'h0::UBIGINT AS h0, h8::UBIGINT AS h8, h10::UBIGINT AS h10';
+    const from = `FROM read_parquet(${sqlText(stored.path)})`;
+    const shape = `SELECT DISTINCT ${cells} ${from} WHERE ${where.join(' AND ')}`;
+    let groups = null;
+    if (groupBy) {
+        const grp = textOf(groupBy, types[groupBy]);
+        groups = `SELECT DISTINCT ${cells}, ${grp} AS grp ${from} WHERE ${[...where, `NULLIF(${grp}, '') IS NOT NULL`].join(' AND ')}`;
+    }
+    return { key: `up:${hash(stored.path + JSON.stringify(filter || null))}`, shape, groups };
+}

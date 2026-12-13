@@ -469,6 +469,26 @@ describe('mcp plugin setup', () => {
         expect(started).toHaveLength(1);
     });
 
+    it('offers the first server\'s upload store beside its MCP endpoint (SchmidtDSE/geo-query#586)', async () => {
+        const fetchImpl = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ path: 's3://b/uploads/public/a.parquet', rows: 1, columns: ['h10'] }) }));
+        vi.stubGlobal('fetch', fetchImpl);
+        const { ctx } = context();
+        await plugin.setup(ctx, { url: 'https://app.example/api/mcp', headers: { Authorization: 'Bearer app' } });
+        await expect(ctx.uploadTable('{}')).resolves.toMatchObject({ path: 's3://b/uploads/public/a.parquet' });
+        expect(fetchImpl.mock.calls[0][0]).toBe('https://app.example/api/uploads');
+        expect(fetchImpl.mock.calls[0][1].headers.Authorization).toBe('Bearer app');
+        vi.unstubAllGlobals();
+        // another route, none, a worker, or an endpoint whose route cannot be guessed
+        const named = context();
+        await plugin.setup(named.ctx, { url: 'https://a/mcp', uploads_url: 'https://a/store' });
+        expect(named.ctx.uploadTable).toBeTypeOf('function');
+        for (const options of [{ url: 'https://a/mcp', uploads_url: false }, { url: 'https://a/sql' }]) {
+            const c = context();
+            await plugin.setup(c.ctx, options);
+            expect(c.ctx.uploadTable).toBeUndefined();
+        }
+    });
+
     it('has no sqlWorker without a worker server', async () => {
         const { ctx } = context();
         await plugin.setup(ctx, { url: 'https://a/mcp' });
