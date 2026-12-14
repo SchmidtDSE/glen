@@ -5,7 +5,7 @@
 #   config.template.json the model service (this pod's /api/llm, whose /models
 #                        lists the models). Written to hosted/config.json with
 #                        ${MCP_SERVER_URL} filled in.
-#   nginx.conf.template  /api/llm and /api/mcp with the keys added server-side,
+#   nginx.conf.template  /api/llm, /api/mcp and /api/uploads with the keys added server-side,
 #                        as in glen-template's k8s/configmap.yaml.
 apiVersion: v1
 kind: ConfigMap
@@ -114,6 +114,9 @@ data:
     }
     limit_req_zone $client_addr zone=llm:10m rate=60r/m;
     limit_req_zone $client_addr zone=mcp:10m rate=60r/m;
+    # Stored uploads (/api/uploads): 10 a minute per visitor, as in
+    # glen-template's nginx-v5 limits.conf.
+    limit_req_zone $client_addr zone=uploads:10m rate=10r/m;
     limit_conn_zone $client_addr zone=addr:10m;
     limit_req_status 429;
     limit_conn_status 429;
@@ -219,6 +222,27 @@ data:
             proxy_read_timeout 600s;
             proxy_send_timeout 600s;
             proxy_buffering off;
+        }
+
+        # A visitor's file stored once on the query server (geo-query's PUT
+        # /uploads, SchmidtDSE/geo-query#586; app/upload-table.js), with the same
+        # token as /api/mcp. 25 MB and 10 a minute, as in glen-template's
+        # nginx-v5 mcp.conf. Without this route glen keeps its old way of
+        # handling uploads.
+        location = /api/uploads {
+            limit_except PUT { deny all; }
+            limit_req zone=uploads burst=5 nodelay;
+            client_max_body_size 25m;
+            proxy_request_buffering off;
+            proxy_pass http://duckdb-mcp.schmidtdse.svc.cluster.local:8000/uploads;
+            proxy_http_version 1.1;
+            proxy_set_header Host duckdb-mcp.schmidtdse.svc.cluster.local;
+            proxy_set_header Connection "";
+            proxy_set_header Authorization "Bearer ${MCP_AUTH_TOKEN}";
+            proxy_set_header X-Glen-App "glen-maps";
+            proxy_set_header X-Real-IP $client_addr;
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
         }
 
         # Hex tiles from register_hex_tiles, served through the app with its token.
