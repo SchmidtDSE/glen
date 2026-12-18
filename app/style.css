@@ -1171,12 +1171,18 @@ details.layer-group:not([open]) .layer-group-title::before {
     border: 1px solid var(--panel-line);
 }
 
+/* the gap keeps a bar's end labels apart in a legend as narrow as they are (SchmidtDSE/glen#624) */
 .legend-labels {
     display: flex;
     justify-content: space-between;
+    gap: 8px;
     font-size: 10px;
     color: var(--panel-fg-muted);
     margin-bottom: 4px;
+}
+
+.legend-labels > span:last-child:not(:first-child) {
+    text-align: right;
 }
 
 /* Hex legend: which H3 resolution the shown value range applies to. */
