@@ -2487,6 +2487,8 @@ body.theme-dark .app-header-logo--dark {
     background: color-mix(in srgb, var(--report-c, transparent) 10%, var(--card-bg));
 }
 .report-menu-chips button[aria-pressed="true"] .report-menu-dot { opacity: 1; }
+/* a section for another kind of subject has no chip (SchmidtDSE/glen#627) */
+.report-menu-chips button[hidden] { display: none; }
 .report-actions {
     display: flex;
     justify-content: flex-end;

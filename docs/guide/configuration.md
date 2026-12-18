@@ -919,7 +919,7 @@ A query marked `"peers": true` returns every subject's rows, with an `id` column
 
 Number cards in a section sit together in a row of tiles. `method` folds under the section's cards.
 
-With `"report": { "section_menu": true }` (or `{ "label": "Themes" }` to name it), the Explore tab offers a chip per section above the report, as glen-charts' explorer offers its themes. All are on at first; a section the reader turns off is hidden, runs no queries and is left out of the saved report and of what the agent is told, and the link keeps the sections on show (`?sections=habitat,water`, or `none`). A section with `"in_menu": false` stays out of the menu and is always shown, as an overview would be. A section's `peers` query that no card reads, the Table tab's, runs whichever sections are on show.
+With `"report": { "section_menu": true }` (or `{ "label": "Themes" }` to name it), the Explore tab offers a chip per section above the report, as glen-charts' explorer offers its themes. All are on at first; a section the reader turns off is hidden, runs no queries and is left out of the saved report and of what the agent is told, and the link keeps the sections on show (`?sections=habitat,water`, or `none`). A section with `"in_menu": false` stays out of the menu and is always shown, as an overview would be. A section whose `when` names a `kind` has a chip only while the subject is of that kind. A section's `peers` query that no card reads, the Table tab's, runs whichever sections are on show.
 
 With `"report": { "lazy": true }`, a section runs its queries only when it comes within a screen of the view, and each new subject starts over, so only the sections in view run at once ([#585](https://github.com/SchmidtDSE/glen/issues/585)). A report whose lower sections are slow, such as a species' habitat and climate over a continent-wide range, then answers the first sections in seconds. A section's own `"lazy": false` (or `true`) overrides the report's. A section not yet in view says it loads when scrolled to, is left out of the saved report, and is listed to the agent as not loaded; peers queries run regardless, for the Table tab.
 
@@ -1396,7 +1396,7 @@ A control is written in the form of a glen-charts param: an id, a label, a token
 | `control` | How it is drawn: `"segmented"` (buttons), `"select"` (a menu), `"slider"` (one of ordered options) or `"range"` (two handles over ordered stops). Without it, five options or fewer are buttons and more are a menu. |
 | `default` | The starting value; two options for a range. Defaults to the first option, or a range's full span. |
 | `format` | A label for bare option values, with `{}` for the value: `"{} km"`. |
-| `when` | `{ "<control id>": value or [values] }`: show the control only at those settings of the controls before it. Elsewhere it is hidden and held at its default. |
+| `when` | `{ "<control id>": value or [values] }`: show the control only at those settings of the controls before it. Elsewhere it is hidden and held at its default. `kind`, a kind id of the [report's subject](#subject) or `region` or a list of them, shows the control only while the subject is of that kind; there it is hidden but keeps its value, and the agent cannot set it ([#627](https://github.com/SchmidtDSE/glen/issues/627)). |
 | `tokens` | On a range, the two token names, low then high. Defaults to `{{TOKEN_MIN}}` and `{{TOKEN_MAX}}`. |
 | `all_label` | On a range, what to show when the full span is chosen, such as "All years". |
 

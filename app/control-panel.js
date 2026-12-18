@@ -44,7 +44,9 @@ export class ControlPanel {
         this.list.className = 'param-rows';
         this.list.style.order = String(SETTING.PARAMS);
         list.prepend(this.list);
-        this._unsub = bus.subscribe(() => this.sync());
+        const offTokens = bus.subscribe(() => this.sync());
+        const offContext = bus.onContext?.(() => this.sync());
+        this._unsub = () => { offTokens(); offContext?.(); };
         // one listener for every menu control: a click elsewhere closes an open menu
         this._closeMenus = (e) => {
             for (const m of this.list.querySelectorAll('details.param-menu[open]')) if (!m.contains(e.target)) m.open = false;
