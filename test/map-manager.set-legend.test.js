@@ -146,7 +146,7 @@ describe('setLegend title / units / visibility (#334)', () => {
         row.remove();
     });
 
-    it('adds units to a colorbar\'s end values', () => {
+    it('adds a colorbar\'s unit to its heading, not its end values (SchmidtDSE/glen#584)', () => {
         const mm = createManager([{
             layerId: 'A', mapLayerId: 'layer-A', displayName: 'Richness', visible: true,
             type: 'vector', group: null, legendType: 'continuous', legendLabel: null,
@@ -158,7 +158,8 @@ describe('setLegend title / units / visibility (#334)', () => {
 
         const labels = [...mm._legendItems.get('A').querySelectorAll('.legend-labels span')]
             .map(s => s.textContent);
-        expect(labels).toEqual(['0 species', '42 species']);
+        expect(labels).toEqual(['0', '42']);
+        expect(mm._legendItems.get('A').querySelector('h4').textContent).toBe('Richness (species)');
     });
 
     it('hides and restores a layer\'s legend section', () => {

@@ -126,7 +126,7 @@ describe('MapManager raster legend (SEC-3)', () => {
         expect(swatch.getAttribute('style')).toMatch(/888888|rgb\(136,\s*136,\s*136\)/i);
     });
 
-    it('keeps the gradient branch: rescale labels with unit suffix, name as text', async () => {
+    it('keeps the gradient branch: bare rescale labels, the unit once in the heading, name as text (SchmidtDSE/glen#584)', async () => {
         const mm = createLegendManager({
             displayName: '<i>Carbon</i>',
             colormap: 'reds',
@@ -137,9 +137,25 @@ describe('MapManager raster legend (SEC-3)', () => {
         await mm._showLegend('A');
         expect(mm._legendContent.querySelector('i')).toBeNull();
         const labels = [...mm._legendContent.querySelectorAll('.legend-labels span')].map(s => s.textContent);
-        expect(labels).toEqual(['0 tC/ha', '100 tC/ha']);
+        expect(labels).toEqual(['0', '100']);
+        expect(mm._legendContent.querySelector('h4').textContent).toBe('<i>Carbon</i> (tC/ha)');
         const bar = mm._legendContent.querySelector('.legend-colorbar');
         expect(bar.getAttribute('style')).toContain('linear-gradient');
+    });
+
+    it('does not repeat a unit the heading already names, and puts none on rows of classes (SchmidtDSE/glen#584)', async () => {
+        const mm = createLegendManager({
+            displayName: 'Annual fishing hours', colormap: 'reds', rescale: '0,5000', legendLabel: 'fishing hours',
+        });
+        mm._getColormapGradient = async () => 'linear-gradient(to right, #fff, #000)';
+        await mm._showLegend('A');
+        expect(mm._legendContent.querySelector('h4').textContent).toBe('Annual fishing hours');
+        const cat = createLegendManager({
+            type: 'vector', displayName: 'Land cover', legendType: 'categorical', legendLabel: 'kind',
+            legendClasses: [{ name: 'Forest', 'color-hint': '#0a0' }, { name: 'Water', 'color-hint': '#00a' }],
+        });
+        await cat._showLegend('A');
+        expect(cat._legendContent.querySelector('h4').textContent).toBe('Land cover');
     });
 
     it('renders a categorical legend for a vector layer (issue #118)', async () => {
@@ -176,7 +192,8 @@ describe('MapManager raster legend (SEC-3)', () => {
         expect(bar.getAttribute('style')).toContain('linear-gradient');
         expect(bar.getAttribute('style')).toContain('#edf8e9');
         const labels = [...mm._legendContent.querySelectorAll('.legend-labels span')].map(s => s.textContent);
-        expect(labels).toEqual(['0 species', '242 species']);
+        expect(labels).toEqual(['0', '242']);
+        expect(mm._legendContent.querySelector('h4').textContent).toBe('ACE Amphibian Richness (species)');
     });
 
     it('continuous vector colorbar honors explicit legend_range / legend_gradient over the paint', async () => {

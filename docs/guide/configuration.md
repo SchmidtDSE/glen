@@ -202,7 +202,7 @@ Each entry in `assets` may be a **bare string** (the STAC asset key, loaded with
 | `toggle_group` | string | Layers sharing this value get **one** panel row whose checkbox drives all of them. The value is the row's label. See [Toggle groups](#toggle-groups). |
 | `legend_type` | string | `"categorical"` for a discrete swatch legend (see `legend_classes`), or `"continuous"` for a graduated colorbar (see below). |
 | `legend_classes` | array | `{ label, color }` entries describing the discrete legend swatches. Required when `legend_type` is `"categorical"` on a vector layer — vectors have no STAC `classification:classes` to derive from. |
-| `legend_label` | string | Unit/axis label shown next to the colorbar end values (e.g. `"species"`). Applies to `"continuous"` legends. |
+| `legend_label` | string | The colorbar's unit, shown once in brackets after the layer's name in the legend (e.g. `"species"`). Applies to `"continuous"` legends. |
 | `legend_range` | `[min, max]` | Override the colorbar's value-axis labels. Optional — derived from the `default_style` color stops when omitted. |
 | `legend_gradient` | array | Override the colorbar colors, low→high (e.g. `["#edf8e9", "#005a32"]`). Optional — derived from the `default_style` color stops when omitted. |
 

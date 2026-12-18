@@ -288,7 +288,7 @@ Fields (all optional except layer_id):
   labels    class value → name, for a categorical/swatch legend. Keys are the values in
             your \`match\` expression, as strings. Merged with labels already set.
   title     heading for the layer, in both the legend and the layer panel.
-  units     unit shown after a colorbar's end values (e.g. "observations", "kg/ha").
+  units     a colorbar's unit, shown once after its title (e.g. "observations", "kg/ha").
   visible   false hides this layer's legend section; true brings it back.
 
 Colors and value ranges are NOT settable — they are read from the layer's paint, so the legend can never disagree with the map. To change the colors, call set_style; the legend follows.
@@ -304,7 +304,7 @@ Call get_map_state to see what a legend currently says (its \`legend.type\`, and
                         additionalProperties: { type: 'string' },
                     },
                     title: { type: 'string', description: 'Heading for this layer in the legend and layer panel' },
-                    units: { type: 'string', description: 'Unit suffix for a colorbar\'s end values, e.g. "species"' },
+                    units: { type: 'string', description: 'A colorbar\'s unit, shown after its title, e.g. "species"' },
                     visible: { type: 'boolean', description: 'false hides this layer\'s legend section' },
                 },
                 required: ['layer_id'],
