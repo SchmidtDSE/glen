@@ -1230,6 +1230,80 @@ describe('a kind found by search, too large to list (SchmidtDSE/glen#585)', () =
     });
 });
 
+describe('a search kind beside a listed kind, and what shows for each kind (SchmidtDSE/glen#628, SchmidtDSE/glen#627)', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+    const config = {
+        report: { section_menu: true },
+        subject: {
+            region: { id: 'world', name: 'World', cells: 'WORLD' },
+            kinds: [
+                { id: 'province', singular: 'Province', plural: 'Provinces', list: 'PROVINCES', cells: 'PROVINCE {{ID}}' },
+                { id: 'species', singular: 'Species', plural: 'Species', search: "SEARCH '%{{QUERY}}%'", lookup: "LOOKUP '{{ID}}'", cells: 'RANGE {{ID}}' },
+            ],
+        },
+        sections: [
+            { id: 'area', label: 'Protection', when: { kind: ['region', 'province'] }, queries: { a: 'AREA {{CELLS}}' }, cards: [{ type: 'number', query: 'a', field: 'n' }] },
+            { id: 'sp', label: 'Protection', when: { kind: 'species' }, queries: { p: 'SP {{CELLS}}' }, cards: [{ type: 'number', query: 'p', field: 'n' }] },
+            { id: 'habitat', label: 'Habitat', when: { kind: 'species' }, queries: { h: 'HAB {{CELLS}}' }, cards: [{ type: 'number', query: 'h', field: 'n' }] },
+            { id: 'people', label: 'People', queries: { q: 'PEOPLE {{CELLS}}' }, cards: [{ type: 'number', query: 'q', field: 'n' }] },
+        ],
+    };
+    async function make(params = null) {
+        const spec = await loadReport(config, { base: 'https://app.test/', fetchText });
+        const query = vi.fn(async (sql) => {
+            if (sql === 'PROVINCES') return [{ id: 'US-CA', name: 'California' }];
+            if (sql.startsWith('LOOKUP')) return sql.includes('22705874') ? [{ id: '22705874', name: 'Gulo gulo' }] : [];
+            return [{ n: 1 }];
+        });
+        const report = new Report({ spec, query, pane, params });
+        report.choose('province:US-CA');
+        await report.start();
+        await vi.waitFor(() => expect(report.current?.id).toBe('US-CA'));
+        return { report, query };
+    }
+    const offered = () => [...pane.querySelectorAll('.report-menu-chips button')].filter(b => !b.hidden).map(b => b.dataset.section);
+
+    it('chooses a subject of a search kind not yet opened on the first call', async () => {
+        const { report } = await make();
+        const got = report.choose('22705874', { kind: 'species', source: 'table' });
+        expect(got.promise).toBeDefined();
+        await got.promise;
+        expect(report.current).toMatchObject({ id: '22705874', kind: 'species' });
+    });
+
+    it('offers in the section menu only the sections for the subject\'s kind', async () => {
+        const { report } = await make();
+        expect(offered()).toEqual(['area', 'people']);
+        await report.choose('22705874', { kind: 'species' }).promise;
+        expect(offered()).toEqual(['sp', 'habitat', 'people']);
+        report.choose('region');
+        expect(offered()).toEqual(['area', 'people']);
+    });
+
+    it('shows a control with when.kind only for that kind of subject, and keeps its value', async () => {
+        const bus = new ParamBus([
+            { id: 'range', label: 'Range', token: 'RANGE', options: ['iucn', 'model'], when: { kind: 'species' } },
+            { id: 'year', label: 'Year', token: 'YEAR', options: [2020, 2025] },
+        ]);
+        const { report } = await make(bus);
+        const range = bus.get('range');
+        expect(bus.active(range)).toBe(false);
+        expect(bus.active(bus.get('year'))).toBe(true);
+        expect(bus.set('range', 'model').success).toBe(false);
+        await report.choose('22705874', { kind: 'species' }).promise;
+        expect(bus.active(range)).toBe(true);
+        expect(bus.set('range', 'model').success).toBe(true);
+        report.choose('province:US-CA');
+        expect(bus.active(range)).toBe(false);
+        expect(bus.values.range).toBe('model');
+        expect(bus.describe().find(c => c.id === 'range')).toMatchObject({ applies: false });
+    });
+});
+
 describe('tokens the controls and the config both define', () => {
     it('warns that the controls\' value is used', async () => {
         document.body.innerHTML = '<div id="pane"></div>';

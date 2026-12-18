@@ -18,7 +18,9 @@
  *   path, its column and its unit together.
  * - `when` ({ "<param id>": value or [values] }) makes a param a drill-down: it
  *   applies only at those settings of the params before it, and elsewhere is
- *   held at its default and hidden. A chart may carry `when` too.
+ *   held at its default and hidden. A chart may carry `when` too. `kind` in a
+ *   param's `when` names the report's kind of subject (SchmidtDSE/glen#627):
+ *   matched against the bus's context, it hides the control but keeps its value.
  * - `"multiple": true` lets the reader choose several options (glen-charts'
  *   form). The value is a list in option order, and the token a SQL list
  *   (`'a', 'b'`, or bare numbers when every option is a number), for
@@ -100,9 +102,15 @@ export function paramTokenNames(p) {
  * a value or a list of values; every param named must match. An item without
  * `when` always applies.
  */
-export function matchesWhen(when, params, values = {}) {
+export function matchesWhen(when, params, values = {}, context = null) {
     if (!when) return true;
     return Object.entries(when).every(([id, want]) => {
+        // `kind` names the report's kind of subject (SchmidtDSE/glen#627): matched
+        // only where the caller knows it, and never held a value to its default
+        if (id === 'kind' && !params.some(x => x.id === 'kind')) {
+            if (context?.kind === undefined) return true;
+            return (Array.isArray(want) ? want : [want]).map(String).includes(String(context.kind));
+        }
         const p = params.find(x => x.id === id);
         const v = values[id] ?? (p ? paramDefault(p) : undefined);
         if (v === undefined) return false;
@@ -378,7 +386,9 @@ export class ParamBus {
     constructor(params = []) {
         this.params = [];
         this.values = {};
+        this.context = {};
         this._listeners = new Set();
+        this._contextListeners = new Set();
         for (const p of params) this.define(p, { silent: true });
     }
 
@@ -391,9 +401,28 @@ export class ParamBus {
         return this.params.find(p => p.id === id) || null;
     }
 
-    /** Whether a param applies at the current settings. */
+    /** Whether a param applies at the current settings and, for `when.kind`, the report's subject. */
     active(p) {
-        return matchesWhen(p.when, this.params, this.values);
+        return matchesWhen(p.when, this.params, this.values, this.context);
+    }
+
+    /**
+     * What a `when` may name besides the controls: { kind }, the report's
+     * kind of subject. Changes no value or token; onContext(fn) hears of it.
+     */
+    setContext(context) {
+        const next = { ...this.context, ...context };
+        if (Object.keys(next).every(k => next[k] === this.context[k])) return;
+        this.context = next;
+        for (const fn of [...this._contextListeners]) {
+            try { fn(this.context); } catch (err) { console.error('[params] context listener failed:', err); }
+        }
+    }
+
+    /** onContext(fn) → unsubscribe; fn(context) after setContext() changes it. */
+    onContext(fn) {
+        this._contextListeners.add(fn);
+        return () => this._contextListeners.delete(fn);
     }
 
     /**

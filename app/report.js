@@ -124,9 +124,22 @@ export class Report {
         return () => this._sectionListeners.delete(fn);
     }
 
+    /** Whether a section's `when.kind` takes in the subject's kind: the menu offers only those (SchmidtDSE/glen#627). */
+    _kindApplies(item) {
+        const kind = item?.when?.kind;
+        if (kind === undefined) return true;
+        return (Array.isArray(kind) ? kind : [kind]).map(String).includes(String(this.current?.kind ?? null));
+    }
+
     _showMenu() {
-        for (const [id, b] of this.menuButtons || []) b.setAttribute('aria-pressed', String(!this.off.has(id)));
-        if (this.menuNote) this.menuNote.hidden = this.menuSections().some(s => !this.off.has(s.id));
+        const offered = this.menuSections().filter(s => this._kindApplies(s));
+        const ids = new Set(offered.map(s => s.id));
+        for (const [id, b] of this.menuButtons || []) {
+            b.setAttribute('aria-pressed', String(!this.off.has(id)));
+            b.hidden = !ids.has(id);
+        }
+        if (this.menu) this.menu.hidden = !offered.length;
+        if (this.menuNote) this.menuNote.hidden = !offered.length || offered.some(s => !this.off.has(s.id));
     }
 
     /** subscribe(fn) → unsubscribe; fn(row, { source }) when the subject changes. */
@@ -256,10 +269,7 @@ export class Report {
         if (!subject) return !Object.keys(rest).length || matchesWhen(rest, this.params?.params || [], this.params?.values || {});
         // a breakdown of an uploaded area by one of its columns (SchmidtDSE/glen#585)
         if (grouped !== undefined && Boolean(this.current?.shape_groups) !== (grouped === true || grouped === 'true')) return false;
-        if (kind !== undefined) {
-            const k = this.current?.kind ?? null;
-            if (!(Array.isArray(kind) ? kind : [kind]).map(String).includes(String(k))) return false;
-        }
+        if (kind !== undefined && !this._kindApplies(item)) return false;
         if (!Object.keys(rest).length) return true;
         return matchesWhen(rest, this.params?.params || [], this.params?.values || {});
     }
@@ -622,6 +632,8 @@ export class Report {
         }
         if (ref.kind && !this.kindOf(ref.kind)) return { row: null, matches: [] };
         const kinds = this._listsFor(ref.kind);
+        // a kind found by search, or a drawn area, has no list to wait for (SchmidtDSE/glen#628)
+        for (const k of kinds) if (isShapePick(k.pick) || !k.list) this._loadList(k.id);
         const missing = kinds.filter(k => !this.lists.get(k.id)?.done);
         if (missing.length) {
             // a list is still loading: choose when it arrives
@@ -932,6 +944,9 @@ export class Report {
             this._showShapeAttrs();
         }
         this.current = row;
+        // controls with a `when.kind` show only for that kind of subject
+        this.params?.setContext?.({ kind: row.kind });
+        this._showMenu();
         this._showSubject();
         this._rewatchSections();
         this._runAll();
