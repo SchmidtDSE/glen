@@ -682,6 +682,18 @@ half the same `toggle_group` and the panel shows **one** row that turns both on 
   members' version labels. Picking a label switches every member that has it. A member with no
   version under that label is hidden, and the row names it ("1985 not available for: …"), rather
   than drawing a different year under the same label. It comes back when a label it has is picked.
+- **One option per member**: a dataset published as one collection per scenario or per year can
+  still get one row with a dropdown. Give each layer the same `toggle_group` and one version,
+  labelled with its option. The dropdown lists the options in config order and starts on the first;
+  ticking the row draws only the selected member, and the row names no other option as missing.
+
+  ```json
+  { "collection_id": "globio-msa-ssp1rcp26-2050-overall",
+    "assets": [{ "id": "globio-msa-ssp1rcp26-2050-overall-cog",
+                 "toggle_group": "Overall MSA",
+                 "versions": [{ "label": "2050 SSP1 sustainability",
+                                "asset_id": "globio-msa-ssp1rcp26-2050-overall-cog" }] }] }
+  ```
 - A `toggle_group` with only one panel member (e.g. the other is `sidebar: false`) renders as that
   member's normal row.
 

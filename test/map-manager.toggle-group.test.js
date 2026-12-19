@@ -192,6 +192,60 @@ describe('MapManager toggle groups (#349)', () => {
         });
     });
 
+    describe('members of one version each (SchmidtDSE/glen#643)', () => {
+        // GLOBIO: one collection per scenario, one row per taxon group
+        const scenarios = ['2015 baseline', '2050 SSP1', '2050 SSP3', '2050 SSP5'];
+        beforeEach(() => {
+            scenarios.forEach((label, i) => mm.registerLayer(
+                versioned(`msa-${i}/cog`, `Overall MSA ${label}`, [label], { toggleGroup: 'Overall MSA' })));
+            mm.generateControls(container);
+        });
+        const shown = () => scenarios.map((_, i) => mm.layers.get(`msa-${i}/cog`).visible);
+
+        it('lists the options in config order', () => {
+            const opts = [...container.querySelectorAll('select.version-select option')].map(o => o.value);
+            expect(opts).toEqual(scenarios);
+            expect(container.querySelector('select.version-select').value).toBe('2015 baseline');
+        });
+
+        it('draws only the selected option when the row is ticked', () => {
+            const cb = container.querySelector('#toggle-tg-overall-msa');
+            cb.checked = true; click(cb);
+            expect(shown()).toEqual([true, false, false, false]);
+            expect(cb.checked).toBe(true);
+            expect(cb.indeterminate).toBe(false);
+
+            const select = container.querySelector('select.version-select');
+            select.value = '2050 SSP3'; select.dispatchEvent(new Event('change'));
+            expect(shown()).toEqual([false, false, true, false]);
+            expect(cb.checked).toBe(true);
+
+            cb.checked = false; click(cb);
+            expect(shown()).toEqual([false, false, false, false]);
+        });
+
+        it('names no other option as missing, to the reader or the agent', () => {
+            const cb = container.querySelector('#toggle-tg-overall-msa');
+            cb.checked = true; click(cb);
+            const r = mm.switchToggleGroupVersion('Overall MSA', '2050 SSP5');
+            expect(r.unavailable).toEqual([]);
+            expect(container.querySelector('.toggle-group-note').hidden).toBe(true);
+            expect(shown()).toEqual([false, false, false, true]);
+        });
+    });
+
+    it('puts a later member\'s earlier labels before the first one it shares', () => {
+        mm.registerLayer(versioned('a/sev', 'A', ['1985', '1986'], { toggleGroup: 'G' }));
+        mm.registerLayer(versioned('b/sev', 'B', ['1983', '1984', '1985'], { toggleGroup: 'G' }));
+        mm.registerLayer(versioned('c/sev', 'C', ['1990'], { toggleGroup: 'G' }));
+        mm.generateControls(container);
+        const opts = [...container.querySelectorAll('select.version-select option')].map(o => o.value);
+        expect(opts).toEqual(['1983', '1984', '1985', '1986', '1990']);
+        // members share labels here, so the note still names a gap
+        mm.switchToggleGroupVersion('G', '1986');
+        expect(container.querySelector('.toggle-group-note').textContent).toBe('1986 not available for: B, C');
+    });
+
     it('aligns members whose default versions differ onto the row\'s label', () => {
         mm.registerLayer(versioned('c/sev', 'C', ['1984', '1985'], { toggleGroup: 'M', defaultVersionIndex: 1 }));
         mm.registerLayer(versioned('a/sev', 'A', ['1984', '1985'], { toggleGroup: 'M', defaultVersionIndex: 0 }));
