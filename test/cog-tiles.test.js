@@ -110,7 +110,7 @@ describe('raster renders from the catalog (#440)', () => {
 
     it("reads the render that names an asset, in config's terms", () => {
         expect(publishedRender(ships, 'global-cog')).toEqual({
-            name: 'global', title: 'All vessels', colormap: 'reds', rescale: '0,13500000', nodata: 0, classColours: null,
+            name: 'global', title: 'All vessels', colormap: 'reds', rescale: '0,13500000', nodata: 0, classColours: null, rgb: null,
         });
         expect(publishedRender(ships, 'missing')).toBeNull();
         expect(publishedRender({ assets: {} }, 'x')).toBeNull();
@@ -129,5 +129,30 @@ describe('raster renders from the catalog (#440)', () => {
         const classes = [{ value: 11, name: 'open-water', title: 'Open Water' }, { value: 21, name: 'Developed' }];
         expect(renderClasses({ 11: '#466B9F', 21: '#DEC5C5' }, classes).map(c => c.name)).toEqual(['Open Water', 'Developed']);
         expect(normalizeLegendClasses(classes).map(c => c.name)).toEqual(['Open Water', 'Developed']);
+    });
+});
+
+describe('true-colour COGs of three bands (SchmidtDSE/glen#635)', () => {
+    // basemaps/bmng-2004, as published
+    const bands = ['red', 'green', 'blue'].map(name => ({ name, data_type: 'uint8' }));
+    const asset = { href: 'https://s3.test/bmng-2004-06-cog.tif', 'raster:bands': bands };
+    const bmng = { renders: { '2004-06': { title: 'Blue Marble, June 2004', assets: ['2004-06'], bidx: [1, 2, 3] } }, assets: { '2004-06': asset } };
+
+    it('reads three bands from a render, config, or the bands\' names', () => {
+        const render = publishedRender(bmng, '2004-06');
+        expect(render.rgb).toEqual([1, 2, 3]);
+        expect(resolveRasterBand(asset, {}, render)).toEqual({ bidx: null, rgb: [1, 2, 3], nodata: null, legendClasses: null, unscale: false });
+        expect(resolveRasterBand({ 'raster:bands': bands }, {}, null).rgb).toEqual([1, 2, 3]);
+        expect(resolveRasterBand({ 'raster:bands': [bands[2], bands[1], bands[0]] }, {}, null).rgb).toEqual([3, 2, 1]);
+        expect(resolveRasterBand({ 'raster:bands': [{}, {}, {}, {}] }, { bidx: [4, 3, 2] }, null).rgb).toEqual([4, 3, 2]);
+        // one band named in config still draws that band alone
+        expect(resolveRasterBand(asset, { bidx: 2 }, render)).toMatchObject({ bidx: 2, rgb: null });
+        expect(resolveRasterBand({ 'raster:bands': [{}, {}] }, {}, null)).toMatchObject({ bidx: 1, rgb: null });
+    });
+
+    it('asks TiTiler for the three bands and no colour map', () => {
+        const url = cogTileUrl('https://titiler.test', asset.href, { rgb: [1, 2, 3], colormap: 'reds', nodata: null });
+        expect(url).toBe('https://titiler.test/cog/tiles/WebMercatorQuad/{z}/{x}/{y}.png?url=' + encodeURIComponent(asset.href) + '&bidx=1&bidx=2&bidx=3');
+        expect(cogTileUrl('https://titiler.test', asset.href, { rgb: [1, 2, 3], rescale: '0,4000' })).toContain('&bidx=3&rescale=0,4000');
     });
 });

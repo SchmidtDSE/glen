@@ -157,6 +157,7 @@ export function setRasterColormap(mapManager, catalog, layerId, { colormap, resc
     if (!l) return { success: false, error: `Unknown layer: ${layerId}` };
     if (l.kind !== 'raster') return { success: false, error: `${layerId} is a vector layer; use set_style or apply_style.` };
     if (l.band?.classes) return { success: false, error: `${layerId} is categorical; its colours come from the publisher's class list.` };
+    if (l.band?.rgb) return { success: false, error: `${layerId} is a true-colour image of red, green and blue bands; it has no colour map.` };
     if (l.versions) return { success: false, error: `${layerId} has versions; each version's colour map and range are set in the app's config.` };
     if (l.series || l.frames) return { success: false, error: `${layerId} is a time series; its colour map and range are set in the app's config and stay the same on every date.` };
     if (colormap) l.colormap = String(colormap).toLowerCase();
@@ -216,8 +217,9 @@ export function describeLayer(catalog, l) {
             ...(l.itemId && { item: l.itemId, date: l.date }),
             ...(l.series && { time_series: { dates: l.series.frames.length, first: l.series.first, last: l.series.last } }),
             band: l.band,
-            colormap: l.colormap,
-            range: l.rescale,
+            ...(l.band?.rgb
+                ? { true_colour: true }
+                : { colormap: l.colormap, range: l.rescale }),
         };
     }
     const values = new Map((ds?.columns || []).filter(c => Array.isArray(c.values) && c.values.length).map(c => [c.name, c.values]));

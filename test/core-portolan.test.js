@@ -747,6 +747,32 @@ describe('the full app\'s layer settings in glen core', () => {
         expect(describeLayer(c, c.layers.get('w/basins'))).toMatchObject({ versions: ['L3', 'L6'], starting_version: 'L6' });
     });
 
+    it('draws a true-colour COG\'s months as versions, with three bands, no colour map and no legend (SchmidtDSE/glen#635)', async () => {
+        const rgbAsset = (href, month) => ({ href, type: 'image/tiff; application=geotiff; profile=cloud-optimized', roles: ['data', 'visual'],
+            title: `Blue Marble, ${month} 2004`, 'raster:bands': ['red', 'green', 'blue'].map(name => ({ name, data_type: 'uint8' })) });
+        const bmng = {
+            type: 'Collection', id: 'bmng-2004', title: 'Blue Marble', links: [],
+            renders: { jan: { assets: ['2004-01'], bidx: [1, 2, 3] }, jun: { assets: ['2004-06'], bidx: [1, 2, 3] } },
+            assets: { '2004-01': rgbAsset('./bmng-2004-01-cog.tif', 'January'), '2004-06': rgbAsset('./bmng-2004-06-cog.tif', 'June') },
+        };
+        const c = new PortolanCatalog({ fetchJson: async () => structuredClone(bmng), pmtilesMetadata: meta });
+        await c.load({ collections: [{ url: U, assets: [
+            { id: 'blue-marble', display_name: 'Blue Marble', versions: [{ label: 'January', asset_id: '2004-01' }, { label: 'June', asset_id: '2004-06' }], default_version: 'June' },
+        ] }] });
+        const [cfg] = c.getMapLayerConfigs();
+        expect(cfg).toMatchObject({ type: 'raster', rgb: true, legendClasses: null });
+        for (const v of cfg.versions) {
+            const url = v.source.tiles[0];
+            expect(url).toContain('&bidx=1&bidx=2&bidx=3');
+            expect(url).not.toContain('colormap');
+            expect(url).not.toContain('rescale');
+        }
+        const l = c.layers.get(cfg.layerId);
+        expect(l.band.rgb).toEqual([1, 2, 3]);
+        expect(describeLayer(c, l)).toMatchObject({ true_colour: true, versions: ['January', 'June'] });
+        expect(describeLayer(c, l).colormap).toBeUndefined();
+    });
+
     it('takes toggle groups, out-of-panel layers, render type and tooltips by the full app\'s names', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const c = make();

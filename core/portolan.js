@@ -185,16 +185,18 @@ export function rasterBand(asset, render = null, opts = null) {
     const stats = band.statistics || {};
     const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
     const shared = resolveRasterBand(asset, {
-        ...(i ? { bidx: i } : {}),
+        ...(i ? { bidx: i } : Array.isArray(bidx) ? { bidx } : {}),
         ...(cfg.nodata != null ? { nodata: cfg.nodata } : {}),
         ...(cfg.legend_classes ? { legend_classes: cfg.legend_classes } : {}),
         ...(typeof cfg.unscale === 'boolean' ? { unscale: cfg.unscale } : {}),
     }, render);
     const nodata = shared.nodata ?? asset?.nodata ?? null;
-    let classes = shared.legendClasses || asset?.['classification:classes'] || null;
+    let classes = shared.rgb ? null : (shared.legendClasses || asset?.['classification:classes'] || null);
     if (Array.isArray(classes) && nodata != null) classes = classes.filter(c => c.value == null || String(c.value) !== String(nodata));
     return {
         bidx: shared.bidx,
+        // a colour image's red, green and blue bands (SchmidtDSE/glen#635)
+        ...(shared.rgb && { rgb: shared.rgb }),
         nodata,
         unscale: shared.unscale,
         min: num(stats.minimum),

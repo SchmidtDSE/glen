@@ -48,8 +48,9 @@ const ITEM_FETCHES_AT_ONCE = 8;
  * TiTiler tile URL for a single-band COG, built by the full app's
  * `cogTileUrl` (app/cog-tiles.js) so both apps draw a raster the same way.
  */
-export function titilerTileUrl(titilerUrl, cogUrl, { colormap, rescale, nodata, classes, unscale, bidx } = {}) {
+export function titilerTileUrl(titilerUrl, cogUrl, { colormap, rescale, nodata, classes, unscale, bidx, rgb } = {}) {
     return cogTileUrl(titilerUrl, cogUrl, {
+        rgb: rgb || null,
         legendType: classes?.length ? 'categorical' : null,
         legendClasses: classes || null,
         colormap: colormap || 'viridis',
@@ -373,13 +374,14 @@ export class PortolanCatalog {
      * @param {Object} s - the collection's config with this asset's entry over it
      */
     _addRaster(dataset, layerId, title, r, s) {
-        if (s.bidx != null) layerId = `${layerId}/band-${Number(s.bidx)}`;
+        if (oneBand(s.bidx)) layerId = `${layerId}/band-${Number(s.bidx)}`;
         if (this._taken(layerId)) return;
-        const otherBand = s.bidx != null && Number(s.bidx) !== 1;
+        const otherBand = oneBand(s.bidx) && Number(s.bidx) !== 1;
         const render = otherBand ? null : r.render;
         const band = bandFor(r, render, s);
         const colormap = s.colormap || render?.colormap || 'viridis';
-        const rescale = s.rescale || render?.rescale || defaultRescale(band);
+        // a colour image is drawn as it is: no range unless one is given (SchmidtDSE/glen#635)
+        const rescale = s.rescale || render?.rescale || (band?.rgb ? null : defaultRescale(band));
         this._claimLayerId(layerId, dataset);
         this.layers.set(layerId, {
             layerId,
@@ -506,13 +508,13 @@ export class PortolanCatalog {
                 const sourceLayer = m.src.layers[0] || pmtilesLayerInfo(meta, null).layerName || rec.sourceLayer;
                 versions.push({ label: m.label, url: m.src.url, sourceLayer });
             } else {
-                const otherBand = s.bidx != null && Number(s.bidx) !== 1;
+                const otherBand = oneBand(s.bidx) && Number(s.bidx) !== 1;
                 const render = otherBand ? null : m.src.render;
                 const band = bandFor(m.src, render, s);
                 versions.push({
                     label: m.label, url: m.src.url, band,
                     colormap: s.colormap || render?.colormap || null,
-                    rescale: s.rescale || render?.rescale || defaultRescale(band),
+                    rescale: s.rescale || render?.rescale || (band?.rgb ? null : defaultRescale(band)),
                 });
             }
         }
@@ -585,6 +587,7 @@ export class PortolanCatalog {
             classes: layer.band?.classes,
             unscale: layer.band?.unscale,
             bidx: layer.band?.bidx,
+            rgb: layer.band?.rgb,
         });
     }
 
@@ -640,6 +643,8 @@ export class PortolanCatalog {
                         colormap: l.colormap,
                         rescale: l.rescale,
                         legendLabel: l.legendLabel || l.band?.unit || null,
+                        // a colour image has no colour ramp to show (SchmidtDSE/glen#635)
+                        ...(l.band?.rgb && { rgb: true }),
                         // `legend_type: "stepped"` draws the classes as one bar of
                         // colour steps, and "categorical" keeps a row each (#602)
                         legendType: l.legendType === 'stepped'
@@ -792,6 +797,11 @@ function animationFor(animation, dataset) {
 function framesFor(control, r, dataset) {
     const source = resolveFrameSource(control, { ...r.asset, href: r.url }, dataset.stac?.assets || {}, dataset.url);
     return source ? { control: { ...control }, source } : null;
+}
+
+/** Whether a config `bidx` names one band, rather than a colour image's three. */
+function oneBand(bidx) {
+    return bidx != null && !Array.isArray(bidx);
 }
 
 /** A COG's band, with the layer's band settings applied when it has any. */

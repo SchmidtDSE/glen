@@ -220,6 +220,10 @@ describe('MapManager._hasLegend', () => {
         expect(mm._hasLegend({ type: 'raster' })).toBe(true);
     });
 
+    it('is false for a true-colour raster, which has no colour ramp (SchmidtDSE/glen#635)', () => {
+        expect(mm._hasLegend({ type: 'raster', rgb: true })).toBe(false);
+    });
+
     it('is true for a categorical vector layer with classes', () => {
         expect(mm._hasLegend({
             type: 'vector', legendType: 'categorical',

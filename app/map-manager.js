@@ -389,6 +389,7 @@ export class MapManager {
                 defaultTooltipFields: tooltipFields ? [...tooltipFields] : null,
                 colormap: colormap || null,
                 rescale: rescale || null,
+                rgb: config.rgb === true,
                 legendLabel: legendLabel || null,
                 legendType: legendType || null,
                 legendClasses: legendClasses || null,
@@ -491,6 +492,8 @@ export class MapManager {
             defaultTooltipFields: tooltipFields ? [...tooltipFields] : null,
             colormap: colormap || null,
             rescale: rescale || null,
+            // a colour image (SchmidtDSE/glen#635): drawn as it is, with no colour ramp in the legend
+            rgb: config.rgb === true,
             legendLabel: legendLabel || null,
             legendType: legendType || null,
             legendClasses: legendClasses || null,
@@ -3083,7 +3086,7 @@ export class MapManager {
      *   layer contributes no legend.
      */
     _resolvedLegendType(state) {
-        if (state.type === 'raster') return 'raster';
+        if (state.type === 'raster') return state.rgb ? null : 'raster';
         if (this._categoricalLegend(state)) return 'categorical';
         if (state.legendType === 'continuous' && this._continuousVectorLegend(state)) return 'continuous';
         if (state.legendType === 'hex' && this._hexLegend(state)) return 'hex';
