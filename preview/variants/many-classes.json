@@ -1,0 +1,16 @@
+{
+  "view": { "center": [-108, 43], "zoom": 6 },
+  "collections": [
+    {
+      "collection_id": "landfire-2016-evt",
+      "collection_url": "https://s3-west.nrp-nautilus.io/public-landfire/landfire-2016-evt/collection.json",
+      "group": "Vegetation",
+      "assets": [{ "id": "evt-cog", "display_name": "Existing Vegetation Type (2016)", "legend_type": "categorical", "visible": true }]
+    },
+    {
+      "collection_id": "nlcd",
+      "collection_url": "https://s3-west.nrp-nautilus.io/public-land-cover/nlcd/stac-collection.json",
+      "assets": [{ "id": "nlcd-cog-2024", "display_name": "Land Cover (NLCD 2024)", "group": "Vegetation", "legend_type": "categorical" }]
+    }
+  ]
+}
