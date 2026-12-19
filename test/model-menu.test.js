@@ -126,3 +126,75 @@ describe('the model menu in front of the harness\'s <select>', () => {
         expect(footer.querySelector('.model-menu')).toBeNull();
     });
 });
+
+describe('the reasoning-level menu in front of the harness\'s second <select>', () => {
+    // What glen-harness v0.13.1's initReasoningToggle and _fillReasoningLevels do
+    function harnessSelect() {
+        const s = document.createElement('select');
+        s.id = 'reasoning-effort';
+        s.title = 'Reasoning level: lower answers faster, higher thinks longer on hard questions.';
+        s.style.display = 'none';
+        footer.prepend(s);
+        return s;
+    }
+    function fill(s, levels, current) {
+        s.style.display = levels.length >= 2 ? '' : 'none';
+        if (levels.length < 2) return;
+        s.replaceChildren(...levels.map(v => {
+            const o = document.createElement('option');
+            o.value = v;
+            o.textContent = `🧠 ${v}`;
+            return o;
+        }));
+        s.value = current;
+    }
+
+    it('is attached when the harness adds the select, and follows its show and hide', async () => {
+        const { attachReasoningMenu } = await import('../app/layout-manager.js');
+        const ref = attachReasoningMenu(footer, select);
+        expect(ref.menu).toBeNull();
+        const s = harnessSelect();
+        await tick();
+        const wrap = ref.menu.button.closest('.model-menu');
+        expect(ref.menu.list.getAttribute('aria-label')).toBe('Reasoning level');
+        expect(wrap.hidden).toBe(true);
+        fill(s, ['low', 'medium', 'high'], 'medium');
+        await tick();
+        expect(wrap.hidden).toBe(false);
+        expect(ref.menu.button.textContent).toBe('🧠 medium');
+        // the harness's own display is left to it; the stylesheet hides the select
+        expect(s.style.display).toBe('');
+        expect(s.hidden).toBe(true);
+        // a model with no levels: the harness hides it, and so does the menu
+        fill(s, [], null);
+        await tick();
+        expect(wrap.hidden).toBe(true);
+    });
+
+    it('sends the harness a change when a level is chosen', async () => {
+        const { attachReasoningMenu } = await import('../app/layout-manager.js');
+        const s = harnessSelect();
+        const ref = attachReasoningMenu(footer, select);
+        fill(s, ['low', 'medium', 'high'], 'medium');
+        await tick();
+        const seen = [];
+        s.addEventListener('change', () => seen.push(s.value));
+        ref.menu.button.click();
+        ref.menu.list.querySelector('[data-value="high"]').click();
+        expect(seen).toEqual(['high']);
+        expect(ref.menu.button.textContent).toBe('🧠 high');
+    });
+
+    it('shows the new model\'s level after a model change that keeps the same levels', async () => {
+        const { attachReasoningMenu } = await import('../app/layout-manager.js');
+        const s = harnessSelect();
+        const ref = attachReasoningMenu(footer, select);
+        fill(s, ['low', 'high'], 'low');
+        await tick();
+        populate(select, MODELS, 'kimi');
+        select.addEventListener('change', () => { s.value = 'high'; });
+        select.dispatchEvent(new Event('change'));
+        await tick();
+        expect(ref.menu.button.textContent).toBe('🧠 high');
+    });
+});

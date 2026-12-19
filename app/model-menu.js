@@ -9,6 +9,12 @@
  * `<select>` stays, hidden, as the harness's model list, and this button and
  * list stand in front of it: the list opens upward, scrolls, and its height
  * is the page's to set.
+ *
+ * The reasoning-level selector the harness adds beside it for a model with
+ * several levels (`#reasoning-effort`) gets the same menu, so it matches the
+ * footer rather than showing the browser's own box. The harness shows and
+ * hides that select by its inline `display`, which the menu follows
+ * (`followDisplay`); a stylesheet rule keeps the select itself out of sight.
  */
 
 let menuCount = 0;
@@ -16,9 +22,11 @@ let menuCount = 0;
 /**
  * Put an in-page menu in front of `select`. Returns `{ button, list, sync,
  * close, destroy }`. The menu follows the select's options and value: when the
- * harness refills it, and whenever it opens.
+ * harness refills it, and whenever it opens. `label` names the list for screen
+ * readers; with `followDisplay` the menu is hidden while the select's inline
+ * `display` is `none`, as the harness sets it.
  */
-export function attachModelMenu(select) {
+export function attachModelMenu(select, { label = 'Model', followDisplay = false } = {}) {
     const doc = select.ownerDocument;
     const win = doc.defaultView;
     const listId = `model-menu-list-${++menuCount}`;
@@ -28,7 +36,7 @@ export function attachModelMenu(select) {
     const button = doc.createElement('button');
     button.type = 'button';
     button.className = 'model-menu-button';
-    button.title = select.title || 'Select model';
+    button.title = select.title || `Select ${label.toLowerCase()}`;
     button.setAttribute('aria-haspopup', 'listbox');
     button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-controls', listId);
@@ -36,13 +44,14 @@ export function attachModelMenu(select) {
     list.id = listId;
     list.className = 'model-menu-list';
     list.setAttribute('role', 'listbox');
-    list.setAttribute('aria-label', 'Model');
+    list.setAttribute('aria-label', label);
     list.tabIndex = -1;
     list.hidden = true;
 
-    // Inline, since a stylesheet's `display` would outweigh `hidden`.
+    // Inline, since a stylesheet's `display` would outweigh `hidden`. A
+    // select whose display the harness sets is hidden by sidebar.css instead.
     select.hidden = true;
-    select.style.display = 'none';
+    if (!followDisplay) select.style.display = 'none';
     select.tabIndex = -1;
     select.before(wrap);
     wrap.append(button, list, select);
@@ -64,7 +73,7 @@ export function attachModelMenu(select) {
         const opts = options();
         const current = opts.find(o => o.value === select.value) || opts[0];
         button.textContent = current ? (current.textContent || current.value) : '';
-        wrap.hidden = opts.length === 0;
+        wrap.hidden = opts.length === 0 || (followDisplay && select.style.display === 'none');
         list.replaceChildren(...opts.map((o, i) => {
             const li = doc.createElement('li');
             li.id = `${listId}-${i}`;
@@ -140,7 +149,10 @@ export function attachModelMenu(select) {
     // The harness refills the options (innerHTML, then appendChild) and sets
     // the value just after, in the same task; the observer runs after both.
     const observer = new win.MutationObserver(() => sync());
-    observer.observe(select, { childList: true, subtree: true, characterData: true });
+    observer.observe(select, {
+        childList: true, subtree: true, characterData: true,
+        ...(followDisplay && { attributes: true, attributeFilter: ['style'] }),
+    });
     select.addEventListener('change', sync);
     sync();
 
