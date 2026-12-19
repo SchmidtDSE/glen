@@ -397,6 +397,8 @@ export class StacImagery {
             max_cloud: this.s.max_cloud,
             min_zoom: this.s.min_zoom,
             scenes: this.scenes.map(s => ({ id: s.id, date: s.date, cloud_cover: s.cloud })),
+            // the scenes above are the last search's until this one is done
+            ...(this._inflight && { searching: true }),
             ...(this.map.getZoom?.() < this.s.min_zoom && { note: `Imagery is searched from zoom ${this.s.min_zoom}; zoom in to see it.` }),
         };
     }

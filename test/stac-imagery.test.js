@@ -327,6 +327,7 @@ describe('an imagery layer on the map', () => {
         img.refresh();
         img.refresh();
         expect(fetch).toHaveBeenCalledTimes(1);
+        expect(img.describe().searching).toBe(true);
         answer({ ok: true, status: 200, json: async () => ({ features: pinedale }) });
         await vi.waitFor(() => expect(img.scenes).toHaveLength(4));
         // a new window does search while one is under way, and the newer wins
@@ -334,6 +335,7 @@ describe('an imagery layer on the map', () => {
         img.setTime({ date: '2018-06-12' });
         await vi.waitFor(() => expect(img.scenes).toHaveLength(1));
         expect(img._inflight).toBeNull();
+        expect(img.describe().searching).toBeUndefined();
     });
 
     it('drops a search under way when the map zooms out past the minimum zoom', async () => {
