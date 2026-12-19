@@ -71,6 +71,8 @@ describe('a layer kind in config', () => {
         expect(layerRow(k, '7')).toEqual({ id: '7', name: 'Basin 7', kind: 'basin' });
         expect(layerRow({ ...k, name: 'Basin {id}' }, '7').name).toBe('Basin 7');
         expect(layerRow({ ...k, name: null }, '7', { NAME: 'x' }).name).toBe('Basin 7');
+        // a property name with a space or punctuation, as on the Ramsar tiles
+        expect(layerRow({ ...k, name: '{Site name} ({Country/territory})' }, '7', { 'Site name': 'Okavango Delta', 'Country/territory': 'Botswana' }).name).toBe('Okavango Delta (Botswana)');
     });
 
     it('filters the id column with a typed, quoted literal', () => {
@@ -90,6 +92,10 @@ describe('resolving a layer kind from the catalog', () => {
         expect(k.cells).toBe("SELECT DISTINCT h0, h6 AS c FROM read_parquet('s3://public-hydrobasins/levels-h6/hex/h0=*/data_0.parquet', hive_partitioning = true) WHERE {{ID_FILTER}}");
         expect(k.res).toBe(6);
         expect(k.id_column).toEqual({ column: 'HYBAS_ID', type: 'int64' });
+        // the kind's own res wins over the asset's, so one layer_cells can roll any asset up to it
+        const coarse = { ...structuredClone(spec.subject.kinds[1]), res: 4 };
+        expect(resolveLayerKind(coarse, fakeCatalog(), { layerCells: LAYER_CELLS })).toBeNull();
+        expect(coarse.res).toBe(4);
         // its outlines are the View layer's: no line of the report's own
         expect(boundaryLayers(k.boundary).map(l => l.type)).toEqual(['fill', 'line']);
         expect(boundaryLayers(k.boundary)[1].id).toBe(boundaryIds().layers.selected);

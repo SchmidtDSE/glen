@@ -883,15 +883,15 @@ A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's 
 
 | Field | Description |
 |---|---|
-| `layer` | The layer's id, as `show_layer` names it. |
+| `layer` | The layer's id, as `show_layer` names it. It starts with the STAC collection's own id, which can differ from the entry's `collection_id` (MEOW's layers are `high-seas/meow/…` for an entry that says `meow`); a kind naming a layer the app lacks says so in the console. |
 | `id_prop` | The feature property that is the subject's id. |
-| `name` | The subject's name from the clicked feature's properties, `{PROPERTY}` for each. From a link or the agent, with no feature, the name is the kind's singular and the id. |
+| `name` | The subject's name from the clicked feature's properties, `{PROPERTY}` for each, spaces and all (`{Site name}`). From a link or the agent, with no feature, the name is the kind's singular and the id. |
 | `cells` | SQL as for any kind, or `{ "asset", "column" }`: the layer's collection's hex asset and its id column. Then the cells are `subject.layer_cells`, with `{{HEX}}` the asset's path, `{{H3_COLUMN}}` its native resolution's column (`h6`) and `{{ID_FILTER}}` the id column equal to the subject's id, typed from the asset's `table:columns` and safe for an id from a link. One `layer_cells` serves every such kind, and its columns are whatever the app's sections read. |
 | `area_prop` | As for a `boundary`: of overlapping features under a click, the smallest wins. |
 
 A layer kind may still give `search` and `lookup` queries to be found by name. Its link is `?subject=basin:1060000010`.
 
-**The cells' resolution.** Every subject gives queries `{{RES}}`, the H3 resolution of its cells: a kind's or the region's `res`, or a layer kind's hex asset's `h3:native_resolution`. Sections that join on `h3_cell_to_parent(h8, {{RES}})` then read cells of any resolution up to their own.
+**The cells' resolution.** Every subject gives queries `{{RES}}`, the H3 resolution of its cells: a kind's or the region's `res`, or a layer kind's hex asset's `h3:native_resolution`. Sections that join on `h3_cell_to_parent(h8, {{RES}})` then read cells of any resolution up to their own. A kind's own `res` wins over its asset's, so one `layer_cells` can bring assets of any finer resolution to the sections' own: with `"res": 8` on the kind, `SELECT DISTINCT h0, h3_cell_to_parent({{H3_COLUMN}}, {{RES}}) AS c …` reads a res-9 or res-10 asset at res 8.
 
 **Kinds in tabs.** A subject may group its kinds into sidebar tabs that take the Explore tab's place, as a species and a region are two ways into global-30x30 ([#627](https://github.com/SchmidtDSE/glen/issues/627), `docs/design/v5-subject-tabs.md`):
 
