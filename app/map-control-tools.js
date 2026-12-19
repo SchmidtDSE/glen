@@ -537,7 +537,7 @@ Use it when the user asks for a date ("show SST anomaly on 1 March"), a period (
 - play: true to start playback, false to stop.
 - speed: a trajectory layer's playback speed, as a multiple of its normal speed (1, 2, 4).
 
-An imagery layer (true-colour scenes found by a search) takes date, or start and end: a date searches the window centred on it, and start and end search that window; get_map_state's \`imagery\` block lists the scenes on show, with their dates and cloud cover. Its scenes are searched only from its minimum zoom.
+An imagery layer (true-colour scenes found by a search) takes date, or start and end. A date may be a year (YYYY: the season now on show, starting in that year; while the window follows a Settings control, a year it offers moves that control), a month (YYYY-MM: that month) or a day (the days around it); start and end take the same forms and search from the first to the last. get_map_state's \`imagery\` block gives the window, the scenes on show with their dates and cloud cover, and \`window_set_by\`. When the window follows a Settings control (\`window_set_by: "controls"\`), a year that control offers moves the control itself (the result names it in \`control_set\`), so the reader sees the change; any other date holds until the reader moves a control the window uses, and date "controls" hands the window back to the controls. Scenes are searched only from the layer's minimum zoom.
 
 A trajectory layer takes only date, play and speed. When its \`animation\` block has \`cycle: "year"\`, it plays every year's tracks on one seasonal clock, and a date is a day of the year (MM-DD); give "05-01" to show 1 May.
 
@@ -546,9 +546,9 @@ The layer is shown if it is hidden. The result gives the date on screen and the 
             type: 'object',
             properties: {
                 layer_id: { type: 'string', description: 'Time-series raster or trajectory layer ID' },
-                date: { type: 'string', description: 'Date to show: YYYY-MM-DD or YYYY-MM, or MM-DD on a seasonal trajectory layer' },
-                start: { type: 'string', description: 'First date to play' },
-                end: { type: 'string', description: 'Last date to play' },
+                date: { type: 'string', description: 'Date to show: YYYY-MM-DD or YYYY-MM, or MM-DD on a seasonal trajectory layer. On an imagery layer also YYYY (the season on show, in that year), or "controls" to hand its window back to the Settings controls.' },
+                start: { type: 'string', description: 'First date to play; on an imagery layer, the first date to search (YYYY, YYYY-MM or YYYY-MM-DD)' },
+                end: { type: 'string', description: 'Last date to play; on an imagery layer, the last date to search (YYYY, YYYY-MM or YYYY-MM-DD)' },
                 step: { type: 'integer', description: 'Play every Nth frame' },
                 frame_ms: { type: 'integer', description: 'Milliseconds each frame is shown' },
                 play: { type: 'boolean', description: 'true to start playback, false to stop' },

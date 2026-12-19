@@ -469,7 +469,7 @@ When the map settles, glen searches the API for the collection's scenes over the
 
 | Key | Default | |
 |---|---|---|
-| `datetime` | none | The window: `"2018-05-01/2018-06-15"`, a date (the `window_days` centred on it), or an open end (`"2018-05-01/.."`). It may use the Settings controls' tokens, such as `"{{year}}-05-01/{{year}}-06-15"`. Without one, the layer waits for dates. |
+| `datetime` | none | The window, from one end to the other: `"2018-05-01/2018-06-15"`. Each end is a year, a month, a day or an RFC 3339 time, taken whole (`"2018-05/2018-06"` is 1 May to 30 June), or open (`".."`). A year or a month alone is that year or month; a day alone is the `window_days` centred on it. It may use the Settings controls' tokens, such as `"{{year}}-05-01/{{year}}-06-15"`. Without one, the layer waits for dates. |
 | `max_cloud` | `20` | Scenes under this cloud cover (`eo:cloud_cover`, percent). `null` for any. |
 | `min_zoom` | `8` | Scenes are searched and drawn only from this zoom; below it the row says to zoom in. |
 | `max_items` | `48` | Scenes drawn at once. |
@@ -480,7 +480,7 @@ When the map settles, glen searches the API for the collection's scenes over the
 | `api` | the collection's `root` link | The STAC API to search. |
 | `collection` | the collection's `id` | The collection's id in that API. |
 
-The agent moves the window with `set_time` (a date, or `start` and `end`), and `get_map_state` lists the scenes on show with their dates and cloud cover. `set_style` takes the layer's raster paint, such as `raster-opacity`.
+The agent moves the window with `set_time`: a year keeps the season on show and moves it to start in that year (`"2022"` while May–June 2018 shows searches May–June 2022), a month or a day works as in `datetime`, and `start` and `end` give a range. When the window's year comes from one control and follows it, a year that control offers moves the control itself, so the reader sees the change. Other dates from `set_time` hold until a control the window uses moves, which takes the window back, or until `set_time` is given `"controls"`. Removing the control keeps the window on screen. `get_map_state` lists the scenes on show with their dates and cloud cover, and whether the controls or `set_time` set the window. `set_style` takes the layer's raster paint, such as `raster-opacity`.
 
 Element84's [Earth Search](https://earth-search.aws.element84.com/v1) serves Sentinel-2 L2A from 2015 at 10 m with a `visual` asset, readable with no login, and allows a browser to search it. An API whose assets need a signed URL, or whose files are in requester-pays buckets, does not work this way.
 
