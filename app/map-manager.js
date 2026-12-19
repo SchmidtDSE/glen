@@ -1788,7 +1788,7 @@ export class MapManager {
      * @param {Object<string,string>} [opts.labels] - value → class name, for
      *   categorical legends. Merged with any labels already set.
      * @param {string} [opts.title] - Layer heading, in the legend and the layer panel.
-     * @param {string} [opts.units] - Unit suffix on colorbar end values.
+     * @param {string} [opts.units] - A colorbar's unit, shown in brackets after its heading.
      * @param {boolean} [opts.visible] - false suppresses the section.
      * @returns {Object} Result, including the legend as it now reads.
      */
@@ -3523,7 +3523,7 @@ export class MapManager {
             if (share.owner !== layerId) { this._hideLegend(layerId); return; }
             const cached = this._legendItems.get(layerId);
             const heading = cached.querySelector('h4');
-            if (heading) heading.textContent = share.title;
+            if (heading) heading.textContent = this._legendHeading(state, share.title);
             cached.style.display = '';
             if (state.group) this._legendParentFor(state, layerId); // re-show group wrapper
             this._syncLegendPanel();
@@ -3601,7 +3601,6 @@ export class MapManager {
                 ? `linear-gradient(to right, ${safe.join(', ')})`
                 : 'linear-gradient(to right, #eee, #333)';
             const [minVal, maxVal] = continuousVector.range;
-            const unit = state.legendLabel ? ` ${state.legendLabel}` : '';
             const bar = document.createElement('div');
             bar.className = 'legend-colorbar';
             bar.style.background = gradient;
@@ -3609,7 +3608,7 @@ export class MapManager {
             labels.className = 'legend-labels';
             for (const v of [minVal, maxVal]) {
                 const span = document.createElement('span');
-                span.textContent = `${v}${unit}`;
+                span.textContent = `${v}`;
                 labels.appendChild(span);
             }
             item.appendChild(bar);
@@ -3631,7 +3630,6 @@ export class MapManager {
             const gradient = safe.length >= 2
                 ? `linear-gradient(to right, ${safe.join(', ')})`
                 : 'linear-gradient(to right, #eee, #333)';
-            const unit = state.legendLabel ? ` ${state.legendLabel}` : '';
             const bar = document.createElement('div');
             bar.className = 'legend-colorbar';
             bar.style.background = gradient;
@@ -3639,8 +3637,8 @@ export class MapManager {
             labels.className = 'legend-labels';
             const minSpan = document.createElement('span');
             const maxSpan = document.createElement('span');
-            minSpan.textContent = `${this._fmtLegendValue(hex?.range[0])}${unit}`;
-            maxSpan.textContent = `${this._fmtLegendValue(hex?.range[1])}${unit}`;
+            minSpan.textContent = `${this._fmtLegendValue(hex?.range[0])}`;
+            maxSpan.textContent = `${this._fmtLegendValue(hex?.range[1])}`;
             labels.appendChild(minSpan);
             labels.appendChild(maxSpan);
             const resNote = document.createElement('div');
@@ -3657,7 +3655,6 @@ export class MapManager {
         } else {
             const gradient = await this._getColormapGradient(state.colormap || 'reds');
             const [minVal, maxVal] = (state.rescale || '0,1').split(',');
-            const unit = state.legendLabel ? ` ${state.legendLabel}` : '';
             const bar = document.createElement('div');
             bar.className = 'legend-colorbar';
             bar.style.background = gradient;
@@ -3665,7 +3662,7 @@ export class MapManager {
             labels.className = 'legend-labels';
             for (const v of [minVal, maxVal]) {
                 const span = document.createElement('span');
-                span.textContent = `${v}${unit}`;
+                span.textContent = `${v}`;
                 labels.appendChild(span);
             }
             item.appendChild(bar);
@@ -3675,7 +3672,7 @@ export class MapManager {
         // Decided after the await above, so a sibling shown meanwhile counts.
         const share = this._legendShare(layerId);
         const heading = item.querySelector('h4');
-        if (heading) heading.textContent = share.title;
+        if (heading) heading.textContent = this._legendHeading(state, share.title);
 
         this._legendParentFor(state, layerId).appendChild(item);
         this._legendItems.set(layerId, item);
@@ -3711,6 +3708,19 @@ export class MapManager {
      * their own sections, since one colorbar would misstate one of them.
      * @returns {{owner: string, title: string}}
      */
+    /**
+     * A legend section's heading: the title, and a colorbar's unit once in
+     * brackets ("Fishing effort (fishing hours)") rather than after each end
+     * value (SchmidtDSE/glen#584). A unit the title already names is not
+     * repeated; rows of classes show no unit, as before.
+     */
+    _legendHeading(state, title) {
+        const unit = state?.legendLabel;
+        if (!unit || this._categoricalLegend(state) || this._singleValueHexColor(state)) return title;
+        if (String(title || '').toLowerCase().includes(String(unit).toLowerCase())) return title;
+        return title ? `${title} (${unit})` : unit;
+    }
+
     _legendShare(layerId) {
         const state = this.layers.get(layerId);
         const tg = state?.toggleGroup && this._toggleGroups?.get(state.toggleGroup);
@@ -3769,9 +3779,8 @@ export class MapManager {
             const hex = this._hexLegend(state);
             if (!hex) continue;
             if (hex.res != null) state.hexCurrentRes = hex.res;
-            const unit = state.legendLabel ? ` ${state.legendLabel}` : '';
-            refs.minSpan.textContent = `${this._fmtLegendValue(hex.range[0])}${unit}`;
-            refs.maxSpan.textContent = `${this._fmtLegendValue(hex.range[1])}${unit}`;
+            refs.minSpan.textContent = `${this._fmtLegendValue(hex.range[0])}`;
+            refs.maxSpan.textContent = `${this._fmtLegendValue(hex.range[1])}`;
             if (refs.resNote) refs.resNote.textContent = this._hexLegendNote(state, hex);
         }
     }
