@@ -420,7 +420,8 @@ export function layerRow(kind, id, properties = null) {
     let name = fallback;
     if (kind.name) {
         let missing = false;
-        const filled = kind.name.replace(/\{(\w+)\}/g, (_, p) => {
+        // any property name between the braces, spaces too ("{Site name}")
+        const filled = kind.name.replace(/\{([^{}]+)\}/g, (_, p) => {
             const v = p === 'id' ? sid : properties?.[p];
             if (v == null || v === '') { missing = true; return ''; }
             return String(v);
