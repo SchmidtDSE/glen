@@ -34,8 +34,11 @@ export function normalizeLegendClasses(raw) {
  *
  * @param {Object} collection STAC collection
  * @param {string} assetKey   the COG asset's key in the collection
+ * A render that lists three bands (`bidx: [1, 2, 3]`) is a colour image,
+ * drawn as red, green and blue (SchmidtDSE/glen#635).
+ *
  * @returns {{name:string, title:string|null, colormap:string|null,
- *   rescale:string|null, nodata:*, classColours:Object|null}|null}
+ *   rescale:string|null, nodata:*, classColours:Object|null, rgb:number[]|null}|null}
  */
 export function publishedRender(collection, assetKey) {
     const entry = Object.entries(collection?.renders || {})
@@ -52,7 +55,23 @@ export function publishedRender(collection, assetKey) {
         rescale: range,
         nodata: r.nodata ?? null,
         classColours: r.colormap && typeof r.colormap === 'object' && !Array.isArray(r.colormap) ? r.colormap : null,
+        rgb: rgbBands(r.bidx),
     };
+}
+
+/** Three 1-based band numbers ([1, 2, 3]) from a `bidx` list, or null. */
+export function rgbBands(bidx) {
+    if (!Array.isArray(bidx) || bidx.length !== 3) return null;
+    const n = bidx.map(Number);
+    return n.every(v => Number.isInteger(v) && v >= 1) ? n : null;
+}
+
+/** The red, green and blue bands by their STAC names, as 1-based numbers, or null. */
+function namedRgb(bands) {
+    if (!Array.isArray(bands) || bands.length < 3) return null;
+    const at = (colour) => bands.findIndex(b => [b?.name, b?.common_name, b?.['eo:common_name']].some(n => String(n ?? '').toLowerCase() === colour));
+    const out = ['red', 'green', 'blue'].map(at);
+    return out.every(i => i >= 0) ? out.map(i => i + 1) : null;
 }
 
 /** "RRGGBB" from "#RRGGBB", "RRGGBB" or [r, g, b(, a)]; null otherwise. */
@@ -102,14 +121,28 @@ export function renderClasses(classColours, bandClasses = null) {
  * - A published render (`publishedRender`) comes between the two: its
  *   `nodata` and categorical colours win over the band's, and config wins
  *   over the render.
+ * - A colour image (SchmidtDSE/glen#635) gives `rgb`, its red, green and
+ *   blue bands: from config `bidx: [1, 2, 3]`, else a render that lists
+ *   three bands, else three bands named red, green and blue when config
+ *   names no band. It has no single band, classes or colour map.
  *
  * @param {Object} asset  STAC asset
  * @param {Object} config asset config from layers-input.json
  * @param {Object|null} render the asset's published render, if any
- * @returns {{bidx:number|null, nodata:*, legendClasses:Array|null, unscale:boolean}}
+ * @returns {{bidx:number|null, rgb:number[]|null, nodata:*, legendClasses:Array|null, unscale:boolean}}
  */
 export function resolveRasterBand(asset, config = {}, render = null) {
     const bands = asset?.bands || asset?.['raster:bands'];
+    const rgb = rgbBands(config.bidx)
+        ?? (config.bidx == null ? (render?.rgb ?? namedRgb(bands)) : null);
+    if (rgb) {
+        return {
+            bidx: null, rgb,
+            nodata: config.nodata ?? render?.nodata ?? null,
+            legendClasses: null,
+            unscale: config.unscale === true,
+        };
+    }
     // TiTiler colours one band only; a multi-band COG with no band named in
     // config draws band 1 rather than failing every tile.
     const bidx = Number.isInteger(Number(config.bidx)) && Number(config.bidx) >= 1 ? Number(config.bidx)
@@ -125,7 +158,7 @@ export function resolveRasterBand(asset, config = {}, render = null) {
     const scale = band?.scale != null ? Number(band.scale) : 1;
     const offset = band?.offset != null ? Number(band.offset) : 0;
     const unscale = typeof config.unscale === 'boolean' ? config.unscale : (scale !== 1 || offset !== 0);
-    return { bidx, nodata, legendClasses: legendClasses?.length ? legendClasses : null, unscale };
+    return { bidx, rgb: null, nodata, legendClasses: legendClasses?.length ? legendClasses : null, unscale };
 }
 
 // Past this length a tile URL is at risk of being refused outright by the
@@ -136,14 +169,24 @@ const MAX_TILE_URL = 8000;
  * Build a TiTiler COG tile URL for a raster layer.
  * @param {string} titilerUrl
  * @param {string} cogUrl
- * @param {Object} o { legendType, legendClasses, colormap, rescale, nodata, bidx, unscale }
+ * A colour image (`rgb`, SchmidtDSE/glen#635) asks for its three bands and
+ * no colour map, which TiTiler refuses for more than one band; `rescale` is
+ * sent only when one is given, as 8-bit imagery needs none.
+ * @param {Object} o { legendType, legendClasses, colormap, rescale, nodata, bidx, rgb, unscale }
  * @returns {string}
  */
 export function cogTileUrl(titilerUrl, cogUrl, o) {
     let url = `${titilerUrl}/cog/tiles/WebMercatorQuad/{z}/{x}/{y}.png?url=${encodeURIComponent(cogUrl)}`;
-    if (o.bidx != null) url += `&bidx=${encodeURIComponent(o.bidx)}`;
+    const rgb = rgbBands(o.rgb);
+    if (rgb) {
+        for (const b of rgb) url += `&bidx=${b}`;
+    } else if (o.bidx != null) {
+        url += `&bidx=${encodeURIComponent(o.bidx)}`;
+    }
     if (o.unscale) url += '&unscale=true';
-    if (o.legendType === 'categorical' && o.legendClasses?.length) {
+    if (rgb) {
+        if (o.rescale) url += `&rescale=${o.rescale}`;
+    } else if (o.legendType === 'categorical' && o.legendClasses?.length) {
         // Inline colormap from the classes' color hints (STAC "RRGGBB" or config "#RRGGBB").
         const cmap = {};
         for (const cls of o.legendClasses) {

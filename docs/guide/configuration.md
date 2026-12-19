@@ -131,7 +131,7 @@ Collections may be in [Portolan](https://www.portolan-sdi.org/) form (`catalog.j
 | `paint`, `default_filter` | vector | MapLibre paint and filter to use instead of the published style's. v3's `default_style` is read as `paint`. |
 | `tooltip` | vector | Properties shown on hover. v3's `tooltip_fields` also works. |
 | `colormap`, `rescale`, `opacity` | raster | TiTiler colour map, display range `"min,max"`, and opacity (default 0.7). |
-| `bidx` | raster | Band of a multi-band COG to draw. Default: 1. |
+| `bidx` | raster | Band of a multi-band COG to draw. Default: 1. Three bands, `[1, 2, 3]`, draw a true-colour image. |
 | `control` | raster, vector | A slider or a time series. See [Reactive-parameter controls](#reactive-parameter-controls-sliders) and [Raster time series](#raster-time-series). |
 
 Keys on a collection entry apply to all of its layers. An entry under `assets` or `items` overrides them for its own layers. The per-asset settings in the sections below (`versions`, `toggle_group`, `layer_type`, `outline_style`, the `legend_*` keys, `animation`, a raster's `nodata`, `unscale` and `legend_classes`) work on either.
@@ -265,7 +265,7 @@ The agent closes that last gap with `set_legend`, which names the classes (`{"1"
 | `visible` | boolean | Default visibility. Default: `false`. |
 | `colormap` | string | TiTiler colormap name (e.g., `"reds"`, `"blues"`, `"viridis"`). Default: the catalog render's, else `"reds"`. |
 | `rescale` | string | TiTiler min,max range for color scaling (e.g., `"0,150"`). The range is in real units when `unscale` is on, and in the stored values otherwise. |
-| `bidx` | integer | 1-based band index for a multi-band COG. Default: `1`. TiTiler colours one band only, so when the COG's STAC lists more than one band and `bidx` is not set, glen draws band 1 (before v3.49, every tile failed with "Source data must be 1 band"). The band's STAC `nodata` and `classification:classes` are read from this band. |
+| `bidx` | integer | 1-based band index for a multi-band COG. Default: `1`. TiTiler colours one band only, so when the COG's STAC lists more than one band and `bidx` is not set, glen draws band 1 (before v3.49, every tile failed with "Source data must be 1 band"). The band's STAC `nodata` and `classification:classes` are read from this band. A list of three bands, such as `[1, 2, 3]`, draws them as red, green and blue, with no colour map and no legend ramp ([#635](https://github.com/SchmidtDSE/glen/issues/635)); glen does this without a `bidx` when the collection's render for the asset lists three bands, or when the COG's three bands are named red, green and blue, as NASA's Blue Marble mosaics are. `rescale` applies only when given, as 8-bit imagery needs none. |
 | `unscale` | boolean | Apply the band's scale and offset before coloring, so `rescale` and the legend are in real units. Default: on when the STAC `raster:bands` entry gives a `scale` other than 1 or an `offset` other than 0, as for int16 temperatures stored in hundredths of a degree. |
 | `nodata` | number\|string | Pixel value to render transparent (e.g., `0` to mask ocean/no-data). If unset, falls back to the catalog render's `nodata`, then the band's STAC `nodata` value; omit both to leave all pixels opaque. Given in stored values, before `unscale`. |
 | `legend_label` | string | Label shown next to the color legend. |
