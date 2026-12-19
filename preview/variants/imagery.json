@@ -1,0 +1,62 @@
+{
+  "welcome": {
+    "message": "Sentinel-2 true colour over the Wyoming Range and the Upper Green River, searched on Element84's Earth Search as you move the map and drawn through TiTiler. The year in Settings sets the window (May and June); zoom out past zoom 8 and the imagery hides."
+  },
+  "view": {
+    "center": [
+      -109.86,
+      42.87
+    ],
+    "zoom": 10
+  },
+  "plugins": [
+    {
+      "url": "core/plugins/controls.js",
+      "options": {
+        "controls": [
+          {
+            "id": "year",
+            "label": "Year",
+            "token": "YEAR",
+            "control": "slider",
+            "options": [
+              2017,
+              2018,
+              2019,
+              2020,
+              2021,
+              2022,
+              2023,
+              2024,
+              2025
+            ],
+            "default": 2018
+          }
+        ]
+      }
+    }
+  ],
+  "collections": [
+    {
+      "collection_url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a",
+      "display_name": "Sentinel-2 true colour",
+      "group": "Imagery",
+      "visible": true,
+      "imagery": {
+        "datetime": "{{YEAR}}-05-01/{{YEAR}}-06-30",
+        "max_cloud": 10
+      }
+    },
+    {
+      "collection_id": "bmng-2004",
+      "collection_url": "https://s3-west.nrp-nautilus.io/public-basemaps/bmng-2004/collection.json",
+      "group": "Imagery",
+      "assets": [
+        {
+          "id": "2004-06",
+          "display_name": "Blue Marble, June 2004"
+        }
+      ]
+    }
+  ]
+}
