@@ -171,6 +171,70 @@ describe("a plugin's own tab (SchmidtDSE/glen#585)", () => {
     });
 });
 
+describe("a subject's tabs in Explore's place (SchmidtDSE/glen#627)", () => {
+    let pane;
+    function build() {
+        document.body.innerHTML = '<aside id="sidebar"><div id="sidebar-header"></div>'
+            + '<div id="sidebar-layers-pane"></div></aside>';
+        pane = document.getElementById('sidebar-layers-pane');
+        panelSection(pane, SECTION.MAP, { title: 'Basemap' });
+        panelSection(pane, SECTION.LAYERS, { title: 'Layers' });
+        const { section } = panelSection(pane, SECTION.SUBJECT, { title: 'Area' });
+        section.hidden = false;
+        return sidebarTabs(document.getElementById('sidebar'));
+    }
+    const tab = name => document.querySelector(`.sidebar-tab[data-tab="${name}"]`);
+    const names = () => [...document.querySelectorAll('.sidebar-tab:not([hidden])')].map(b => b.dataset.tab);
+    const SPLIT = [{ id: 'species', label: 'Species' }, { id: 'region', label: 'Region' }];
+    beforeEach(() => localStorage.clear());
+
+    it('puts a button per tab where Explore was, each showing the Explore view', async () => {
+        const tabs = build();
+        await tick();
+        expect(tabs.splitView('report', SPLIT)).toEqual(['species', 'region']);
+        expect(names()).toEqual(['layers', 'species', 'region', 'chat']);
+        expect(tab('report')).toBeNull();
+        const heard = [];
+        document.addEventListener('glen:sidebar-tab', e => heard.push(e.detail));
+        tab('region').click();
+        expect(tabs.active).toBe('region');
+        expect(pane.dataset.view).toBe('report');
+        expect(pane._glenViews.covered).toBe(false);
+        expect(heard.at(-1)).toEqual({ tab: 'region', view: 'report', chosen: true });
+        expect(tabs.splitView('report', SPLIT)).toEqual([]);   // once only
+    });
+
+    it("follows the subject's tab while the view is on show, and marks it while Chat is", async () => {
+        const tabs = build();
+        await tick();
+        tabs.splitView('report', SPLIT);
+        tabs.setTab('region', { chosen: true });
+        const heard = [];
+        document.addEventListener('glen:sidebar-tab', e => heard.push(e.detail));
+        tabs.followView('report', 'species');
+        expect(tabs.active).toBe('species');
+        expect(heard).toEqual([{ tab: 'species', view: 'report', chosen: false }]);
+        tabs.setTab('chat', { chosen: true });
+        tabs.followView('report', 'region');
+        expect(tabs.active).toBe('chat');
+        pane._glenViews.noteNews('report');
+        expect(tab('region').classList.contains('has-news')).toBe(true);
+        expect(tab('species').classList.contains('has-news')).toBe(false);
+        tabs.setTab('layers', { chosen: true });
+        expect(tabs.active).toBe('layers');
+    });
+
+    it("opens again on the subject tab the visitor last had open", async () => {
+        localStorage.setItem('glen.sidebar.tab', JSON.stringify({ [location.pathname]: 'region' }));
+        const tabs = build();
+        await tick();
+        expect(tabs.active).toBe('chat');   // not known until the report splits Explore
+        tabs.splitView('report', SPLIT);
+        expect(tabs.active).toBe('region');
+        expect(pane.dataset.view).toBe('report');
+    });
+});
+
 describe('loading in a tab', () => {
     beforeEach(() => {
         localStorage.clear();

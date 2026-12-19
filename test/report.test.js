@@ -9,7 +9,7 @@ import {
 } from '../app/report-config.js';
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
-import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes } from '../core/report.js';
+import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes, wireSubjectTabs, reportReady } from '../core/report.js';
 import { boundaryLayers, selectedFilter, boundaryIds, expandFilter, filterUsesTokens, addSubjectBoundary } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
 import { panelSection, SECTION } from '../app/panel-sections.js';
@@ -1301,6 +1301,147 @@ describe('a search kind beside a listed kind, and what shows for each kind (Schm
         expect(bus.active(range)).toBe(false);
         expect(bus.values.range).toBe('model');
         expect(bus.describe().find(c => c.id === 'range')).toMatchObject({ applies: false });
+    });
+});
+
+describe('subject tabs (SchmidtDSE/glen#627)', () => {
+    let pane;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+    });
+    const kinds = [
+        { id: 'species', singular: 'Species', plural: 'Species', search: "SEARCH '%{{QUERY}}%'", lookup: "LOOKUP '{{ID}}'", cells: 'RANGE {{ID}}' },
+        { id: 'country', singular: 'Country', plural: 'Countries', list: 'COUNTRIES', cells: 'COUNTRY {{ID}}' },
+        { id: 'province', singular: 'Province', plural: 'Provinces', list: 'PROVINCES', cells: 'PROVINCE {{ID}}' },
+    ];
+    const tabs = [{ id: 'species', label: 'Species', kinds: ['species'] }, { id: 'region', label: 'Region', kinds: ['country', 'province'], region: true }];
+    const config = {
+        report: { section_menu: true },
+        subject: { region: { id: 'world', name: 'World', cells: 'WORLD' }, tabs, kinds },
+        sections: [
+            { id: 'sp', label: 'Range', when: { kind: 'species' }, queries: { p: 'SP {{CELLS}}' }, cards: [{ type: 'number', query: 'p', field: 'n' }] },
+            { id: 'habitat', label: 'Habitat', when: { kind: 'species' }, queries: { h: 'HAB {{CELLS}}' }, cards: [{ type: 'number', query: 'h', field: 'n' }] },
+            { id: 'area', label: 'Protection', when: { kind: ['region', 'country', 'province'] }, queries: { a: 'AREA {{CELLS}}' }, cards: [{ type: 'number', query: 'a', field: 'n' }] },
+            { id: 'people', label: 'People', when: { kind: ['region', 'country', 'province'] }, queries: { q: 'PEOPLE {{CELLS}}' }, cards: [{ type: 'number', query: 'q', field: 'n' }] },
+        ],
+    };
+    const load = (cfg = config) => loadReport(cfg, { base: 'https://app.test/', fetchText });
+    async function make({ initial = null, params = null } = {}) {
+        const spec = await load();
+        const query = vi.fn(async (sql) => {
+            if (sql === 'COUNTRIES') return [{ id: 'BR', name: 'Brazil' }, { id: 'KE', name: 'Kenya' }];
+            if (sql === 'PROVINCES') return [{ id: 'US-CA', name: 'California' }];
+            if (sql.startsWith('LOOKUP')) return sql.includes('12520') ? [{ id: '12520', name: 'Lynx pardinus' }] : [];
+            return [{ n: 1 }];
+        });
+        const report = new Report({ spec, query, pane, params });
+        const heard = [];
+        report.onTab(t => heard.push(t));
+        await report.start({ initial });
+        return { report, query, heard };
+    }
+    const kindsShown = () => [...pane.querySelectorAll('.report-kind')].filter(b => !b.hidden).map(b => b.dataset.kind);
+    const chips = () => [...pane.querySelectorAll('.report-menu-chips button')].filter(b => !b.hidden).map(b => b.dataset.section);
+    const sent = (query) => query.mock.calls.map(c => c[0]);
+    const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setTimeout(r, 0)); };
+
+    it('checks the tabs: every kind in one, the region in one marked, no sidebar tab\'s id', async () => {
+        const spec = await load();
+        expect(spec.subject.tabs).toEqual([
+            { id: 'species', label: 'Species', kinds: ['species'], region: false },
+            { id: 'region', label: 'Region', kinds: ['country', 'province'], region: true },
+        ]);
+        const bad = (t, extra = {}) => load({ ...config, subject: { ...config.subject, tabs: t, ...extra } });
+        await expect(bad([tabs[0]])).rejects.toThrow('two or more');
+        await expect(bad([tabs[0], { ...tabs[1], kinds: ['country'] }])).rejects.toThrow('"province" are in no subject tab');
+        await expect(bad([tabs[0], { ...tabs[1], kinds: ['country', 'province', 'species'] }])).rejects.toThrow('in two subject tabs');
+        await expect(bad([tabs[0], { ...tabs[1], kinds: ['country', 'province', 'lake'] }])).rejects.toThrow('does not have');
+        await expect(bad([tabs[0], { ...tabs[1], region: false }])).rejects.toThrow('"region": true');
+        await expect(bad([{ ...tabs[0], id: 'chat' }, tabs[1]])).rejects.toThrow('sidebar');
+        await expect(bad(tabs, { region: null })).rejects.toThrow('has none');
+        expect((await load({ ...config, subject: { ...config.subject, tabs: undefined } })).subject.tabs).toBeNull();
+    });
+
+    it("opens on the region's tab with its kinds alone, and runs only its sections", async () => {
+        const { report, query, heard } = await make();
+        await settle();
+        expect(report.tab).toBe('region');
+        expect(heard).toEqual(['region']);
+        expect(kindsShown()).toEqual(['region', 'country', 'province']);
+        expect(chips()).toEqual(['area', 'people']);
+        expect(sent(query)).toEqual(expect.arrayContaining(['AREA WORLD', 'PEOPLE WORLD']));
+        expect(sent(query).some(q => q.startsWith('SP '))).toBe(false);
+    });
+
+    it('a tab with no subject of its own shows its picker alone, runs nothing and leaves the subject', async () => {
+        const { report, query, heard } = await make();
+        await settle();
+        query.mockClear();
+        expect(report.openTab('species')).toBe(true);
+        expect(report.tab).toBe('species');
+        expect(heard.at(-1)).toBe('species');
+        expect(report.current).toMatchObject({ id: 'world' });
+        expect(report.subjectInTab()).toBe(false);
+        expect(kindsShown()).toEqual(['species']);
+        expect(pane.querySelector('.report-kinds').hidden).toBe(true);   // one kind: no row of buttons
+        expect(pane.querySelector('.report-picker-input').hidden).toBe(false);
+        expect(chips()).toEqual([]);
+        expect(pane.querySelector('.report-menu').hidden).toBe(true);
+        expect(pane.querySelector('[data-group=area]').hidden).toBe(true);
+        expect(pane.querySelector('.report-subject').hidden).toBe(true);
+        await settle();
+        expect(sent(query)).toEqual([]);
+        expect(report.openTab('nope')).toBe(false);
+    });
+
+    it("follows a subject to its tab, and brings back each tab's last subject", async () => {
+        const { report, heard } = await make();
+        report.choose('BR', { kind: 'country' });
+        await vi.waitFor(() => expect(report.current?.id).toBe('BR'));
+        expect(report.tab).toBe('region');
+        await report.choose('12520', { kind: 'species' }).promise;
+        expect(report.tab).toBe('species');
+        expect(heard.at(-1)).toBe('species');
+        expect(chips()).toEqual(['sp', 'habitat']);
+        report.openTab('region');
+        expect(report.current).toMatchObject({ id: 'BR', kind: 'country' });
+        expect(report.kind).toBe('country');
+        report.openTab('species');
+        expect(report.current).toMatchObject({ id: '12520', kind: 'species' });
+    });
+
+    it("opens on a linked subject's tab, without running the region's sections", async () => {
+        const { report, query } = await make({ initial: 'species:12520' });
+        expect(report.tab).toBe('species');
+        await vi.waitFor(() => expect(report.current?.id).toBe('12520'));
+        await settle();
+        expect(sent(query).some(q => q.endsWith('WORLD'))).toBe(false);
+        expect(sent(query)).toContain('SP RANGE 12520');
+    });
+
+    it('keeps kind-bound controls to the tab with its own subject', async () => {
+        const bus = new ParamBus([{ id: 'range', label: 'Range', token: 'RANGE', options: ['a', 'b'], when: { kind: 'species' } }]);
+        const { report } = await make({ params: bus });
+        await report.choose('12520', { kind: 'species' }).promise;
+        expect(bus.active(bus.get('range'))).toBe(true);
+        report.openTab('region');
+        expect(bus.active(bus.get('range'))).toBe(false);
+    });
+
+    it('wires the sidebar: the reader\'s tab opens its subject, and the sidebar follows the subject', async () => {
+        const { report } = await make();
+        const calls = [];
+        const fake = { splitView: (v, list) => calls.push(['split', v, list.map(t => t.id)]), followView: (v, t) => calls.push(['follow', v, t]) };
+        const off = wireSubjectTabs(report, fake, document);
+        expect(calls).toEqual([['split', 'report', ['species', 'region']], ['follow', 'report', 'region']]);
+        document.dispatchEvent(new CustomEvent('glen:sidebar-tab', { detail: { tab: 'species', view: 'report', chosen: false } }));
+        expect(report.tab).toBe('region');   // the sidebar restoring a tab does not change the subject
+        document.dispatchEvent(new CustomEvent('glen:sidebar-tab', { detail: { tab: 'species', view: 'report', chosen: true } }));
+        expect(report.tab).toBe('species');
+        expect(calls.at(-1)).toEqual(['follow', 'report', 'species']);
+        expect(reportReady(report)).toBe(false);   // nothing of its own to save
+        off();
     });
 });
 

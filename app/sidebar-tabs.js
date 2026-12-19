@@ -19,6 +19,10 @@
  *
  * An app may rename any tab with `tabs`, as in `"tabs": {"table": "Leaderboard"}`.
  *
+ * A report whose subject has tabs (SchmidtDSE/glen#627) puts one button per
+ * subject tab in Explore's place (`splitView`): each shows the Explore view,
+ * and the one on show follows the report's subject (`followView`).
+ *
  * A plugin may add a tab of its own (`addTab`, as `ctx.addTab` in glen core),
  * such as the SDM tab (SchmidtDSE/glen#585): it goes before Chat, and gets a
  * pane of its own that shows when the tab is open.
@@ -99,6 +103,12 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, open = null } =
     const buttons = {};
     const panes = {};        // plugins' tabs: name → pane
     const news = new Set();  // plugins' tabs that gained something while closed
+    const split = {};        // a view's tabs (splitView): tab name → view
+    const viewTab = {};      // a split view → the tab that shows it now
+    // the view a tab shows, or null for Chat and plugins' tabs
+    const viewOf = (name) => split[name] || (name in VIEWS ? name : null);
+    // the tab that shows a view now: itself, or one of its split tabs
+    const tabFor = (view) => (view in buttons ? view : viewTab[view] || Object.keys(split).find(n => split[n] === view) || view);
     const named = (name, label) => (typeof labels?.[name] === 'string' && labels[name].trim()) || label;
     const makeButton = (name, label) => {
         const b = doc.createElement('button');
@@ -138,23 +148,73 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, open = null } =
         bar,
         setTab(name, { chosen = false } = {}) {
             if (!(name in buttons)) return;
-            if (name in VIEWS && !views.has(name)) name = 'layers';
+            if (viewOf(name) && !views.has(viewOf(name))) name = 'layers';
+            const view = viewOf(name);
             active = name;
             news.delete(name);
+            if (split[name]) viewTab[view] = name;
             if (chosen) {
                 writeTab(win, name);
                 pendingOpen = null;   // the reader's choice wins over the app's
             }
-            if (name in VIEWS) {
+            if (view) {
                 views.setCovered(false);
-                views.setView(name, { chosen });
+                views.setView(view, { chosen });
             } else {
                 views.setCovered(true);
             }
             render();
             // a bar with more tabs than fit scrolls; keep the open one in sight
             buttons[name].scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-            doc.dispatchEvent(new win.CustomEvent(TAB_EVENT, { detail: { tab: name } }));
+            doc.dispatchEvent(new win.CustomEvent(TAB_EVENT, { detail: { tab: name, view, chosen } }));
+        },
+        /**
+         * Put one button per tab in a view's place, each showing that view
+         * (a subject's tabs, SchmidtDSE/glen#627). Names already taken are
+         * left out. A tab the visitor last had open opens again.
+         * @param {string} view - a view of the panel, such as `report`
+         * @param {{id: string, label: string}[]} list
+         * @returns {string[]} the names added
+         */
+        splitView(view, list) {
+            if (!(view in VIEWS) || view === 'layers' || !(view in buttons)) return [];
+            const old = buttons[view];
+            const added = [];
+            for (const t of list || []) {
+                if (!t?.id || t.id in buttons || t.id in VIEWS) continue;
+                old.before(makeButton(t.id, t.label || t.id));
+                split[t.id] = view;
+                added.push(t.id);
+            }
+            if (!added.length) return [];
+            old.remove();
+            delete buttons[view];
+            viewTab[view] = added[0];
+            const stored = readTab(win);
+            if (added.includes(stored)) {
+                tabs.setTab(stored);
+            } else {
+                if (active === view) active = added[0];
+                if (pendingOpen === view) pendingOpen = added[0];
+                render();
+            }
+            return added;
+        },
+        /**
+         * The tab that shows a split view now, such as the subject's tab: on
+         * show at once when the view is, else marked when it gains news.
+         */
+        followView(view, name) {
+            if (split[name] !== view || viewTab[view] === name) return;
+            viewTab[view] = name;
+            if (viewOf(active) === view && !views.covered) {
+                active = name;
+                render();
+                buttons[name].scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+                doc.dispatchEvent(new win.CustomEvent(TAB_EVENT, { detail: { tab: name, view, chosen: false } }));
+            } else {
+                render();
+            }
         },
         /**
          * Add a plugin's tab before Chat, and return its pane to fill; null
@@ -190,7 +250,7 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, open = null } =
             const w = want.trim().toLowerCase();
             const id = Object.keys(buttons).find(n => n === w || buttons[n].textContent.trim().toLowerCase() === w);
             if (!id) return false;
-            if (id in VIEWS && !views.has(id)) pendingOpen = id;
+            if (viewOf(id) && !views.has(viewOf(id))) pendingOpen = id;
             else tabs.setTab(id);
             return true;
         },
@@ -220,8 +280,11 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, open = null } =
     function busy(name) {
         if (name === 'chat') return doc.getElementById('chat-messages')?.getAttribute('aria-busy') === 'true';
         if (name in panes) return Boolean(panes[name].querySelector('[aria-busy="true"]'));
-        return VIEWS[name].some(s => findSection(pane, s)?.querySelector('[aria-busy="true"]'))
-            || Boolean(pane.querySelector(`.panel-pending[data-view="${name}"]`));
+        const view = viewOf(name);
+        // of a split view's tabs, only the one showing it
+        if (!view || tabFor(view) !== name) return false;
+        return VIEWS[view].some(s => findSection(pane, s)?.querySelector('[aria-busy="true"]'))
+            || Boolean(pane.querySelector(`.panel-pending[data-view="${view}"]`));
     }
 
     function render() {
@@ -231,12 +294,16 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, open = null } =
         for (const [name, b] of Object.entries(buttons)) {
             b.setAttribute('aria-selected', String(name === active));
             b.tabIndex = name === active ? 0 : -1;
-            b.classList.toggle('has-news', name in VIEWS ? views.news.has(name) : news.has(name));
+            const view = viewOf(name);
+            b.classList.toggle('has-news', view ? views.news.has(view) && tabFor(view) === name : news.has(name));
             const loading = busy(name);
             b.classList.toggle('is-busy', loading);
             if (loading) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
         }
-        for (const name of Object.keys(VIEWS)) if (buttons[name]) buttons[name].hidden = !views.has(name);
+        for (const [name, b] of Object.entries(buttons)) {
+            const view = viewOf(name);
+            if (view) b.hidden = !views.has(view);
+        }
         // one tab is no choice: no bar
         bar.hidden = Object.values(buttons).filter(b => !b.hidden).length < 2;
     }
@@ -245,8 +312,8 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, open = null } =
     // pane changes view by itself (Report for the app's own settings, Layers
     // when Report empties) the tab follows, unless Chat is open.
     views.subscribe(v => {
-        if (active in VIEWS && active !== v.view) active = v.view;
-        if (pendingOpen && views.has(pendingOpen)) {
+        if (viewOf(active) && viewOf(active) !== v.view) active = tabFor(v.view);
+        if (pendingOpen && views.has(viewOf(pendingOpen))) {
             const id = pendingOpen;
             pendingOpen = null;
             tabs.setTab(id);
@@ -279,7 +346,7 @@ export function sidebarTabs(sidebar, { chat = true, labels = {}, open = null } =
         next.focus();
     });
 
-    if (active in VIEWS) views.setView(active); else views.setCovered(true);
+    if (viewOf(active)) views.setView(viewOf(active)); else views.setCovered(true);
     render();
     // once laid out, the opening tab in sight too
     win?.requestAnimationFrame?.(() => buttons[active]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }));

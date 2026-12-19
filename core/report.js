@@ -40,6 +40,8 @@ import { loadReport, subjectBounds, isShapePick, REGION } from '../app/report-co
 import { Report } from '../app/report.js';
 import { updateLink, linkParams } from '../app/link-state.js';
 import { glenStylesheets } from './boot.js';
+import { sidebarHooks } from '../app/layout-manager.js';
+import { TAB_EVENT } from '../app/sidebar-tabs.js';
 import { loadExportBuilder } from './chat.js';
 
 /** The link key that holds the chosen subject. */
@@ -255,6 +257,7 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
             updateLink({ [SUBJECT_LINK_KEY]: subjectLinkValue(report, row) });
         });
     }
+    if (report.tabs) wireSubjectTabs(report);
     if (ctx.config.table && spec.sections.length) {
         try {
             await startTable(ctx, report, ctx.config.table, pane);
@@ -284,9 +287,37 @@ export function exportOn(config) {
     return Boolean(e && typeof e === 'object' && e.enabled !== false && e.enabled !== 'false');
 }
 
-/** Whether the report has something to export: a chosen subject, or no subject to choose. */
+/** Whether the report has something to export: a chosen subject in the tab on show, or no subject to choose. */
 export function reportReady(report) {
-    return Boolean(report && (report.current || !report.spec.subject));
+    return Boolean(report && (report.current || !report.spec.subject) && report.subjectInTab?.() !== false);
+}
+
+/**
+ * A subject's tabs in the sidebar (SchmidtDSE/glen#627): one button per tab
+ * in Explore's place. A tab the reader opens brings back its subject, and
+ * the sidebar follows the subject's tab (docs/design/v5-subject-tabs.md).
+ * @param {Report} report
+ * @param {Object} [tabs] - the sidebar's tabs (sidebar-tabs.js)
+ * @param {Document} [doc]
+ * @returns {() => void} removes the listeners
+ */
+export function wireSubjectTabs(report, tabs = sidebarHooks.tabs, doc = document) {
+    if (!tabs?.splitView || !report.tabs) return () => {};
+    tabs.splitView('report', report.tabs);
+    const onTab = (e) => {
+        const { tab, chosen } = e.detail || {};
+        // only the reader's own choice changes the subject; the sidebar
+        // restoring a remembered tab, or following the subject, does not
+        if (chosen) report.openTab(tab);
+    };
+    doc.addEventListener(TAB_EVENT, onTab);
+    const follow = () => { if (report.tab) tabs.followView('report', report.tab); };
+    const offTab = report.onTab(follow);
+    follow();
+    return () => {
+        doc.removeEventListener(TAB_EVENT, onTab);
+        offTab();
+    };
 }
 
 /**
@@ -336,6 +367,7 @@ function mountReportExport(ctx, report) {
     const refresh = () => { btn.disabled = !reportReady(report); };
     refresh();
     report.subscribe(refresh);
+    report.onTab?.(refresh);
     btn.addEventListener('click', async () => {
         if (btn.disabled) return;
         btn.disabled = true;
