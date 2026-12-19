@@ -184,6 +184,7 @@ async function loadSubject(s, base, fetchText) {
     }
     const first = kinds[0];
     return {
+        tabs: subjectTabs(s.tabs, kinds, region),
         label: one ? first.singular : (s.label || 'Area'),
         plural: one ? first.plural : (s.plural || s.label || 'Areas'),
         kinds,
@@ -195,6 +196,45 @@ async function loadSubject(s, base, fetchText) {
         default: s.default ?? null,
         hint: s.hint || null,
     };
+}
+
+/** Ids a subject tab cannot take: the sidebar's own tabs (sidebar-tabs.js). */
+const RESERVED_TABS = new Set(['layers', 'report', 'table', 'chat']);
+
+/**
+ * A subject's tabs (SchmidtDSE/glen#627, docs/design/v5-subject-tabs.md):
+ * its kinds grouped into sidebar tabs that take Explore's place, or null.
+ * Every kind is in exactly one tab, and the region, when there is one, in
+ * the tab marked `region: true`.
+ * @returns {{id: string, label: string, kinds: string[], region: boolean}[]|null}
+ */
+function subjectTabs(tabs, kinds, region) {
+    if (tabs == null) return null;
+    if (!Array.isArray(tabs) || tabs.length < 2) throw new Error('subject.tabs needs a list of two or more tabs.');
+    const out = [];
+    const owner = new Map();   // kind id → tab id
+    for (const [i, t] of tabs.entries()) {
+        const id = String(t?.id || '');
+        if (!/^[\w-]+$/.test(id)) throw new Error(`Subject tab ${i + 1} needs an id of letters, digits, - and _.`);
+        if (RESERVED_TABS.has(id)) throw new Error(`Subject tab "${id}" takes the id of one of the sidebar's own tabs; choose another.`);
+        if (out.some(x => x.id === id)) throw new Error(`Two subject tabs have the id "${id}".`);
+        const ids = [].concat(t.kinds || []).map(String);
+        for (const k of ids) {
+            if (!kinds.some(x => x.id === k)) throw new Error(`Subject tab "${id}" names the kind "${k}", which the subject does not have.`);
+            if (owner.has(k)) throw new Error(`The kind "${k}" is in two subject tabs, "${owner.get(k)}" and "${id}".`);
+            owner.set(k, id);
+        }
+        const hasRegion = t.region === true || t.region === 'true';
+        if (!ids.length && !hasRegion) throw new Error(`Subject tab "${id}" has no kinds.`);
+        out.push({ id, label: String(t.label || id), kinds: ids, region: hasRegion });
+    }
+    const lost = kinds.filter(k => !owner.has(k.id)).map(k => k.id);
+    if (lost.length) throw new Error(`The kinds ${lost.map(k => `"${k}"`).join(', ')} are in no subject tab.`);
+    const regionTabs = out.filter(t => t.region);
+    if (regionTabs.length > 1) throw new Error('Only one subject tab may hold the region.');
+    if (region && !regionTabs.length) throw new Error('The subject has a region: mark the tab that holds it with "region": true.');
+    if (!region && regionTabs.length) throw new Error(`Subject tab "${regionTabs[0].id}" holds the region, but the subject has none.`);
+    return out;
 }
 
 /**

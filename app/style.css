@@ -2308,6 +2308,8 @@ body.theme-dark .app-header-logo--dark {
     margin: 6px 0 10px;
 }
 .report-kinds { margin-bottom: 4px; }
+/* a subject tab's picker shows only its own kinds, and no row for one (SchmidtDSE/glen#627) */
+.report-kinds[hidden], .report-kinds .report-kind[hidden] { display: none; }
 .report-picker-label {
     font-size: 12px;
     font-weight: 600;

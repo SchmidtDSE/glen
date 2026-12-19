@@ -820,6 +820,21 @@ A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's 
   "cells": "…{{ID}}…" }
 ```
 
+**Kinds in tabs.** A subject may group its kinds into sidebar tabs that take the Explore tab's place, as a species and a region are two ways into global-30x30 ([#627](https://github.com/SchmidtDSE/glen/issues/627), `docs/design/v5-subject-tabs.md`):
+
+```json
+"subject": {
+    "tabs": [
+        { "id": "species", "label": "Species", "kinds": ["species"] },
+        { "id": "region", "label": "Region", "kinds": ["country", "province", "area"], "region": true }
+    ],
+    "region": { "id": "world", "label": "World", "cells": "…" },
+    "kinds": [ … ]
+}
+```
+
+Every kind is in one tab, and `"region": true` marks the tab that holds the region. A tab's id may not be `layers`, `report`, `table` or `chat`; `sidebar.open` takes it, or its label. There is still one subject: choosing one moves it to its tab, and when a subject tab is on show the sidebar shows that tab, while from View, Table or Chat it only gets a dot. A tab the reader opens brings back the subject last chosen in it, or the region in the region's tab. A tab with neither shows its picker alone, runs none of its sections, and leaves the subject as it was until the reader picks one. In each tab the picker offers only its kinds, and sections, menu chips and controls with a `when` naming a kind show only while the subject is the tab's. The link, `choose_subject` and the export work as with one tab.
+
 **A drawn or uploaded area.** A kind with `"pick": ["draw", "upload"]` (or either one) is an area the reader draws on the map or uploads as a GeoJSON file of polygons or points, or a CSV file of points, and needs no list ([#585](https://github.com/SchmidtDSE/glen/issues/585)). With the kind on show, the picker offers Draw an area and Upload a file, which start the [draw](#plugins) and [uploads](#geojson-upload) plugins; a button whose plugin the app does not load is left out. The polygons are filled with H3 resolution-10 cells once, and the cells listed compacted when that is shorter SQL than the polygons, so each section reads the same cells without filling again. The area is given to queries as `{{SHAPE}}`, SQL with `h0`, `h8` and `h10`, and the kind's `cells` is `{{SHAPE}}` unless it says how to use it, for example joined to the land grid:
 
 ```json

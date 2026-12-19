@@ -66,6 +66,9 @@ export class Report {
         this._filteredLayer = null;
         this.current = null;
         this.kind = null;
+        this.tab = null;              // the subject tab on show, with subject.tabs (SchmidtDSE/glen#627)
+        this._tabSubjects = new Map();   // tab id → the last subject chosen in it
+        this._tabListeners = new Set();
         this.results = new Map();
         this.refResults = new Map();   // `${ref}|${section}/${query}` → a subject reference's rows
         this._listeners = new Set();
@@ -132,7 +135,7 @@ export class Report {
     }
 
     _showMenu() {
-        const offered = this.menuSections().filter(s => this._kindApplies(s));
+        const offered = this.subjectInTab() ? this.menuSections().filter(s => this._kindApplies(s)) : [];
         const ids = new Set(offered.map(s => s.id));
         for (const [id, b] of this.menuButtons || []) {
             b.setAttribute('aria-pressed', String(!this.off.has(id)));
@@ -162,6 +165,87 @@ export class Report {
     /** A kind by its id. */
     kindOf(id) {
         return this.kinds.find(k => k.id === id) || null;
+    }
+
+    // ── Subject tabs (SchmidtDSE/glen#627, docs/design/v5-subject-tabs.md) ──
+
+    /** The subject's tabs, or null for one Explore tab. */
+    get tabs() {
+        return this.spec.subject?.tabs || null;
+    }
+
+    /** The id of the tab that holds a kind (or the region), or null. */
+    tabOf(kind) {
+        const tabs = this.tabs;
+        if (!tabs || kind == null) return null;
+        return (kind === REGION ? tabs.find(t => t.region) : tabs.find(t => t.kinds.includes(String(kind))))?.id || null;
+    }
+
+    /** Whether the subject is one of the tab on show's: always, with no tabs. */
+    subjectInTab() {
+        if (!this.tabs) return true;
+        return Boolean(this.current && this.tabOf(this.current.kind) === this.tab);
+    }
+
+    /** Whether a kind's button belongs in the picker now. */
+    _kindOnShow(kind) {
+        return !this.tabs || this.tabOf(kind) === this.tab;
+    }
+
+    /**
+     * The reader opened a subject tab: bring back its last subject, else the
+     * region for the region's tab, else show its picker alone and leave the
+     * subject as it is until the reader picks one.
+     * @returns {boolean} whether the tab is one of the subject's
+     */
+    openTab(id, { source = 'reader' } = {}) {
+        const tab = this.tabs?.find(t => t.id === id);
+        if (!tab) return false;
+        if (this.tab === id) return true;
+        // the reader has moved on: a choice still being found in the other tab is dropped
+        this._picks++;
+        this._pending = null;
+        if (this.current && this.tabOf(this.current.kind) === id) {
+            this.tab = id;
+            if (this.tabOf(this.kind) !== id) this._selectKind(this.current.kind);
+            this._tabChanged();
+            return true;
+        }
+        const back = this._tabSubjects.get(id) || (tab.region ? regionRow(this.spec.subject.region) : null);
+        this.tab = id;
+        this._selectKind(back ? back.kind : (tab.region ? REGION : tab.kinds[0]));
+        if (back) this._setCurrent(back, source);
+        this._tabChanged();
+        return true;
+    }
+
+    /** onTab(fn) → unsubscribe; fn(tab id) when the subject tab on show changes. */
+    onTab(fn) {
+        this._tabListeners.add(fn);
+        return () => this._tabListeners.delete(fn);
+    }
+
+    /** What shows depends on whether the subject is the tab's: picker, menu, controls, sections. */
+    _tabChanged() {
+        this._syncContext();
+        this._showKind();
+        this._showMenu();
+        this._showSubject();
+        this._rewatchSections();
+        this._runAll();
+        this._renderAll();
+        this._emitTab();
+    }
+
+    _emitTab() {
+        for (const fn of [...this._tabListeners]) {
+            try { fn(this.tab); } catch (err) { console.error('[report] tab listener failed:', err); }
+        }
+    }
+
+    /** Controls with a `when.kind` show only for that kind of subject, and none in a tab with no subject of its own. */
+    _syncContext() {
+        this.params?.setContext?.({ kind: this.current && this.subjectInTab() ? this.current.kind : null });
     }
 
     /** The rows of a kind's list, each with its kind; empty until it loads. */
@@ -261,6 +345,8 @@ export class Report {
      * controls' values, and its `kind` the subject's kind.
      */
     applies(item, { menu = true, subject = true } = {}) {
+        // a subject tab whose subject is the other tab's shows its picker alone
+        if (subject && !this.subjectInTab()) return false;
         if (menu && item?.cards && this.off.has(item.id)) return false;
         const when = item?.when;
         if (!when) return true;
@@ -531,9 +617,19 @@ export class Report {
         const region = regionRow(subj.region);
         if (region) this.current = region;
         const kind = ref?.kind || (region ? REGION : this.kinds[0].id);
+        if (this.tabs) {
+            this.tab = this.tabOf(kind);
+            if (region && this.tab === this.tabOf(REGION)) this._tabSubjects.set(this.tab, region);
+        }
         // The list is asked for first, so it is not queued behind the sections.
         this._selectKind(kind, { notify: false });
         if (region) this._showSubject();
+        if (this.tabs) {
+            this._syncContext();
+            this._showKind();
+            this._showMenu();
+            this._emitTab();
+        }
         this._runAll();
         this._renderAll();
         if (region) this._notify('start');
@@ -944,8 +1040,20 @@ export class Report {
             this._showShapeAttrs();
         }
         this.current = row;
+        if (this.tabs) {
+            // the subject's tab is the one whose kinds hold it (core/report.js follows it in the sidebar)
+            const tab = this.tabOf(row.kind);
+            const moved = tab !== this.tab;
+            this.tab = tab;
+            this._tabSubjects.set(tab, row);
+            if (moved) {
+                if (this.kind !== row.kind && this.tabOf(this.kind) !== tab) this._selectKind(row.kind, { notify: true });
+                this._emitTab();
+            }
+        }
         // controls with a `when.kind` show only for that kind of subject
-        this.params?.setContext?.({ kind: row.kind });
+        this._syncContext();
+        this._showKind();
         this._showMenu();
         this._showSubject();
         this._rewatchSections();
@@ -1221,6 +1329,7 @@ export class Report {
                 if (subj.region) add(REGION, subj.region.name);
                 for (const k of this.kinds) add(k.id, k.label);
                 picker.appendChild(row);
+                this.kindRow = row;
             }
             if (this.kinds.some(k => k.pick.includes('list') || k.pick.includes('search'))) {
                 const id = 'report-picker-input';
@@ -1449,7 +1558,14 @@ export class Report {
     _showKind() {
         const subj = this.spec.subject;
         if (!subj) return;
-        for (const [id, b] of this.kindButtons || []) b.setAttribute('aria-checked', String(id === this.kind));
+        let shownKinds = 0;
+        for (const [id, b] of this.kindButtons || []) {
+            b.setAttribute('aria-checked', String(id === this.kind));
+            b.hidden = !this._kindOnShow(id);
+            if (!b.hidden) shownKinds++;
+        }
+        // a tab of one kind needs no buttons
+        if (this.kindRow) this.kindRow.hidden = shownKinds < 2;
         const k = this.kindOf(this.kind);
         const entry = k ? this.lists.get(k.id) : null;
         this.picker?.setAttribute('aria-busy', String(Boolean((entry && !entry.done) || this._shapeNote)));
@@ -1488,7 +1604,7 @@ export class Report {
     _showSubject() {
         if (this.input && this.current && this.current.kind === this.kind) this.input.value = this.current.name;
         if (this.heading) {
-            this.heading.hidden = !this.current;
+            this.heading.hidden = !this.current || !this.subjectInTab();
             this.heading.textContent = this.current?.name || '';
         }
     }
