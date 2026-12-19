@@ -39,34 +39,101 @@ export function searchApi(collection, url, api) {
     return String(url).replace(/\/collections\/[^/]+\/?$/, '');
 }
 
-function isDate(s) {
-    return /^\d{4}-\d{2}-\d{2}$/.test(s);
-}
+const YEAR = /^\d{4}$/;
+const MONTH = /^\d{4}-\d{2}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const TOKEN = /\{\{(\w+)\}\}/g;
 
 function iso(ms) {
     return new Date(ms).toISOString().slice(0, 10);
 }
 
+/** Whether YYYY-MM-DD is a day of the calendar: Date.parse takes 30 February as 2 March. */
+function realDay(d) {
+    const t = Date.parse(`${d}T00:00:00Z`);
+    return !Number.isNaN(t) && iso(t) === d;
+}
+
+/** The first instant of a year, month, day or RFC 3339 time, ".." as it is, or null. */
+function startOf(v) {
+    if (v === '..') return v;
+    if (YEAR.test(v)) return `${v}-01-01T00:00:00Z`;
+    if (MONTH.test(v)) return realDay(`${v}-01`) ? `${v}-01T00:00:00Z` : null;
+    if (DAY.test(v)) return realDay(v) ? `${v}T00:00:00Z` : null;
+    // RFC 3339, as STAC takes it, has seconds: "12:00Z" is sent as "12:00:00Z"
+    if (STAMP.test(v) && realDay(v.slice(0, 10)) && !Number.isNaN(Date.parse(v))) return v.replace(/T(\d{2}:\d{2})(?=Z|[+-])/, 'T$1:00');
+    return null;
+}
+
+/** The last instant of a year, month, day or RFC 3339 time, ".." as it is, or null. */
+function endOf(v) {
+    if (v === '..') return v;
+    if (YEAR.test(v)) return `${v}-12-31T23:59:59Z`;
+    if (MONTH.test(v)) {
+        if (!realDay(`${v}-01`)) return null;
+        const [y, m] = v.split('-').map(Number);
+        return `${iso(Date.UTC(y, m, 0))}T23:59:59Z`;
+    }
+    if (DAY.test(v)) return realDay(v) ? `${v}T23:59:59Z` : null;
+    return startOf(v);
+}
+
 /**
- * A date window in the RFC 3339 form a STAC API takes. "2018-05-01/2018-05-31"
- * covers both days whole; a single date is the `windowDays` centred on it;
- * an end may be open (".."). Returns null for what it cannot read.
+ * A date window in the RFC 3339 form a STAC API takes. Each end is a year,
+ * a month, a day or an RFC 3339 time, taken whole ("2018-05/2018-06" is
+ * 1 May to 30 June), or open (".."). A year or a month alone is that year or
+ * month; a day or a time alone is the `windowDays` centred on it. Returns null
+ * for what it cannot read, a day the calendar does not have, or a window that
+ * ends before it starts.
  */
 export function dateWindow(datetime, windowDays = IMAGERY_DEFAULTS.window_days) {
-    if (datetime == null || datetime === '') return null;
+    if (datetime == null) return null;
     const s = String(datetime).trim();
-    const end = (v) => (isDate(v) ? `${v}T23:59:59Z` : v);
-    const start = (v) => (isDate(v) ? `${v}T00:00:00Z` : v);
-    const ok = (v) => v === '..' || !Number.isNaN(Date.parse(v));
+    if (!s) return null;
     if (s.includes('/')) {
-        const [a, b] = s.split('/').map(x => x.trim());
-        if (!a || !b || !ok(a) || !ok(b) || (a === '..' && b === '..')) return null;
-        return `${start(a)}/${end(b)}`;
+        const parts = s.split('/').map(x => x.trim());
+        if (parts.length !== 2) return null;
+        const lo = startOf(parts[0]);
+        const hi = endOf(parts[1]);
+        if (!lo || !hi || (lo === '..' && hi === '..')) return null;
+        if (lo !== '..' && hi !== '..' && Date.parse(lo) > Date.parse(hi)) return null;
+        return `${lo}/${hi}`;
     }
-    const t = Date.parse(s);
-    if (Number.isNaN(t)) return null;
+    if (YEAR.test(s) || MONTH.test(s)) {
+        const lo = startOf(s);
+        return lo ? `${lo}/${endOf(s)}` : null;
+    }
+    const at = startOf(s);
+    if (!at || at === '..') return null;
+    const t = Date.parse(at);
     const half = Math.max(0, Number(windowDays) || 0) / 2 * DAY_MS;
-    return `${start(iso(t - half))}/${end(iso(t + half))}`;
+    return `${iso(t - half)}T00:00:00Z/${iso(t + half)}T23:59:59Z`;
+}
+
+/**
+ * A window moved to another year, keeping its season: what a bare year
+ * given to set_time means ("2022" while May–June 2018 is on show is
+ * May–June 2022). The window starts in that year, so a winter from
+ * December runs into the next. With no window, the whole year. 29 February becomes the
+ * 28th in a year without one.
+ */
+export function windowInYear(window, year) {
+    if (!window) return String(year);
+    const [a, b] = window.split('/');
+    const from = a !== '..' ? a : b;
+    const by = Number(year) - Number(from.slice(0, 4));
+    const shift = (v) => {
+        if (v === '..') return v;
+        const out = `${String(Number(v.slice(0, 4)) + by).padStart(4, '0')}${v.slice(4)}`;
+        return realDay(out.slice(0, 10)) ? out : `${out.slice(0, 8)}28${out.slice(10)}`;
+    };
+    return `${shift(a)}/${shift(b)}`;
+}
+
+/** The tokens a date window uses, each once. */
+export function windowTokens(datetime) {
+    return [...new Set([...String(datetime ?? '').matchAll(TOKEN)].map(m => m[1]))];
 }
 
 /** The window as the reader reads it: "1 May – 31 May 2018". */
@@ -231,21 +298,79 @@ export class StacImagery {
         else this.onStatus({});
     }
 
-    /** The controls' values, for `{{tokens}}` in the date window. */
+    /**
+     * The controls' values, for `{{tokens}}` in the date window. When a
+     * control the window uses changes, the window follows the controls
+     * again, even after set_time gave it other dates; a change to any other
+     * control leaves it be.
+     */
     setTokens(tokens) {
         const before = this.window;
-        this.tokens = { ...(tokens || {}) };
+        const next = { ...(tokens || {}) };
+        const used = windowTokens(this.template);
+        // a control the window uses was removed: keep the window on screen
+        const gone = used.some(k => k in this.tokens && !(k in next));
+        const moved = used.some(k => k in next && String(this.tokens[k]) !== String(next[k]));
+        this.tokens = next;
+        if (gone) {
+            if (before) this.datetime = before;
+        } else if (moved) {
+            this.datetime = this.template;
+        }
         if (this.window !== before) this.refresh();
     }
 
+    /** The Settings controls, so a year given to set_time can move the control the window follows. */
+    bindControls(bus) {
+        this.bus = bus || null;
+    }
+
     /**
-     * The agent's set_time: a date (the window centred on it) or a
-     * "start/end" range. `play` and `speed` do not apply.
+     * The control that sets the window's year: one control, of single
+     * picks, whose token is the only one the window uses.
+     */
+    _yearControl() {
+        const used = windowTokens(this.template);
+        if (used.length !== 1 || !this.bus?.params) return null;
+        return this.bus.params.find(p => !p.multiple && p.control !== 'range'
+            && (p.token || String(p.id).toUpperCase()) === used[0]) || null;
+    }
+
+    /**
+     * The agent's set_time: a year (the season now on show, starting in that year),
+     * a month, a day (the window centred on it), or a "start/end" range.
+     * It holds until a control the window uses changes. `play` and `speed`
+     * do not apply.
      */
     setTime({ date } = {}) {
-        if (date) {
-            if (!dateWindow(date, this.s.window_days)) return { success: false, error: `Could not read the date "${date}". Give YYYY-MM-DD, or a range YYYY-MM-DD/YYYY-MM-DD.` };
-            this.datetime = date;
+        const d = date == null ? '' : String(date).trim();
+        if (d === 'controls') {
+            if (!this._followsControls()) return { success: false, error: 'This layer\'s window does not follow a Settings control.' };
+            this.datetime = this.template;
+            this.refresh();
+            return { success: true };
+        }
+        // A year the window's control offers, while the window follows the
+        // controls: move the control, where the reader sees it. After
+        // set_time gave another season, a year keeps that season instead.
+        const following = this._followsControls() && this.datetime === this.template;
+        const control = YEAR.test(d) && following ? this._yearControl() : null;
+        const option = control?.options.map(o => (o && typeof o === 'object' ? o.value : o)).find(v => String(v) === d);
+        if (option !== undefined) {
+            const r = this.bus.set(control.id, option);
+            if (r.success) {
+                // the control may already show this year, and then it sends no change
+                this.datetime = this.template;
+                this.refresh();
+                return { success: true, control: control.id };
+            }
+        }
+        if (d) {
+            const next = YEAR.test(d) ? windowInYear(this.window, d) : d;
+            if (!dateWindow(next, this.s.window_days)) {
+                return { success: false, error: `Could not read the date "${date}". Give a year (YYYY), a month (YYYY-MM), a day (YYYY-MM-DD), or start and end as any of those.` };
+            }
+            this.datetime = next;
             this.refresh();
         }
         return { success: true };
@@ -267,11 +392,21 @@ export class StacImagery {
         return {
             date_window: w ? windowLabel(w) : null,
             datetime: w,
+            // whether the Settings controls set the window now, or set_time did
+            ...(this._followsControls() && { window_set_by: this.datetime === this.template ? 'controls' : 'set_time' }),
             max_cloud: this.s.max_cloud,
             min_zoom: this.s.min_zoom,
             scenes: this.scenes.map(s => ({ id: s.id, date: s.date, cloud_cover: s.cloud })),
+            // the scenes above are the last search's until this one is done
+            ...(this._inflight && { searching: true }),
             ...(this.map.getZoom?.() < this.s.min_zoom && { note: `Imagery is searched from zoom ${this.s.min_zoom}; zoom in to see it.` }),
         };
+    }
+
+    /** Whether the configured window uses tokens the controls now give. */
+    _followsControls() {
+        const used = windowTokens(this.template);
+        return used.length > 0 && used.every(k => k in this.tokens);
     }
 
     _schedule() {
@@ -284,6 +419,7 @@ export class StacImagery {
         if (!this.visible || this.destroyed) return;
         const zoom = this.map.getZoom();
         if (zoom < this.s.min_zoom) {
+            this._cancel();
             this._apply([]);
             this.searched = null;
             this.onStatus({ note: `Zoom in to see imagery (from zoom ${this.s.min_zoom}).` });
@@ -291,15 +427,20 @@ export class StacImagery {
         }
         const window = this.window;
         if (!window) {
+            this._cancel();
             this._apply([]);
+            this.searched = null;
             this.onStatus({ note: 'Choose dates to see imagery.' });
             return;
         }
         const b = this.map.getBounds();
         const view = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
         if (this.searched && this.searched.window === window && contains(this.searched.bbox, view)) return;
+        // a search already under way for this view and window will draw it
+        if (this._inflight && this._inflight.window === window && contains(this._inflight.bbox, view)) return;
         const bbox = searchBbox(view);
         const seq = ++this._seq;
+        this._inflight = { bbox, window };
         this.onStatus({ busy: true });
         try {
             const items = await this._search(bbox, window);
@@ -315,7 +456,15 @@ export class StacImagery {
             if (seq !== this._seq) return;
             console.warn(`[imagery] ${this.layerId}: search failed:`, err);
             this.onStatus({ error: `The imagery search failed: ${err.message}` });
+        } finally {
+            if (seq === this._seq) this._inflight = null;
         }
+    }
+
+    /** Drop the result of a search under way: the view or the window it was for is gone. */
+    _cancel() {
+        this._seq++;
+        this._inflight = null;
     }
 
     async _search(bbox, datetime) {

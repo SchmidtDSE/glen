@@ -630,6 +630,7 @@ export class MapManager {
                 onStatus: (st) => this.setLayerStatus(layerId, st),
             });
             state.imagery = img;
+            if (this._paramBus) img.bindControls(this._paramBus);
             if (this._pendingTokens) img.setTokens(this._pendingTokens);
             img.setVisible(state.visible);
         } catch (err) {
@@ -910,7 +911,7 @@ export class MapManager {
             const date = args.start || args.end ? `${args.start || '..'}/${args.end || '..'}` : args.date;
             const r = img.setTime({ date });
             if (!r.success) return { ...r, ...img.describe() };
-            return { success: true, layer: args.layer_id, displayName: state.displayName, ...img.describe() };
+            return { success: true, layer: args.layer_id, displayName: state.displayName, ...(r.control && { control_set: r.control }), ...img.describe() };
         }
         if (!state.framePlayerReady) {
             const series = [...this.layers]

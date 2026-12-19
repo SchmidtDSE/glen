@@ -74,7 +74,9 @@ export function bindParamFilters(map, bus) {
         // an imagery layer's date window may use the tokens (SchmidtDSE/glen#641);
         // one still loading takes them when it is ready
         map._pendingTokens = tokens;
+        map._paramBus = bus;
         for (const [id, state] of map.layers || []) {
+            state.imagery?.bindControls?.(bus);
             state.imagery?.setTokens?.(tokens);
             if (!state.paramFilters && !state.tokenFilter) continue;
             const parts = [

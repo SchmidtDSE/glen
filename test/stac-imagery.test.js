@@ -1,11 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-    searchApi, dateWindow, windowLabel, searchBody, footprintKey, pickScenes, searchBbox, contains, StacImagery,
+    searchApi, dateWindow, windowInYear, windowTokens, windowLabel, searchBody, footprintKey, pickScenes, searchBbox, contains, StacImagery,
 } from '../app/stac-imagery.js';
 import { PortolanCatalog } from '../core/portolan-catalog.js';
-import { describeLayer } from '../core/map-tools.js';
+import { describeLayer, createCoreMapTools } from '../core/map-tools.js';
 import { MapManager } from '../app/map-manager.js';
 import { bindParamFilters } from '../app/param-filters.js';
+import { ParamBus } from '../app/params.js';
 
 // SchmidtDSE/glen#641: true-colour scenes from a STAC API search.
 
@@ -55,6 +56,44 @@ describe('the search', () => {
         expect(dateWindow(null)).toBeNull();
         expect(windowLabel(dateWindow('2018-05-01/2018-06-15'))).toBe('1 May – 15 Jun 2018');
         expect(windowLabel(dateWindow('2017-12-20/2018-01-10'))).toBe('20 Dec 2017 – 10 Jan 2018');
+    });
+
+    it('takes a year or a month whole, at either end or alone', () => {
+        expect(dateWindow('2022')).toBe('2022-01-01T00:00:00Z/2022-12-31T23:59:59Z');
+        expect(dateWindow('2020-02')).toBe('2020-02-01T00:00:00Z/2020-02-29T23:59:59Z');
+        expect(dateWindow('2018-05/2018-06')).toBe('2018-05-01T00:00:00Z/2018-06-30T23:59:59Z');
+        expect(dateWindow('2017/2019')).toBe('2017-01-01T00:00:00Z/2019-12-31T23:59:59Z');
+        expect(dateWindow('2018-06-01T12:00:00Z/2018-06-02T00:00:00+02:00')).toBe('2018-06-01T12:00:00Z/2018-06-02T00:00:00+02:00');
+        expect(dateWindow('2018-06-01T12:00:00Z', 2)).toBe('2018-05-31T00:00:00Z/2018-06-02T23:59:59Z');
+        // RFC 3339 has seconds: a time without them gains them
+        expect(dateWindow('2018-06-01T12:00Z/2018-06-02')).toBe('2018-06-01T12:00:00Z/2018-06-02T23:59:59Z');
+        expect(dateWindow('2018-06-01T12:00+02:00/..')).toBe('2018-06-01T12:00:00+02:00/..');
+        expect(windowLabel(dateWindow('2022'))).toBe('1 Jan – 31 Dec 2022');
+    });
+
+    it('refuses what a STAC API would refuse: other date forms, days the calendar lacks, a window ending before it starts', () => {
+        expect(dateWindow('May 2018')).toBeNull();
+        expect(dateWindow('2018-02-30')).toBeNull();
+        expect(dateWindow('2018-13')).toBeNull();
+        expect(dateWindow('2018-02-29/2018-03-01')).toBeNull();
+        expect(dateWindow('2018-06-15/2018-05-01')).toBeNull();
+        expect(dateWindow('2018/2018/2019')).toBeNull();
+        expect(dateWindow('  ')).toBeNull();
+        expect(dateWindow('2018-06-01T25:00Z')).toBeNull();
+    });
+
+    it('moves a window to another year, keeping its season', () => {
+        const mayJune = dateWindow('2018-05-01/2018-06-15');
+        expect(windowInYear(mayJune, '2022')).toBe('2022-05-01T00:00:00Z/2022-06-15T23:59:59Z');
+        // a winter that crosses New Year keeps its span, starting in the year asked
+        expect(windowInYear(dateWindow('2017-12-01/2018-02-28'), '2020')).toBe('2020-12-01T00:00:00Z/2021-02-28T23:59:59Z');
+        expect(windowInYear(dateWindow('2020-02-29/2020-03-10'), '2021')).toBe('2021-02-28T00:00:00Z/2021-03-10T23:59:59Z');
+        expect(windowInYear(dateWindow('2018-05-01/..'), '2022')).toBe('2022-05-01T00:00:00Z/..');
+        expect(windowInYear(dateWindow('../2018-05-01'), '2022')).toBe('../2022-05-01T23:59:59Z');
+        expect(windowInYear(null, '2022')).toBe('2022');
+        expect(windowTokens('{{YEAR}}-05-01/{{END}}')).toEqual(['YEAR', 'END']);
+        expect(windowTokens('{{YEAR}}-05-01/{{YEAR}}-06-30')).toEqual(['YEAR']);
+        expect(windowTokens(null)).toEqual([]);
     });
 
     it('asks for the collection over the area in the window, under the cloud limit, clearest first', () => {
@@ -279,6 +318,200 @@ describe('an imagery layer on the map', () => {
         expect(fetch.bodies[0].datetime).toBe('2019-05-01T00:00:00Z/2019-06-15T23:59:59Z');
     });
 
+    it('starts no second search for a view and window a search under way covers', async () => {
+        const map = fakeMap();
+        let answer;
+        const fetch = vi.fn(() => new Promise(r => { answer = r; }));
+        const { img } = imagery(map, fetch);
+        img.setVisible(true);
+        img.refresh();
+        img.refresh();
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(img.describe().searching).toBe(true);
+        answer({ ok: true, status: 200, json: async () => ({ features: pinedale }) });
+        await vi.waitFor(() => expect(img.scenes).toHaveLength(4));
+        // a new window does search while one is under way, and the newer wins
+        fetch.mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ features: [pinedale[0]] }) }));
+        img.setTime({ date: '2018-06-12' });
+        await vi.waitFor(() => expect(img.scenes).toHaveLength(1));
+        expect(img._inflight).toBeNull();
+        expect(img.describe().searching).toBeUndefined();
+    });
+
+    it('drops a search under way when the map zooms out past the minimum zoom', async () => {
+        const map = fakeMap();
+        let answer;
+        const fetch = vi.fn(() => new Promise(r => { answer = r; }));
+        const { img, status } = imagery(map, fetch);
+        img.setVisible(true);
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+        map.setZoom(6);
+        await img.refresh();
+        answer({ ok: true, status: 200, json: async () => ({ features: pinedale }) });
+        await new Promise(r => setTimeout(r, 10));
+        expect(img.scenes).toEqual([]);
+        expect(map.sources.size).toBe(0);
+        expect(status.at(-1)).toEqual({ note: 'Zoom in to see imagery (from zoom 8).' });
+    });
+
+    it('takes a year as the season on show in that year, and a month as that month', async () => {
+        const map = fakeMap();
+        const fetch = fakeApi(pinedale);
+        const { img } = imagery(map, fetch);
+        img.setVisible(true);
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+        expect(img.setTime({ date: '2022' })).toEqual({ success: true });
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+        expect(fetch.bodies[1].datetime).toBe('2022-05-01T00:00:00Z/2022-06-15T23:59:59Z');
+        img.setTime({ date: '2022-07' });
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+        expect(fetch.bodies[2].datetime).toBe('2022-07-01T00:00:00Z/2022-07-31T23:59:59Z');
+        expect(img.setTime({ date: '2018-02-30' })).toMatchObject({ success: false, error: expect.stringContaining('a year (YYYY)') });
+        expect(fetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('follows the controls again when one its window uses changes, after set_time gave it other dates', async () => {
+        const map = fakeMap();
+        const fetch = fakeApi(pinedale);
+        const { img } = imagery(map, fetch, { datetime: '{{YEAR}}-05-01/{{YEAR}}-06-30' });
+        img.setTokens({ YEAR: 2018, OTHER: 'a' });
+        img.setVisible(true);
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+        expect(img.describe().window_set_by).toBe('controls');
+        img.setTime({ date: '2022' });
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+        expect(fetch.bodies[1].datetime).toBe('2022-05-01T00:00:00Z/2022-06-30T23:59:59Z');
+        expect(img.describe().window_set_by).toBe('set_time');
+        await vi.waitFor(() => expect(img.searched.window).toBe('2022-05-01T00:00:00Z/2022-06-30T23:59:59Z'));
+        // another control moves: set_time's dates stay
+        img.setTokens({ YEAR: 2018, OTHER: 'b' });
+        await img.refresh();
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(img.describe().datetime).toBe('2022-05-01T00:00:00Z/2022-06-30T23:59:59Z');
+        // the year moves: the controls take the window back
+        img.setTokens({ YEAR: 2020, OTHER: 'b' });
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+        expect(fetch.bodies[2].datetime).toBe('2020-05-01T00:00:00Z/2020-06-30T23:59:59Z');
+        expect(img.describe().window_set_by).toBe('controls');
+        // a window from config alone says nothing about controls
+        expect(imagery(fakeMap(), fakeApi([])).img.describe().window_set_by).toBeUndefined();
+    });
+
+    describe('with the Settings controls', () => {
+        // the preview's year slider, through the real bus and the real binding
+        const setup = () => {
+            const map = fakeMap();
+            const fetch = fakeApi(pinedale);
+            const { img, status } = imagery(map, fetch, { datetime: '{{YEAR}}-05-01/{{YEAR}}-06-30' });
+            const bus = new ParamBus([
+                { id: 'year', token: 'YEAR', control: 'slider', options: [2017, 2018, 2019, 2020, 2021, 2022], default: 2018 },
+                { id: 'other', options: ['a', 'b'] },
+            ]);
+            const mm = { layers: new Map([['s2', { imagery: img }]]), applyParamFilter: () => {} };
+            bindParamFilters(mm, bus);
+            img.setVisible(true);
+            return { map, fetch, img, status, bus };
+        };
+        const searched = (fetch, n) => fetch.bodies[n - 1].datetime;
+
+        it('moves the year control for a year it offers, so the reader sees it', async () => {
+            const { fetch, img, bus } = setup();
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+            expect(img.setTime({ date: '2022' })).toEqual({ success: true, control: 'year' });
+            expect(bus.values.year).toBe(2022);
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+            expect(searched(fetch, 2)).toBe('2022-05-01T00:00:00Z/2022-06-30T23:59:59Z');
+            expect(img.describe().window_set_by).toBe('controls');
+            // a year it does not offer: the window moves, the control stays
+            expect(img.setTime({ date: '2024' })).toEqual({ success: true });
+            expect(bus.values.year).toBe(2022);
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+            expect(img.describe().window_set_by).toBe('set_time');
+        });
+
+        it('goes back to a year the control already shows, which the bus sends no change for', async () => {
+            const { fetch, img, bus } = setup();
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+            // the first round's case: a year, then the year the control started on
+            expect(img.setTime({ date: '2022' })).toEqual({ success: true, control: 'year' });
+            await vi.waitFor(() => expect(img.searched?.window).toBe('2022-05-01T00:00:00Z/2022-06-30T23:59:59Z'));
+            expect(img.setTime({ date: '2018' })).toEqual({ success: true, control: 'year' });
+            expect(bus.values.year).toBe(2018);
+            await vi.waitFor(() => expect(img.searched?.window).toBe('2018-05-01T00:00:00Z/2018-06-30T23:59:59Z'));
+            // after a month from set_time, "controls" hands back to the year the control shows
+            img.setTime({ date: '2018-06' });
+            await vi.waitFor(() => expect(img.searched?.window).toBe('2018-06-01T00:00:00Z/2018-06-30T23:59:59Z'));
+            expect(img.setTime({ date: 'controls' })).toEqual({ success: true });
+            await vi.waitFor(() => expect(img.searched?.window).toBe('2018-05-01T00:00:00Z/2018-06-30T23:59:59Z'));
+            expect(img.describe().window_set_by).toBe('controls');
+        });
+
+        it('keeps set_time\'s season for a year once set_time has given one, leaving the control', async () => {
+            const { fetch, img, bus } = setup();
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+            img.setTime({ date: '2018-07' });
+            await vi.waitFor(() => expect(img.searched?.window).toBe('2018-07-01T00:00:00Z/2018-07-31T23:59:59Z'));
+            expect(img.setTime({ date: '2022' })).toEqual({ success: true });
+            expect(bus.values.year).toBe(2018);
+            await vi.waitFor(() => expect(img.searched?.window).toBe('2022-07-01T00:00:00Z/2022-07-31T23:59:59Z'));
+        });
+
+        it('draws again when the window comes back after the controls made it unreadable', async () => {
+            const map = fakeMap();
+            const fetch = fakeApi(pinedale);
+            const { img, status } = imagery(map, fetch, { datetime: '{{START}}/{{END}}' });
+            img.setTokens({ START: 2018, END: 2019 });
+            img.setVisible(true);
+            await vi.waitFor(() => expect(img.scenes).toHaveLength(4));
+            img.setTokens({ START: 2020, END: 2019 });
+            expect(status.at(-1)).toEqual({ note: 'Choose dates to see imagery.' });
+            expect(img.scenes).toEqual([]);
+            img.setTokens({ START: 2018, END: 2019 });
+            await vi.waitFor(() => expect(img.scenes).toHaveLength(4));
+            expect(fetch).toHaveBeenCalledTimes(2);
+        });
+
+        it('hands the window back to the controls on date "controls", and refuses it with none', async () => {
+            const { fetch, img } = setup();
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+            img.setTime({ date: '2018-06-10/2018-06-20' });
+            await vi.waitFor(() => expect(img.describe().window_set_by).toBe('set_time'));
+            expect(img.setTime({ date: 'controls' })).toEqual({ success: true });
+            expect(img.describe()).toMatchObject({ window_set_by: 'controls', datetime: '2018-05-01T00:00:00Z/2018-06-30T23:59:59Z' });
+            expect(imagery(fakeMap(), fakeApi([])).img.setTime({ date: 'controls' }).success).toBe(false);
+        });
+
+        it('keeps the window on screen when the control is removed', async () => {
+            const { fetch, img, bus, status } = setup();
+            await vi.waitFor(() => expect(img.scenes).toHaveLength(4));
+            bus.set('year', 2020);
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+            await vi.waitFor(() => expect(img.searched?.window).toBe('2020-05-01T00:00:00Z/2020-06-30T23:59:59Z'));
+            bus.remove('year');
+            expect(img.describe().datetime).toBe('2020-05-01T00:00:00Z/2020-06-30T23:59:59Z');
+            expect(img.describe().window_set_by).toBeUndefined();
+            await img.refresh();
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(img.scenes).toHaveLength(4);
+            expect(status.at(-1).note).not.toMatch(/Choose dates/);
+            // and set_time's dates too
+            img.setTime({ date: '2021' });
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+            expect(searched(fetch, 3)).toBe('2021-05-01T00:00:00Z/2021-06-30T23:59:59Z');
+        });
+
+        it('leaves set_time\'s dates when another control moves', async () => {
+            const { fetch, img, bus } = setup();
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+            img.setTime({ date: '2018-06' });
+            await vi.waitFor(() => expect(img.searched?.window).toBe('2018-06-01T00:00:00Z/2018-06-30T23:59:59Z'));
+            bus.set('other', 'b');
+            expect(img.describe().window_set_by).toBe('set_time');
+            bus.set('year', 2019);
+            await vi.waitFor(() => expect(img.searched?.window).toBe('2019-05-01T00:00:00Z/2019-06-30T23:59:59Z'));
+        });
+    });
+
     it('hides its scenes with the layer, and takes raster paint for all of them', async () => {
         const map = fakeMap();
         const { img } = imagery(map, fakeApi(pinedale));
@@ -317,6 +550,15 @@ describe('an imagery layer from config', () => {
         expect(c.datasets.get('sentinel-2-l2a').title).toBe('Sentinel-2 true colour');
     });
 
+    it('gives the agent set_time, which an app without a timed or imagery layer does not get', async () => {
+        const c = await load({ imagery: { datetime: '2018' } });
+        const names = (cat) => createCoreMapTools({}, cat).map(t => t.name);
+        expect(names(c)).toContain('set_time');
+        const plain = new PortolanCatalog({ fetchJson: async () => ({ ...structuredClone(s2), assets: {} }), pmtilesMetadata: async () => null });
+        await plain.load({ collections: [{ collection_url: COLLECTION_URL }] });
+        expect(names(plain)).not.toContain('set_time');
+    });
+
     it('takes another API, asset, bands and limits', async () => {
         const c = await load({ imagery: { api: 'https://stac.test/v1', collection: 's2', asset: 'rendered', bidx: [3, 2, 1], min_zoom: 10, max_items: 12 } });
         const [cfg] = c.getMapLayerConfigs();
@@ -352,6 +594,9 @@ describe('an imagery layer in MapManager', () => {
         const t = await mm.setTime({ layer_id: 's2', date: '2018-06-12' });
         expect(t).toMatchObject({ success: true, datetime: '2018-05-28T00:00:00Z/2018-06-27T23:59:59Z' });
         expect(await mm.setTime({ layer_id: 's2', start: '2018-07-01', end: '2018-07-31' })).toMatchObject({ datetime: '2018-07-01T00:00:00Z/2018-07-31T23:59:59Z', date_window: '1 Jul – 31 Jul 2018' });
+        expect(await mm.setTime({ layer_id: 's2', start: '2017', end: '2018' })).toMatchObject({ datetime: '2017-01-01T00:00:00Z/2018-12-31T23:59:59Z' });
+        expect(await mm.setTime({ layer_id: 's2', start: '2018-07' })).toMatchObject({ datetime: '2018-07-01T00:00:00Z/..' });
+        expect(await mm.setTime({ layer_id: 's2', date: 'last summer' })).toMatchObject({ success: false });
         expect(mm.getMapState().layers.s2.imagery).toMatchObject({ max_cloud: 20, min_zoom: 8 });
         mm.hideLayer('s2');
         expect([...map.layers.values()].filter(l => l.id.startsWith('layer-imagery-')).every(l => l.layout.visibility === 'none')).toBe(true);
@@ -362,15 +607,19 @@ describe('an imagery layer in MapManager', () => {
         const map = fakeMap();
         const mm = Object.create(MapManager.prototype);
         Object.assign(mm, { map, layers: new Map(), _controlsContainerEl: null, applyParamFilter: () => {} });
-        const bus = { tokens: () => ({ year: 2019 }), subscribe: () => () => {}, params: [], values: {} };
+        const bus = new ParamBus([{ id: 'year', control: 'slider', options: [2018, 2019, 2020], default: 2019 }]);
         bindParamFilters(mm, bus);
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(fakeApi(pinedale));
         mm.registerLayer({
             layerId: 's2', datasetId: 's2', displayName: 'Sentinel-2', type: 'imagery', defaultVisible: true,
-            imagery: { api: API, collection: 'sentinel-2-l2a', settings: { datetime: '{{year}}-06-01/{{year}}-06-30' }, tileUrl: h => h },
+            imagery: { api: API, collection: 'sentinel-2-l2a', settings: { datetime: '{{YEAR}}-06-01/{{YEAR}}-06-30' }, tileUrl: h => h },
         });
         await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
         expect(JSON.parse(fetchSpy.mock.calls[0][1].body).datetime).toBe('2019-06-01T00:00:00Z/2019-06-30T23:59:59Z');
+        mm._visibilityChanged = () => ({});
+        expect(await mm.setTime({ layer_id: 's2', date: '2020' })).toMatchObject({ success: true, control_set: 'year', window_set_by: 'controls' });
+        expect(bus.values.year).toBe(2020);
+        await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
         fetchSpy.mockRestore();
     });
 });
