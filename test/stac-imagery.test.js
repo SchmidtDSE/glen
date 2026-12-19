@@ -3,7 +3,7 @@ import {
     searchApi, dateWindow, windowInYear, windowTokens, windowLabel, searchBody, footprintKey, pickScenes, searchBbox, contains, StacImagery,
 } from '../app/stac-imagery.js';
 import { PortolanCatalog } from '../core/portolan-catalog.js';
-import { describeLayer } from '../core/map-tools.js';
+import { describeLayer, createCoreMapTools } from '../core/map-tools.js';
 import { MapManager } from '../app/map-manager.js';
 import { bindParamFilters } from '../app/param-filters.js';
 import { ParamBus } from '../app/params.js';
@@ -546,6 +546,15 @@ describe('an imagery layer from config', () => {
             datetime: '2018-05-01/2018-06-15', max_cloud: 10, min_zoom: 8, max_scenes: 48, license: 'proprietary',
         });
         expect(c.datasets.get('sentinel-2-l2a').title).toBe('Sentinel-2 true colour');
+    });
+
+    it('gives the agent set_time, which an app without a timed or imagery layer does not get', async () => {
+        const c = await load({ imagery: { datetime: '2018' } });
+        const names = (cat) => createCoreMapTools({}, cat).map(t => t.name);
+        expect(names(c)).toContain('set_time');
+        const plain = new PortolanCatalog({ fetchJson: async () => ({ ...structuredClone(s2), assets: {} }), pmtilesMetadata: async () => null });
+        await plain.load({ collections: [{ collection_url: COLLECTION_URL }] });
+        expect(names(plain)).not.toContain('set_time');
     });
 
     it('takes another API, asset, bands and limits', async () => {
