@@ -26,7 +26,7 @@
 
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen } from './params.js';
-import { resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, lookupId, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
+import { resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, lookupId, layerRow, idFilter, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
 import { shapeAoi, storedAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, filterExpression, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
 import { renderCard, pickRow } from './report-cards.js';
 import { escapeHtml, fmt } from './chart-format.js';
@@ -376,6 +376,11 @@ export class Report {
             ...(this.params?.tokens?.() || {}),
             ...subjectTokens(row, this._cellsFor(row)),
         };
+        // the resolution of the subject's cells, and a layer kind's id filter (SchmidtDSE/glen#648)
+        const k = row && row.kind !== REGION ? this.kindOf(row.kind) : null;
+        const res = row?.kind === REGION ? this.spec.subject?.region?.res : k?.res;
+        if (res != null) out.RES = String(res);
+        if (k?.id_column) out.ID_FILTER = idFilter(row.id, k.id_column);
         // tokens an app builds in code, from the subject and the controls
         for (const [name, fn] of this.ext.tokens) {
             try {
@@ -710,7 +715,7 @@ export class Report {
      * chooses the region.
      * @returns {{row: Object|null, matches: Object[], pending?: boolean}}
      */
-    choose(text, { source = 'reader', kind = null } = {}) {
+    choose(text, { source = 'reader', kind = null, properties = null } = {}) {
         this._picks++;
         const subj = this.spec.subject;
         if (!subj) return { row: null, matches: [] };
@@ -727,6 +732,15 @@ export class Report {
             return { row: region, matches: [region] };
         }
         if (ref.kind && !this.kindOf(ref.kind)) return { row: null, matches: [] };
+        // a layer kind's subject is the feature's id, named from its properties (SchmidtDSE/glen#648)
+        const lk = ref.kind ? this.kindOf(ref.kind) : null;
+        if (lk?.layer && !lk.list && !lk.search) {
+            if (!ref.text) return { row: null, matches: [] };
+            const row = layerRow(lk, ref.text, properties);
+            if (row.kind !== this.kind) this._selectKind(row.kind);
+            this._setCurrent(row, source);
+            return { row, matches: [row] };
+        }
         const kinds = this._listsFor(ref.kind);
         // a kind found by search, or a drawn area, has no list to wait for (SchmidtDSE/glen#628)
         for (const k of kinds) if (isShapePick(k.pick) || !k.list) this._loadList(k.id);
@@ -1596,7 +1610,7 @@ export class Report {
             }
         }
         if (this.hint) {
-            this.hint.textContent = this._shapeNote || (k ? (k.hint || (shape ? shapeHint(k, this.shapeSources) : '') || subj.hint || (k.pick.includes('map') ? `Or click ${article(k.singular)} ${k.singular} on the map.` : '')) : '');
+            this.hint.textContent = this._shapeNote || (k ? (k.hint || (shape ? shapeHint(k, this.shapeSources) : '') || subj.hint || (k.pick.includes('map') ? `${k.pick.includes('list') || k.pick.includes('search') ? 'Or click' : 'Click'} ${article(k.singular)} ${k.singular} on the map.` : '')) : '');
             this.hint.hidden = !this.hint.textContent;
         }
     }

@@ -147,8 +147,11 @@ async function loadSubject(s, base, fetchText) {
         if (!/^[\w-]+$/.test(id) || id === REGION) throw new Error(`Subject kind ${i + 1} needs an id of letters, digits, - and _, other than "${REGION}".`);
         if (kinds.some(x => x.id === id)) throw new Error(`Two subject kinds have the id "${id}".`);
         const singular = k.singular || k.label || 'Subject';
-        const pick = [].concat(k.pick || s.pick || (k.search ? ['search'] : ['list']));
+        // a View layer's features as subjects, chosen by a click (SchmidtDSE/glen#648)
+        const layer = k.layer != null && String(k.layer).trim() ? String(k.layer).trim() : null;
+        const pick = [].concat(k.pick || s.pick || (k.search ? ['search'] : layer ? ['map'] : ['list']));
         const shape = isShapePick(pick);
+        const fromAsset = Boolean(k.cells && typeof k.cells === 'object' && k.cells.asset);
         const kind = {
             id,
             label: k.label || singular,
@@ -161,11 +164,25 @@ async function loadSubject(s, base, fetchText) {
             search: k.search ? await textOf(k.search, base, fetchText) : null,
             lookup: k.lookup ? await textOf(k.lookup, base, fetchText) : null,
             // a drawn or uploaded area's cells are its own unless the kind says how to use them
-            cells: k.cells ? await textOf(k.cells, base, fetchText) : (shape ? '{{SHAPE}}' : null),
+            cells: fromAsset ? null : k.cells ? await textOf(k.cells, base, fetchText) : (shape ? '{{SHAPE}}' : null),
             boundary: k.boundary || null,
             hint: k.hint || null,
+            // the resolution of the subject's cells, as {{RES}}
+            res: resolutionOf(k.res, `Subject kind "${id}"`),
+            layer,
+            id_prop: k.id_prop != null ? String(k.id_prop) : null,
+            area_prop: k.area_prop != null ? String(k.area_prop) : null,
+            // the subject's name from the clicked feature's properties: "Basin {HYBAS_ID}"
+            name: typeof k.name === 'string' && k.name.trim() ? k.name : null,
+            // cells from the layer's collection's hex asset, filtered by the feature's id
+            cells_asset: fromAsset ? { asset: String(k.cells.asset), column: String(k.cells.column || k.id_prop || '') } : null,
         };
-        if (!kind.list && !kind.search && !shape) throw new Error(one ? 'subject needs a list query (id, name and a bounding box).' : `Subject kind "${id}" needs a list query (id, name and a bounding box).`);
+        if (layer && !kind.id_prop) throw new Error(`Subject kind "${id}" names the layer "${layer}" but no id_prop, the feature property that is the subject's id.`);
+        if (layer && !pick.includes('map')) pick.push('map');
+        if (fromAsset && !layer) throw new Error(`Subject kind "${id}" takes its cells from an asset, which needs a layer.`);
+        if (fromAsset && !s.layer_cells) throw new Error(`Subject kind "${id}" takes its cells from an asset: give subject.layer_cells, the query that reads them.`);
+        if (fromAsset && !kind.cells_asset.column) throw new Error(`Subject kind "${id}" takes its cells from an asset: name its id column.`);
+        if (!kind.list && !kind.search && !shape && !layer) throw new Error(one ? 'subject needs a list query (id, name and a bounding box).' : `Subject kind "${id}" needs a list query (id, name and a bounding box).`);
         if (kind.search && !kind.lookup) throw new Error(`Subject kind "${id}" has a search query but no lookup query to find one by {{ID}} (for links and the agent).`);
         if (kind.search && !pick.includes('search')) pick.push('search');
         kinds.push(kind);
@@ -182,10 +199,11 @@ async function loadSubject(s, base, fetchText) {
             cells: await textOf(r.cells, base, fetchText),
             // a click on the map with the region on show chooses in this kind (SchmidtDSE/glen#647)
             map_kind: r.pick?.map != null ? String(r.pick.map) : null,
+            res: resolutionOf(r.res, 'The region'),
         };
         const mk = region.map_kind && kinds.find(k => k.id === region.map_kind);
         if (region.map_kind && !mk) throw new Error(`The region's map pick names the kind "${region.map_kind}", which the subject does not have.`);
-        if (mk && !mk.boundary) throw new Error(`The region's map pick names the kind "${mk.id}", which has no boundary to click.`);
+        if (mk && !mk.boundary && !mk.layer) throw new Error(`The region's map pick names the kind "${mk.id}", which has no boundary to click.`);
     }
     const first = kinds[0];
     return {
@@ -200,7 +218,17 @@ async function loadSubject(s, base, fetchText) {
         boundary: first.boundary,
         default: s.default ?? null,
         hint: s.hint || null,
+        // the cells query of every kind whose cells come from a hex asset (SchmidtDSE/glen#648)
+        layer_cells: s.layer_cells ? await textOf(s.layer_cells, base, fetchText) : null,
     };
+}
+
+/** An H3 resolution, 0 to 15, from config; null when not given. */
+function resolutionOf(v, who) {
+    if (v == null || v === '') return null;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 15) throw new Error(`${who} gives res ${JSON.stringify(v)}; an H3 resolution is a whole number from 0 to 15.`);
+    return n;
 }
 
 /** Ids a subject tab cannot take: the sidebar's own tabs (sidebar-tabs.js). */
@@ -378,6 +406,44 @@ export function subjectTokens(row, cells) {
  */
 export function searchText(text) {
     return String(text ?? '').replace(/[^\p{L}\p{N} .'-]/gu, ' ').trim().replace(/\s+/g, ' ').slice(0, 80).replace(/'/g, "''");
+}
+
+/**
+ * A layer kind's subject from its feature's id and, after a click, the
+ * feature's properties (SchmidtDSE/glen#648). Its name fills the kind's
+ * `name` template ("Basin {HYBAS_ID}"); with a property the feature lacks,
+ * or no feature (a link, the agent), the name is the kind's singular and the id.
+ */
+export function layerRow(kind, id, properties = null) {
+    const sid = String(id);
+    const fallback = `${kind.singular} ${sid}`;
+    let name = fallback;
+    if (kind.name) {
+        let missing = false;
+        const filled = kind.name.replace(/\{(\w+)\}/g, (_, p) => {
+            const v = p === 'id' ? sid : properties?.[p];
+            if (v == null || v === '') { missing = true; return ''; }
+            return String(v);
+        });
+        if (!missing && filled.trim()) name = filled.trim();
+    }
+    return { id: sid, name, kind: kind.id };
+}
+
+/**
+ * `{{ID_FILTER}}` for a layer kind: its id column equal to the subject's id,
+ * typed from the asset's table:columns so Parquet statistics still prune the
+ * scan, and safe for an id from a link (SchmidtDSE/glen#648).
+ * @param {string} id
+ * @param {{column: string, type?: string|null}} col
+ */
+export function idFilter(id, { column, type = null }) {
+    const name = `"${String(column).replace(/"/g, '""')}"`;
+    const lit = `'${String(id).replace(/'/g, "''")}'`;
+    const t = String(type || '').toLowerCase();
+    if (/^(u?int|integer|bigint|smallint|tinyint|hugeint|long|short|byte)/.test(t)) return `${name} = TRY_CAST(${lit} AS BIGINT)`;
+    if (/^(float|double|real|decimal|number|numeric)/.test(t)) return `${name} = TRY_CAST(${lit} AS DOUBLE)`;
+    return `${name} = ${lit}`;
 }
 
 /** A subject's id as `{{ID}}` in a kind's lookup query, quotes doubled. */

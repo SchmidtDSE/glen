@@ -42,6 +42,7 @@ import { updateLink, linkParams } from '../app/link-state.js';
 import { glenStylesheets } from './boot.js';
 import { sidebarHooks } from '../app/layout-manager.js';
 import { TAB_EVENT } from '../app/sidebar-tabs.js';
+import { rewriteHref, DEFAULT_S3_SOURCES } from '../app/stac-details.js';
 import { loadExportBuilder } from './chat.js';
 
 /** The link key that holds the chosen subject. */
@@ -103,6 +104,55 @@ export function pickOutline(features, { rows = [], areaProp = null } = {}) {
         return b ? (b[1][0] - b[0][0]) * (b[1][1] - b[0][1]) : NaN;
     });
     return (byBox || features[0]).id;
+}
+
+/**
+ * A layer kind's outlines, cells and resolution, from the View layer it
+ * names and its collection's hex asset (SchmidtDSE/glen#648). The layer's
+ * tiles are the outlines, drawn by the View layer itself, so the report adds
+ * only the chosen feature's line and the click. With `cells: { asset,
+ * column }`, the subject's cells are `subject.layer_cells` with `{{HEX}}`
+ * (the asset's path) and `{{H3_COLUMN}}` (its native resolution's column)
+ * filled in, and `{{ID_FILTER}}` left for the subject; the resolution is
+ * also `{{RES}}`.
+ * @param {Object} kind - a kind from loadReport, changed in place
+ * @param {Object} catalog - glen core's PortolanCatalog
+ * @param {Object} [opts]
+ * @param {string|null} [opts.layerCells] - subject.layer_cells
+ * @param {Object[]} [opts.s3Sources] - the app's https → s3 path rules
+ * @returns {string|null} what is wrong, or null
+ */
+export function resolveLayerKind(kind, catalog, { layerCells = null, s3Sources = [] } = {}) {
+    const layer = catalog?.layers?.get(kind.layer);
+    if (!layer || layer.kind !== 'vector' || layer.geojson || !layer.url) {
+        return `Subject kind "${kind.id}" names the layer "${kind.layer}", which is not one of the app's PMTiles layers.`;
+    }
+    kind.boundary = {
+        url: layer.url,
+        source_layer: layer.sourceLayer,
+        id_prop: kind.id_prop,
+        outline: false,
+        ...(kind.area_prop && { area_prop: kind.area_prop }),
+        ...(kind.boundary?.style && { style: kind.boundary.style }),
+    };
+    kind.id_column = { column: kind.id_prop, type: layer.fields?.[kind.id_prop] || null };
+    if (!kind.cells_asset) return null;
+    const { asset: key, column } = kind.cells_asset;
+    const dataset = catalog.datasets?.get(layer.datasetId);
+    const asset = dataset?.stac?.assets?.[key];
+    if (!asset?.href) return `Subject kind "${kind.id}": the collection of the layer "${kind.layer}" has no asset "${key}".`;
+    const res = asset['h3:native_resolution'];
+    if (!Number.isInteger(res)) return `Subject kind "${kind.id}": the asset "${key}" gives no h3:native_resolution.`;
+    let href = asset.href;
+    try { href = new URL(asset.href, dataset.url).href; } catch { /* an s3:// href stays as given */ }
+    href = rewriteHref(href, [...(Array.isArray(s3Sources) ? s3Sources : []), ...DEFAULT_S3_SOURCES]);
+    const col = (asset['table:columns'] || []).find(c => c.name === column);
+    kind.cells = String(layerCells || '')
+        .replaceAll('{{HEX}}', href.replace(/'/g, "''"))
+        .replaceAll('{{H3_COLUMN}}', `h${res}`);
+    kind.res ??= res;
+    kind.id_column = { column, type: col?.type || null };
+    return null;
 }
 
 /** Whether a kind's outlines show while `kind` is on show: its own, or the region's map pick. */
@@ -218,6 +268,11 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     // (SchmidtDSE/geo-query#586); asked at the upload, as the SQL plugin may
     // set ctx.uploadTable after the report starts.
     const uploadTable = (text) => (ctx.uploadTable ? ctx.uploadTable(text) : null);
+    for (const k of spec.subject?.kinds || []) {
+        if (!k.layer) continue;
+        const problem = resolveLayerKind(k, ctx.catalog, { layerCells: spec.subject.layer_cells, s3Sources: ctx.config?.s3_sources });
+        if (problem) console.warn(`[report] ${problem}`);
+    }
     const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane, extensions: ctx.reportExtensions || null, uploadTable });
     ctx.report = report;
     // Shows the kind on show's outlines and hides the others' (set below)
@@ -229,6 +284,29 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
         // Each kind's outlines; only the kind on show is drawn and clickable.
         const outlines = new Map();
         const kinds = report.kinds.filter(k => k.boundary);
+        // A layer kind's outlines are its View layer (SchmidtDSE/glen#648): they
+        // choose a subject only while the report is on show, so a click in View
+        // keeps the layer's own popup, and the layer is on while its kind is on
+        // show; the report turns off a layer it turned on when the kind is left.
+        const reportOnShow = () => {
+            const active = sidebarHooks.tabs?.active;
+            return !active || active === 'report' || (report.tabs || []).some(t => t.id === active);
+        };
+        const shownByReport = new Set();
+        const shownNow = (id, kind = report.kind) => outlinesShown(report, id, kind) && (!report.kindOf(id)?.layer || reportOnShow());
+        const syncLayers = (kind = report.kind) => {
+            for (const k of report.kinds) {
+                if (!k.layer || !k.boundary || !ctx.map?.layers) continue;
+                const on = ctx.map.layers.get(k.layer)?.visible === true;
+                if (shownNow(k.id, kind) && !on) {
+                    ctx.map.showLayer?.(k.layer);
+                    shownByReport.add(k.id);
+                } else if (!outlinesShown(report, k.id, kind) && shownByReport.has(k.id)) {
+                    shownByReport.delete(k.id);
+                    if (on) ctx.map.hideLayer?.(k.layer);
+                }
+            }
+        };
         if (kinds.length && ctx.map?.map) {
             ctx.map.ready.then(async () => {
                 const { addSubjectBoundary, expandFilter, filterUsesTokens } = await import('../app/subject-map.js');
@@ -237,17 +315,19 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
                 const followers = [];
                 for (const k of kinds) {
                     const filter = filterOf(k);
-                    const o = addSubjectBoundary(ctx.map.map, k.boundary, {
+                    // a layer kind draws over its View layer's own source
+                    const boundary = k.layer ? { ...k.boundary, source: ctx.map.map.getLayer?.(`layer-${k.layer}`)?.source } : k.boundary;
+                    const o = addSubjectBoundary(ctx.map.map, boundary, {
                         key: k === report.kinds[0] ? null : k.id,
                         filter,
                         // the same path a link and the agent take: a list kind finds the id
                         // in its rows, a search kind asks its lookup query (SchmidtDSE/glen#647)
                         onPick: (features) => {
                             const id = pickOutline(features, { rows: report.rowsOf(k.id), areaProp: k.boundary.area_prop || null });
-                            if (id) report.choose(id, { kind: k.id, source: 'map' });
+                            if (id) report.choose(id, { kind: k.id, source: 'map', properties: features.find(f => f.id === id)?.properties || null });
                         },
                     });
-                    o.show(outlinesShown(report, k.id));
+                    o.show(shownNow(k.id));
                     o.select(report.current?.kind === k.id ? report.current.id : null);
                     outlines.set(k.id, o);
                     if (filterUsesTokens(k.boundary.filter)) followers.push({ k, o, last: JSON.stringify(filter) });
@@ -270,9 +350,11 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
         }
         if (report.shapeKinds.length) wireShapes(ctx, report);
         showOutlines = (kind = report.kind) => {
-            for (const [id, o] of outlines) o.show(outlinesShown(report, id, kind));
+            for (const [id, o] of outlines) o.show(shownNow(id, kind));
+            syncLayers(kind);
         };
         report.onKind(showOutlines);
+        if (report.kinds.some(k => k.layer)) document.addEventListener(TAB_EVENT, () => showOutlines());
         report.subscribe((row, { source }) => {
             for (const [id, o] of outlines) o.select(row?.kind === id ? row.id : null);
             // A click on the map keeps the view; a link that gives one keeps it too.

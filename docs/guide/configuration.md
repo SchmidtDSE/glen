@@ -868,6 +868,31 @@ A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's 
   "cells": "…{{ID}}…" }
 ```
 
+**A kind from a View layer.** A kind may name one of the app's PMTiles layers instead of a list, so its features become subjects chosen by a click, such as HydroBASINS' basins ([#648](https://github.com/SchmidtDSE/glen/issues/648)). Its outlines are the layer itself; the report adds only the chosen feature's line, and turns the layer on while the kind is on show (and off again when the reader leaves the kind, if the report turned it on). A click chooses a feature only while the report's tab is on show, so in View a click keeps the layer's own popup.
+
+```json
+"subject": {
+    "layer_cells": "SELECT DISTINCT h0, {{H3_COLUMN}} AS c FROM read_parquet('{{HEX}}', hive_partitioning = true) WHERE {{ID_FILTER}}",
+    "kinds": [
+        { "id": "basin", "singular": "Basin", "plural": "Basins",
+          "layer": "hydrobasins/unified-pmtiles", "id_prop": "HYBAS_ID", "name": "Basin {HYBAS_ID}",
+          "cells": { "asset": "levels-h6-hex", "column": "HYBAS_ID" } }
+    ]
+}
+```
+
+| Field | Description |
+|---|---|
+| `layer` | The layer's id, as `show_layer` names it. |
+| `id_prop` | The feature property that is the subject's id. |
+| `name` | The subject's name from the clicked feature's properties, `{PROPERTY}` for each. From a link or the agent, with no feature, the name is the kind's singular and the id. |
+| `cells` | SQL as for any kind, or `{ "asset", "column" }`: the layer's collection's hex asset and its id column. Then the cells are `subject.layer_cells`, with `{{HEX}}` the asset's path, `{{H3_COLUMN}}` its native resolution's column (`h6`) and `{{ID_FILTER}}` the id column equal to the subject's id, typed from the asset's `table:columns` and safe for an id from a link. One `layer_cells` serves every such kind, and its columns are whatever the app's sections read. |
+| `area_prop` | As for a `boundary`: of overlapping features under a click, the smallest wins. |
+
+A layer kind may still give `search` and `lookup` queries to be found by name. Its link is `?subject=basin:1060000010`.
+
+**The cells' resolution.** Every subject gives queries `{{RES}}`, the H3 resolution of its cells: a kind's or the region's `res`, or a layer kind's hex asset's `h3:native_resolution`. Sections that join on `h3_cell_to_parent(h8, {{RES}})` then read cells of any resolution up to their own.
+
 **Kinds in tabs.** A subject may group its kinds into sidebar tabs that take the Explore tab's place, as a species and a region are two ways into global-30x30 ([#627](https://github.com/SchmidtDSE/glen/issues/627), `docs/design/v5-subject-tabs.md`):
 
 ```json
