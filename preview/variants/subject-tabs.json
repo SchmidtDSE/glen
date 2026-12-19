@@ -132,6 +132,18 @@
       "collection_id": "inaturalist-ranges",
       "collection_url": "https://s3-west.nrp-nautilus.io/public-inat/stac-collection.json",
       "assets": []
+    },
+    {
+      "collection_id": "hydrobasins",
+      "collection_url": "https://s3-west.nrp-nautilus.io/public-hydrobasins/collection.json",
+      "assets": [
+        {
+          "id": "unified-pmtiles",
+          "display_name": "HydroBASINS level 6",
+          "group": "Watersheds",
+          "visible": false
+        }
+      ]
     }
   ],
   "header": {
@@ -252,6 +264,20 @@
           ]
         },
         "hint": "Search by the name of a province or state, or of its country. First-level divisions from Overture Maps (February 2026)."
+      },
+      {
+        "id": "basin",
+        "label": "Basins",
+        "singular": "Basin",
+        "plural": "Basins",
+        "layer": "hydrobasins/unified-pmtiles",
+        "id_prop": "HYBAS_ID",
+        "name": "Basin {HYBAS_ID}",
+        "cells": {
+          "asset": "levels-h6-hex",
+          "column": "HYBAS_ID"
+        },
+        "area_prop": "SUB_AREA"
       }
     ],
     "region": {
@@ -276,11 +302,13 @@
         "label": "Region",
         "kinds": [
           "country",
-          "province"
+          "province",
+          "basin"
         ],
         "region": true
       }
-    ]
+    ],
+    "layer_cells": "SELECT DISTINCT h0, {{H3_COLUMN}} AS c FROM read_parquet('{{HEX}}', hive_partitioning = true) WHERE {{ID_FILTER}}"
   },
   "report": {
     "section_menu": true,
@@ -735,7 +763,8 @@
         "kind": [
           "region",
           "country",
-          "province"
+          "province",
+          "basin"
         ]
       },
       "blurb": "The area's land, from Overture Maps divisions (February 2026).",

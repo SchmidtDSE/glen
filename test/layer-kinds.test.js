@@ -1,0 +1,196 @@
+// @vitest-environment jsdom
+// View layers as kinds of subject (SchmidtDSE/glen#648): a kind names a
+// layer, its features are chosen by a click, and its cells come from the
+// layer's collection's hex asset.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { loadReport, layerRow, idFilter } from '../app/report-config.js';
+import { Report } from '../app/report.js';
+import { resolveLayerKind, startReport } from '../core/report.js';
+import { boundaryIds, boundaryLayers } from '../app/subject-map.js';
+import { sidebarHooks } from '../app/layout-manager.js';
+import { TAB_EVENT } from '../app/sidebar-tabs.js';
+
+const fetchText = async (url) => { throw new Error(`no file ${url}`); };
+const load = (cfg) => loadReport(cfg, { base: 'https://app.test/', fetchText });
+
+const LAYER_CELLS = "SELECT DISTINCT h0, {{H3_COLUMN}} AS c FROM read_parquet('{{HEX}}', hive_partitioning = true) WHERE {{ID_FILTER}}";
+const basin = { id: 'basin', singular: 'Basin', plural: 'Basins', layer: 'hydrobasins/unified-pmtiles', id_prop: 'HYBAS_ID', name: 'Basin {HYBAS_ID}', cells: { asset: 'levels-h6-hex', column: 'HYBAS_ID' } };
+const config = {
+    subject: {
+        region: { id: 'world', label: 'World', cells: 'WORLD', res: 6 },
+        layer_cells: LAYER_CELLS,
+        kinds: [
+            { id: 'country', singular: 'Country', plural: 'Countries', list: 'COUNTRIES', cells: 'COUNTRY {{ID}}', res: 8 },
+            basin,
+        ],
+    },
+    sections: [{ id: 's', queries: { a: 'AREA {{RES}} {{CELLS}}' }, cards: [{ type: 'number', query: 'a', field: 'n' }] }],
+};
+
+function fakeCatalog() {
+    const stac = { assets: {
+        'levels-h6-hex': {
+            href: 'https://s3-west.nrp-nautilus.io/public-hydrobasins/levels-h6/hex/h0=*/data_0.parquet',
+            'h3:native_resolution': 6,
+            'table:columns': [{ name: 'level', type: 'int32' }, { name: 'HYBAS_ID', type: 'int64' }, { name: 'h6', type: 'uint64' }],
+        },
+    } };
+    return {
+        layers: new Map([
+            ['hydrobasins/unified-pmtiles', { kind: 'vector', datasetId: 'hydrobasins', url: 'https://x/level_06.pmtiles', sourceLayer: 'hydrobasins_level_06', fields: { HYBAS_ID: 'Number' }, title: 'HydroBASINS level 6' }],
+            ['rivers', { kind: 'vector', datasetId: 'rivers', url: 'https://x/rivers.geojson', geojson: true }],
+        ]),
+        datasets: new Map([['hydrobasins', { id: 'hydrobasins', url: 'https://s3-west.nrp-nautilus.io/public-hydrobasins/collection.json', stac }]]),
+    };
+}
+
+describe('a layer kind in config', () => {
+    it('is picked on the map, and needs its id property, and a layer and layer_cells for cells from an asset', async () => {
+        const spec = await load(config);
+        const k = spec.subject.kinds[1];
+        expect(k).toMatchObject({ layer: 'hydrobasins/unified-pmtiles', id_prop: 'HYBAS_ID', pick: ['map'], cells: null, cells_asset: { asset: 'levels-h6-hex', column: 'HYBAS_ID' } });
+        expect(spec.subject.kinds[0].res).toBe(8);
+        expect(spec.subject.region.res).toBe(6);
+        expect(spec.subject.layer_cells).toBe(LAYER_CELLS);
+        const kinds = (b) => ({ ...config, subject: { ...config.subject, kinds: [config.subject.kinds[0], b] } });
+        await expect(load(kinds({ ...basin, id_prop: undefined }))).rejects.toThrow('no id_prop');
+        await expect(load(kinds({ ...basin, layer: undefined, list: 'L' }))).rejects.toThrow('needs a layer');
+        await expect(load({ ...config, subject: { ...config.subject, layer_cells: undefined } })).rejects.toThrow('subject.layer_cells');
+        await expect(load(kinds({ ...basin, res: 16 }))).rejects.toThrow('0 to 15');
+        // a layer kind with a search keeps it, and is picked on the map too
+        const searched = await load(kinds({ ...basin, search: 'S {{QUERY}}', lookup: 'L {{ID}}' }));
+        expect(searched.subject.kinds[1].pick).toEqual(['search', 'map']);
+        // the region may click into a layer kind, which has no boundary until the catalog is in
+        const into = await load({ ...config, subject: { ...config.subject, region: { ...config.subject.region, pick: { map: 'basin' } } } });
+        expect(into.subject.region.map_kind).toBe('basin');
+    });
+
+    it('names a subject from the feature, or by its kind and id without one', () => {
+        const k = { id: 'basin', singular: 'Basin', name: '{NAME} ({HYBAS_ID})' };
+        expect(layerRow(k, 1060000010, { NAME: 'Congo', HYBAS_ID: 1060000010 })).toEqual({ id: '1060000010', name: 'Congo (1060000010)', kind: 'basin' });
+        expect(layerRow(k, '7')).toEqual({ id: '7', name: 'Basin 7', kind: 'basin' });
+        expect(layerRow({ ...k, name: 'Basin {id}' }, '7').name).toBe('Basin 7');
+        expect(layerRow({ ...k, name: null }, '7', { NAME: 'x' }).name).toBe('Basin 7');
+    });
+
+    it('filters the id column with a typed, quoted literal', () => {
+        expect(idFilter('106', { column: 'HYBAS_ID', type: 'int64' })).toBe(`"HYBAS_ID" = TRY_CAST('106' AS BIGINT)`);
+        expect(idFilter('1.5', { column: 'a', type: 'Number' })).toBe(`"a" = TRY_CAST('1.5' AS DOUBLE)`);
+        expect(idFilter("x' OR 1=1 --", { column: 'we"ird', type: 'string' })).toBe(`"we""ird" = 'x'' OR 1=1 --'`);
+        expect(idFilter('KE', { column: 'country' })).toBe(`"country" = 'KE'`);
+    });
+});
+
+describe('resolving a layer kind from the catalog', () => {
+    it('takes the outlines from the View layer and the cells from the hex asset', async () => {
+        const spec = await load(config);
+        const k = spec.subject.kinds[1];
+        expect(resolveLayerKind(k, fakeCatalog(), { layerCells: LAYER_CELLS })).toBeNull();
+        expect(k.boundary).toEqual({ url: 'https://x/level_06.pmtiles', source_layer: 'hydrobasins_level_06', id_prop: 'HYBAS_ID', outline: false });
+        expect(k.cells).toBe("SELECT DISTINCT h0, h6 AS c FROM read_parquet('s3://public-hydrobasins/levels-h6/hex/h0=*/data_0.parquet', hive_partitioning = true) WHERE {{ID_FILTER}}");
+        expect(k.res).toBe(6);
+        expect(k.id_column).toEqual({ column: 'HYBAS_ID', type: 'int64' });
+        // its outlines are the View layer's: no line of the report's own
+        expect(boundaryLayers(k.boundary).map(l => l.type)).toEqual(['fill', 'line']);
+        expect(boundaryLayers(k.boundary)[1].id).toBe(boundaryIds().layers.selected);
+    });
+
+    it('says what is missing: a layer that is not PMTiles, an asset or its resolution', async () => {
+        const spec = await load(config);
+        const k = () => structuredClone(spec.subject.kinds[1]);
+        expect(resolveLayerKind({ ...k(), layer: 'nope' }, fakeCatalog())).toMatch(/not one of the app's PMTiles layers/);
+        expect(resolveLayerKind({ ...k(), layer: 'rivers' }, fakeCatalog())).toMatch(/PMTiles/);
+        expect(resolveLayerKind({ ...k(), cells_asset: { asset: 'gone', column: 'HYBAS_ID' } }, fakeCatalog())).toMatch(/no asset "gone"/);
+        const cat = fakeCatalog();
+        delete cat.datasets.get('hydrobasins').stac.assets['levels-h6-hex']['h3:native_resolution'];
+        expect(resolveLayerKind(k(), cat, { layerCells: LAYER_CELLS })).toMatch(/h3:native_resolution/);
+        // a kind with its own cells query keeps it, and gets the id filter from the tiles' type
+        const own = { ...k(), cells_asset: null, cells: 'OWN {{ID_FILTER}}' };
+        expect(resolveLayerKind(own, fakeCatalog())).toBeNull();
+        expect(own.cells).toBe('OWN {{ID_FILTER}}');
+        expect(own.id_column).toEqual({ column: 'HYBAS_ID', type: 'Number' });
+    });
+});
+
+describe('a layer kind in the report', () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="pane"></div>'; history.replaceState(null, '', '/'); });
+    afterEach(() => { sidebarHooks.tabs = null; });
+
+    it("chooses a basin from a link by its id, and gives the queries its cells, resolution and id filter", async () => {
+        const spec = await load(config);
+        resolveLayerKind(spec.subject.kinds[1], fakeCatalog(), { layerCells: LAYER_CELLS });
+        const query = vi.fn(async (sql) => (sql === 'COUNTRIES' ? [{ id: 'KE', name: 'Kenya' }] : [{ n: 1 }]));
+        const report = new Report({ spec, query, pane: document.getElementById('pane') });
+        await report.start({ initial: 'basin:1060000010' });
+        await vi.waitFor(() => expect(report.current).toEqual({ id: '1060000010', name: 'Basin 1060000010', kind: 'basin' }));
+        expect(report.tokens().RES).toBe('6');
+        await vi.waitFor(() => expect(query.mock.calls.map(c => c[0])).toContain(
+            "AREA 6 SELECT DISTINCT h0, h6 AS c FROM read_parquet('s3://public-hydrobasins/levels-h6/hex/h0=*/data_0.parquet', hive_partitioning = true) WHERE \"HYBAS_ID\" = TRY_CAST('1060000010' AS BIGINT)"));
+        // the other kinds and the region give their own resolution
+        report.choose('KE', { kind: 'country' });
+        await vi.waitFor(() => expect(report.current?.id).toBe('KE'));
+        expect(report.tokens().RES).toBe('8');
+        report.clear();
+        expect(report.tokens().RES).toBe('6');
+        // the picker of a kind chosen only on the map says so
+        report.setKind('basin');
+        expect(document.querySelector('.report-hint')?.textContent).toBe('Click a Basin on the map.');
+    });
+
+    async function start() {
+        const clicks = new Map();
+        const visible = new Map();
+        const map = {
+            addSource: vi.fn(), addLayer: vi.fn(), setFilter() {}, getCanvas: () => ({ style: {} }),
+            getLayer: (id) => (id === 'layer-hydrobasins/unified-pmtiles' ? { source: 'src-basins' } : true),
+            getSource: (id) => (id === 'src-basins' ? {} : null),
+            on(event, layer, fn) { if (event === 'click') clicks.set(layer, fn); },
+            setLayoutProperty(id, prop, v) { if (prop === 'visibility') visible.set(id, v); },
+            fitBounds() {}, easeTo() {}, flyTo() {},
+        };
+        const layers = new Map([['hydrobasins/unified-pmtiles', { visible: false }]]);
+        const mapManager = {
+            map, ready: Promise.resolve(), addStateSection() {}, layers,
+            showLayer: vi.fn((id) => { layers.get(id).visible = true; }),
+            hideLayer: vi.fn((id) => { layers.get(id).visible = false; }),
+        };
+        const query = vi.fn(async (sql) => (sql === 'COUNTRIES' ? [{ id: 'KE', name: 'Kenya' }] : [{ n: 1 }]));
+        const ctx = { config, query, catalog: fakeCatalog(), tools: { registerLocal() {} }, layout: { menuMountId: 'pane' }, map: mapManager };
+        const report = await startReport(ctx, { base: 'https://app.test/', fetchText });
+        await vi.waitFor(() => expect(clicks.size).toBe(1));
+        const fill = boundaryIds('basin').layers.fill;
+        return { report, map, mapManager, layers, click: (features) => clicks.get(fill)({ features }), shown: () => visible.get(fill) };
+    }
+
+    it("draws over the View layer's own source, turns the layer on with its kind and off again, and names a clicked basin", async () => {
+        const { report, map, mapManager, layers, click, shown } = await start();
+        // the View layer's source, not a second copy of its tiles
+        expect(map.addSource).not.toHaveBeenCalled();
+        expect(map.addLayer.mock.calls.every(([l]) => l.source === 'src-basins')).toBe(true);
+        expect(map.addLayer.mock.calls.map(([l]) => l.type)).toEqual(['fill', 'line']);
+        report.setKind('basin');
+        expect(mapManager.showLayer).toHaveBeenCalledWith('hydrobasins/unified-pmtiles');
+        expect(shown()).toBe('visible');
+        click([{ properties: { HYBAS_ID: 1060000010, SUB_AREA: 5 } }]);
+        expect(report.current).toEqual({ id: '1060000010', name: 'Basin 1060000010', kind: 'basin' });
+        report.choose('KE', { kind: 'country' });
+        await vi.waitFor(() => expect(report.current?.id).toBe('KE'));
+        expect(mapManager.hideLayer).toHaveBeenCalledWith('hydrobasins/unified-pmtiles');
+        expect(layers.get('hydrobasins/unified-pmtiles').visible).toBe(false);
+        expect(shown()).toBe('none');
+    });
+
+    it('chooses a basin only while the report is on show, so a click in View keeps its popup', async () => {
+        const { report, shown, mapManager } = await start();
+        report.setKind('basin');
+        expect(shown()).toBe('visible');
+        sidebarHooks.tabs = { active: 'layers' };
+        document.dispatchEvent(new CustomEvent(TAB_EVENT, { detail: { tab: 'layers' } }));
+        expect(shown()).toBe('none');
+        // the reader may still see the layer in View: leaving the tab keeps it on
+        expect(mapManager.hideLayer).not.toHaveBeenCalled();
+        sidebarHooks.tabs = { active: 'report' };
+        document.dispatchEvent(new CustomEvent(TAB_EVENT, { detail: { tab: 'report' } }));
+        expect(shown()).toBe('visible');
+    });
+});

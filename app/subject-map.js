@@ -10,6 +10,10 @@
  *   area_prop     optional property holding a feature's area: of overlapping
  *                 outlines under a click, the smallest is chosen (SchmidtDSE/glen#647)
  *   style         { line, line_opacity, selected, selected_width } colours and widths
+ *   source        optional id of a source already on the map with these tiles
+ *                 (a View layer's), used instead of adding another
+ *   outline       false draws no outlines, only the chosen one, for tiles a
+ *                 View layer already draws (SchmidtDSE/glen#648)
  *   filter        a MapLibre filter keeping some of the tile's features; it may
  *                 use the report's tokens, as ["<=", ["get", "dist_max_km"], "{{WIDTH}}"],
  *                 and follows them (SchmidtDSE/glen#600)
@@ -36,8 +40,8 @@ export function boundaryIds(key = null) {
 const DEFAULT_STYLE = { line: '#7cc4f0', line_opacity: 0.5, selected: '#ff8a3d', selected_width: 1.6 };
 
 /** The layers that draw a boundary, for MapLibre's addLayer. */
-export function boundaryLayers(boundary, key = null, filter = boundary.filter) {
-    const { source, layers: ids } = boundaryIds(key);
+export function boundaryLayers(boundary, key = null, filter = boundary.filter, source = boundaryIds(key).source) {
+    const { layers: ids } = boundaryIds(key);
     const st = { ...DEFAULT_STYLE, ...(boundary.style || {}) };
     const base = { source, 'source-layer': boundary.source_layer };
     const none = ['==', ['to-string', ['get', boundary.id_prop]], ''];
@@ -48,7 +52,7 @@ export function boundaryLayers(boundary, key = null, filter = boundary.filter) {
     return [
         // Clicks land on the fill, which is all but invisible.
         { id: ids.fill, type: 'fill', ...base, ...(keep && { filter: keep }), paint: { 'fill-color': st.line, 'fill-opacity': 0.01 } },
-        { id: ids.line, type: 'line', ...base, ...(keep && { filter: keep }), paint: { 'line-color': st.line, 'line-opacity': st.line_opacity, 'line-width': 0.8 } },
+        ...(boundary.outline === false ? [] : [{ id: ids.line, type: 'line', ...base, ...(keep && { filter: keep }), paint: { 'line-color': st.line, 'line-opacity': st.line_opacity, 'line-width': 0.8 } }]),
         { id: ids.selected, type: 'line', ...base, filter: all(none), paint: { 'line-color': st.selected, 'line-width': st.selected_width } },
     ];
 }
@@ -72,10 +76,14 @@ export function selectedFilter(boundary, id, filter = boundary.filter) {
  * @returns {{select: (id: string|null) => void, show: (on: boolean) => void, setFilter: (filter: Array|null) => void}}
  */
 export function addSubjectBoundary(map, boundary, { onPick, key = null, filter = boundary.filter } = {}) {
-    const { source, layers: ids } = boundaryIds(key);
-    const url = String(boundary.url);
-    map.addSource(source, { type: 'vector', url: url.startsWith('pmtiles://') ? url : `pmtiles://${url}` });
-    for (const layer of boundaryLayers(boundary, key, filter)) map.addLayer(layer);
+    let { source, layers: ids } = boundaryIds(key);
+    if (boundary.source && map.getSource?.(boundary.source)) {
+        source = boundary.source;
+    } else {
+        const url = String(boundary.url);
+        map.addSource(source, { type: 'vector', url: url.startsWith('pmtiles://') ? url : `pmtiles://${url}` });
+    }
+    for (const layer of boundaryLayers(boundary, key, filter, source)) map.addLayer(layer);
     let keep = filter || null;
     let chosen = null;
 
@@ -87,7 +95,7 @@ export function addSubjectBoundary(map, boundary, { onPick, key = null, filter =
                 const v = f.properties?.[boundary.id_prop];
                 if (v == null || seen.has(String(v))) continue;
                 seen.add(String(v));
-                found.push({ id: String(v), properties: f.properties });
+                found.push({ id: String(v), properties: f.properties || {} });
             }
             if (found.length) onPick(found);
         });
