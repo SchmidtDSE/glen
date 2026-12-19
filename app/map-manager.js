@@ -2732,9 +2732,14 @@ export class MapManager {
         const firstVersioned = tg.members
             .map(id => this.layers.get(id))
             .find(st => st?.versions?.length > 1);
+        // With no member of several versions, each member is one option
+        // (one collection per scenario or year, SchmidtDSE/glen#643): the row
+        // starts on the dropdown's first, so it draws one member, not all.
         tg.label = firstVersioned
             ? firstVersioned.versions[firstVersioned.activeVersionIndex].label
-            : null;
+            : (labels.length > 1 ? labels[0] : null);
+        tg.oneMemberPerLabel = labels.length > 1 && labels.every(l => tg.members
+            .filter(id => this.layers.get(id)?.versions?.some(v => v.label === l)).length === 1);
         if (labels.length > 1) {
             const select = document.createElement('select');
             select.className = 'version-select';
@@ -2770,20 +2775,28 @@ export class MapManager {
      * Union of a toggle group's version labels, in member order: each label a
      * later member adds is placed right after its predecessor in that member's
      * own list, so a member with a year the first one lacks slots in where it
-     * belongs rather than at the end.
+     * belongs rather than at the end. Labels before a member's first known one
+     * go just before it; a member with no known label adds its labels at the
+     * end, so members of one version each keep config order (SchmidtDSE/glen#643).
      */
     _toggleGroupLabels(tg) {
         const merged = [];
         for (const id of tg.members) {
             const versions = this.layers.get(id)?.versions;
             if (!versions) continue;
-            let insertAt = 0;
+            let insertAt = null;
+            const leading = [];
             for (const v of versions) {
-                const at = merged.indexOf(v.label);
-                if (at >= 0) { insertAt = at + 1; continue; }
+                if (merged.includes(v.label)) {
+                    if (insertAt === null && leading.length) merged.splice(merged.indexOf(v.label), 0, ...leading);
+                    insertAt = merged.indexOf(v.label) + 1;
+                    continue;
+                }
+                if (insertAt === null) { leading.push(v.label); continue; }
                 merged.splice(insertAt, 0, v.label);
                 insertAt++;
             }
+            if (insertAt === null) merged.push(...leading);
         }
         return merged;
     }
@@ -2847,7 +2860,7 @@ export class MapManager {
             }
         }
         this._syncToggleGroupRow(tg);
-        return { success: true, toggle_group: name, version: label, unavailable };
+        return { success: true, toggle_group: name, version: label, unavailable: tg.oneMemberPerLabel ? [] : unavailable };
     }
 
     /** Refresh a toggle-group row's checkbox and note from member state. */
@@ -2865,10 +2878,13 @@ export class MapManager {
             tg.checkbox.indeterminate = anyOn && !allOn;
         }
         if (tg.note) {
-            tg.note.textContent = missing.length
-                ? `${tg.label} not available for: ${missing.map(st => st.displayName).join(', ')}`
+            // Where each member is one option, the others are the other
+            // options, not gaps in the map (SchmidtDSE/glen#643)
+            const gaps = tg.oneMemberPerLabel ? [] : missing;
+            tg.note.textContent = gaps.length
+                ? `${tg.label} not available for: ${gaps.map(st => st.displayName).join(', ')}`
                 : '';
-            tg.note.hidden = missing.length === 0;
+            tg.note.hidden = gaps.length === 0;
         }
     }
 
