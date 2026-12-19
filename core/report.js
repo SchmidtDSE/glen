@@ -74,18 +74,40 @@ export function hasReportConfig(config) {
 }
 
 /**
- * Of the subjects under a click, the one with the smallest box: where
- * outlines overlap, the reader most likely means the small one inside.
+ * Of the outlines under a click, the one the reader most likely means: where
+ * outlines overlap, the small one inside (SchmidtDSE/glen#647). The tiles'
+ * own area decides when the boundary names it (`area_prop`); otherwise the
+ * listed subjects' boxes; otherwise the outline drawn on top, which MapLibre
+ * gives first. Tile geometry cannot decide: a large outline is clipped at the
+ * tile's edge and can look small.
+ * @param {{id: string, properties?: Object}[]} features - the outlines under the click, top first
+ * @param {Object} [opts]
+ * @param {Object[]} [opts.rows] - the kind's listed subjects, with their boxes
+ * @param {string|null} [opts.areaProp] - the tiles' area property
+ * @returns {string|null} the chosen outline's id
  */
-export function smallestSubject(subjects, ids) {
-    let best = null, area = Infinity;
-    for (const id of ids) {
-        const row = subjects.find(r => r.id === String(id));
-        const b = subjectBounds(row);
-        const a = b ? (b[1][0] - b[0][0]) * (b[1][1] - b[0][1]) : Infinity;
-        if (row && (best === null || a < area)) { best = row; area = a; }
-    }
-    return best;
+export function pickOutline(features, { rows = [], areaProp = null } = {}) {
+    if (!features?.length) return null;
+    const smallest = (measure) => {
+        let best = null, least = Infinity;
+        for (const f of features) {
+            const a = measure(f);
+            if (Number.isFinite(a) && a < least) { best = f; least = a; }
+        }
+        return best;
+    };
+    const byArea = areaProp && smallest(f => (f.properties?.[areaProp] == null ? NaN : Number(f.properties[areaProp])));
+    if (byArea) return byArea.id;
+    const byBox = smallest(f => {
+        const b = subjectBounds(rows.find(r => r.id === String(f.id)));
+        return b ? (b[1][0] - b[0][0]) * (b[1][1] - b[0][1]) : NaN;
+    });
+    return (byBox || features[0]).id;
+}
+
+/** Whether a kind's outlines show while `kind` is on show: its own, or the region's map pick. */
+export function outlinesShown(report, kind, shown = report.kind) {
+    return shown === kind || (shown === REGION && report.spec.subject?.region?.map_kind === kind);
 }
 
 /** The link's value for a subject: none for the region, `kind:id` among several kinds. */
@@ -218,12 +240,14 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
                     const o = addSubjectBoundary(ctx.map.map, k.boundary, {
                         key: k === report.kinds[0] ? null : k.id,
                         filter,
-                        onPick: (ids) => {
-                            const row = smallestSubject(report.rowsOf(k.id), ids);
-                            if (row) report.choose(row.id, { kind: k.id, source: 'map' });
+                        // the same path a link and the agent take: a list kind finds the id
+                        // in its rows, a search kind asks its lookup query (SchmidtDSE/glen#647)
+                        onPick: (features) => {
+                            const id = pickOutline(features, { rows: report.rowsOf(k.id), areaProp: k.boundary.area_prop || null });
+                            if (id) report.choose(id, { kind: k.id, source: 'map' });
                         },
                     });
-                    o.show(report.kind === k.id);
+                    o.show(outlinesShown(report, k.id));
                     o.select(report.current?.kind === k.id ? report.current.id : null);
                     outlines.set(k.id, o);
                     if (filterUsesTokens(k.boundary.filter)) followers.push({ k, o, last: JSON.stringify(filter) });
@@ -246,7 +270,7 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
         }
         if (report.shapeKinds.length) wireShapes(ctx, report);
         showOutlines = (kind = report.kind) => {
-            for (const [id, o] of outlines) o.show(id === kind);
+            for (const [id, o] of outlines) o.show(outlinesShown(report, id, kind));
         };
         report.onKind(showOutlines);
         report.subscribe((row, { source }) => {

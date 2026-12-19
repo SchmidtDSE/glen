@@ -7,6 +7,8 @@
  *   url           PMTiles archive of the subjects' polygons
  *   source_layer  its layer
  *   id_prop       the property holding the subject's id (the list's `id`)
+ *   area_prop     optional property holding a feature's area: of overlapping
+ *                 outlines under a click, the smallest is chosen (SchmidtDSE/glen#647)
  *   style         { line, line_opacity, selected, selected_width } colours and widths
  *   filter        a MapLibre filter keeping some of the tile's features; it may
  *                 use the report's tokens, as ["<=", ["get", "dist_max_km"], "{{WIDTH}}"],
@@ -58,12 +60,13 @@ export function selectedFilter(boundary, id, filter = boundary.filter) {
 }
 
 /**
- * Draw the subjects' outlines and call `onPick(ids)` with the ids of every
- * outline under a click, since outlines may overlap.
+ * Draw the subjects' outlines and call `onPick(features)` with every outline
+ * under a click, top first, as `{ id, properties }`, since outlines may
+ * overlap.
  * @param {Object} map - a MapLibre map, loaded
  * @param {Object} boundary - subject.boundary
  * @param {Object} opts
- * @param {(ids: string[]) => void} [opts.onPick]
+ * @param {(features: {id: string, properties: Object}[]) => void} [opts.onPick]
  * @param {string|null} [opts.key] - the kind, for a subject with several (boundaryIds)
  * @param {Array|null} [opts.filter] - the boundary's filter with its tokens put in (expandFilter)
  * @returns {{select: (id: string|null) => void, show: (on: boolean) => void, setFilter: (filter: Array|null) => void}}
@@ -78,7 +81,14 @@ export function addSubjectBoundary(map, boundary, { onPick, key = null, filter =
 
     if (onPick) {
         map.on('click', ids.fill, (e) => {
-            const found = [...new Set((e.features || []).map(f => f.properties?.[boundary.id_prop]).filter(v => v != null).map(String))];
+            const found = [];
+            const seen = new Set();
+            for (const f of e.features || []) {
+                const v = f.properties?.[boundary.id_prop];
+                if (v == null || seen.has(String(v))) continue;
+                seen.add(String(v));
+                found.push({ id: String(v), properties: f.properties });
+            }
             if (found.length) onPick(found);
         });
         map.on('mouseenter', ids.fill, () => { map.getCanvas().style.cursor = 'pointer'; });

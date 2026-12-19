@@ -180,7 +180,12 @@ async function loadSubject(s, base, fetchText) {
             name: String(r.label || r.name || 'All'),
             kind_label: r.kind_label || null,
             cells: await textOf(r.cells, base, fetchText),
+            // a click on the map with the region on show chooses in this kind (SchmidtDSE/glen#647)
+            map_kind: r.pick?.map != null ? String(r.pick.map) : null,
         };
+        const mk = region.map_kind && kinds.find(k => k.id === region.map_kind);
+        if (region.map_kind && !mk) throw new Error(`The region's map pick names the kind "${region.map_kind}", which the subject does not have.`);
+        if (mk && !mk.boundary) throw new Error(`The region's map pick names the kind "${mk.id}", which has no boundary to click.`);
     }
     const first = kinds[0];
     return {
@@ -234,6 +239,7 @@ function subjectTabs(tabs, kinds, region) {
     if (regionTabs.length > 1) throw new Error('Only one subject tab may hold the region.');
     if (region && !regionTabs.length) throw new Error('The subject has a region: mark the tab that holds it with "region": true.');
     if (!region && regionTabs.length) throw new Error(`Subject tab "${regionTabs[0].id}" holds the region, but the subject has none.`);
+    if (region?.map_kind && !regionTabs[0].kinds.includes(region.map_kind)) throw new Error(`The region's map pick names the kind "${region.map_kind}", which is not in the region's tab "${regionTabs[0].id}".`);
     return out;
 }
 
