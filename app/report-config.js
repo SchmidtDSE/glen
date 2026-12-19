@@ -58,7 +58,34 @@ export async function loadReport(config, { base, fetchText }) {
     }
     const references = await loadReferences(config.references, subject, base, fetchText);
     const report = config.report && typeof config.report === 'object' ? { ...config.report } : null;
+    for (const sec of sections) {
+        checkWhen(sec.when, subject, `Section "${sec.id}"`);
+        sec.cards.forEach((c, i) => {
+            checkWhen(c.when, subject, `Card ${i + 1} in section "${sec.id}"`);
+            for (const [j, ser] of (Array.isArray(c.series) ? c.series : []).entries()) checkWhen(ser?.when, subject, `Series ${j + 1} of card ${i + 1} in section "${sec.id}"`);
+        });
+    }
+    for (const r of references) checkWhen(r.when, subject, `Reference "${r.id}"`);
     return { tokens, subject, sections, references, report };
+}
+
+/**
+ * Check a `when`'s `tab` and `not` (SchmidtDSE/glen#648): a tab must be one
+ * of the subject's tabs, and `not` a `when` of its own.
+ */
+export function checkWhen(when, subject, who) {
+    if (!when || typeof when !== 'object') return;
+    if (when.tab !== undefined) {
+        const tabs = subject?.tabs;
+        if (!tabs) throw new Error(`${who} names the tab ${JSON.stringify(when.tab)} in its "when", but the subject has no tabs.`);
+        for (const t of [].concat(when.tab).map(String)) {
+            if (!tabs.some(x => x.id === t)) throw new Error(`${who} names the tab "${t}" in its "when", which is not one of the subject's tabs (${tabs.map(x => `"${x.id}"`).join(', ')}).`);
+        }
+    }
+    if (when.not !== undefined) {
+        if (!when.not || typeof when.not !== 'object' || Array.isArray(when.not)) throw new Error(`${who} has a "not" in its "when" that is not an object of what to leave out.`);
+        checkWhen(when.not, subject, who);
+    }
 }
 
 /**
