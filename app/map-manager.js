@@ -281,6 +281,12 @@ export class MapManager {
             return;
         }
 
+        // ── Imagery from a STAC search: scenes managed by StacImagery (SchmidtDSE/glen#641) ──
+        if (config.imagery) {
+            this._registerImageryLayer(config);
+            return;
+        }
+
         // ── Versioned layer: register N underlying MapLibre layers, one logical entry ──
         if (config.versions && config.versions.length > 0) {
             const versionStates = config.versions.map((v, i) => {
@@ -581,6 +587,57 @@ export class MapManager {
     }
 
     /**
+     * Register an imagery layer (SchmidtDSE/glen#641): one row in the panel,
+     * and a StacImagery that searches the view and keeps a raster source per
+     * scene beneath this layer's anchor, an empty background layer holding
+     * its place in the draw order.
+     */
+    async _registerImageryLayer(config) {
+        const { layerId, datasetId, group, groupCollapsed, sidebar, displayName, defaultVisible, imagery } = config;
+        const anchorId = `layer-${layerId}`;
+        if (!this.map.getLayer?.(anchorId)) {
+            this.map.addLayer({ id: anchorId, type: 'background', layout: { visibility: 'none' }, paint: { 'background-opacity': 0 } });
+        }
+        const state = {
+            layerId,
+            mapLayerId: anchorId,
+            outlineLayerId: null,
+            sourceId: null,
+            datasetId,
+            group: group || null,
+            groupCollapsed: groupCollapsed || false,
+            sidebar: sidebar !== false,
+            toggleGroup: config.toggleGroup || null,
+            displayName,
+            type: 'imagery',
+            sourceLayer: null,
+            visible: defaultVisible || false,
+            filter: null,
+            columns: [],
+            defaultPaint: { ...(config.paint || {}) },
+            tooltipFields: null,
+            imagery: null,   // filled in below
+        };
+        this.layers.set(layerId, state);
+        try {
+            const { StacImagery } = await import('./stac-imagery.js');
+            const img = new StacImagery(this.map, {
+                layerId, anchorId,
+                api: imagery.api,
+                collection: imagery.collection,
+                tileUrl: imagery.tileUrl,
+                settings: { ...imagery.settings, opacity: config.paint?.['raster-opacity'] ?? 1 },
+                onStatus: (st) => this.setLayerStatus(layerId, st),
+            });
+            state.imagery = img;
+            if (this._pendingTokens) img.setTokens(this._pendingTokens);
+            img.setVisible(state.visible);
+        } catch (err) {
+            console.error(`[Map] Failed to set up imagery for ${layerId}:`, err);
+        }
+    }
+
+    /**
      * Attach a reactive-parameter control (e.g. a temporal slider, #147) to an
      * existing layer. The control owns its own DOM panel + (optional) autoplay
      * loop and, on each change, calls back through _applyControlAction to
@@ -842,9 +899,22 @@ export class MapManager {
             if (!r.success) return { ...r, ...anim.describe() };
             return { success: true, layer: args.layer_id, displayName: state.displayName, ...anim.describe() };
         }
+        // Imagery from a STAC search: the date window it searches (SchmidtDSE/glen#641).
+        if (state.type === 'imagery') {
+            const img = state.imagery;
+            if (!img) return { success: false, error: `"${args.layer_id}" is still loading.` };
+            if (!state.visible) {
+                this.showLayer(args.layer_id);
+                this.syncCheckbox?.(args.layer_id);
+            }
+            const date = args.start || args.end ? `${args.start || '..'}/${args.end || '..'}` : args.date;
+            const r = img.setTime({ date });
+            if (!r.success) return { ...r, ...img.describe() };
+            return { success: true, layer: args.layer_id, displayName: state.displayName, ...img.describe() };
+        }
         if (!state.framePlayerReady) {
             const series = [...this.layers]
-                .filter(([, s]) => s.framePlayerReady || s.type === 'animation').map(([id]) => id);
+                .filter(([, s]) => s.framePlayerReady || s.type === 'animation' || s.type === 'imagery').map(([id]) => id);
             return { success: false, error: `"${args.layer_id}" is not a time series. Time-series layers: ${series.join(', ') || 'none'}.` };
         }
         const ready = await state.framePlayerReady;
@@ -970,6 +1040,10 @@ export class MapManager {
             if (state.animation) state.animation.setVisible(true);
             return this._visibilityChanged(layerId, true);
         }
+        if (state.type === 'imagery') {
+            state.imagery?.setVisible(true);
+            return this._visibilityChanged(layerId, true);
+        }
         if (state.framePlayer) {
             // Its frames draw in place of the base layer, which shows only
             // until the first frame has loaded.
@@ -997,6 +1071,10 @@ export class MapManager {
         state.visible = false;
         if (state.type === 'animation') {
             if (state.animation) state.animation.setVisible(false);
+            return this._visibilityChanged(layerId, false);
+        }
+        if (state.type === 'imagery') {
+            state.imagery?.setVisible(false);
             return this._visibilityChanged(layerId, false);
         }
         this.map.setLayoutProperty(state.mapLayerId, 'visibility', 'none');
@@ -1528,17 +1606,18 @@ export class MapManager {
     }
 
     /**
-     * Mark a layer's row as updating, or show why its last update failed.
+     * Mark a layer's row as updating, show why its last update failed, or
+     * give a note (an imagery layer's scenes, SchmidtDSE/glen#641).
      * @param {string} layerId
-     * @param {{busy?: boolean, error?: string|null}} status
+     * @param {{busy?: boolean, error?: string|null, note?: string|null}} status
      */
-    setLayerStatus(layerId, { busy = false, error = null } = {}) {
+    setLayerStatus(layerId, { busy = false, error = null, note: plain = null } = {}) {
         const row = this._layerRow(layerId);
         if (!row) return;
         row.classList.toggle('layer-item--busy', !!busy);
         row.setAttribute('aria-busy', busy ? 'true' : 'false');
         let note = row.querySelector(':scope > .layer-status');
-        const text = busy ? 'Updating…' : (error || '');
+        const text = busy ? 'Updating…' : (error || plain || '');
         if (!text) { note?.remove(); return; }
         if (!note) {
             note = row.ownerDocument.createElement('div');
@@ -1969,6 +2048,12 @@ export class MapManager {
             };
         }
 
+        if (state.type === 'imagery') {
+            const applied = state.imagery?.setPaint(paintProps) || [];
+            if (!applied.length) return { success: false, layer: layerId, error: 'An imagery layer takes raster paint only, such as {"raster-opacity": 0.6}.' };
+            return { success: true, layer: layerId, displayName: state.displayName, applied };
+        }
+
         // Hex layers carry a single dynamic value column (e.g. "species_richness").
         // The agent often emits a data-driven expression against a guessed
         // property name — typically ["get","count"] — which resolves to null on
@@ -2201,6 +2286,8 @@ export class MapManager {
                 // An animated trajectory layer: the date on screen, the range
                 // it plays and whether it is playing.
                 ...(state.animation && { animation: state.animation.describe() }),
+                // Imagery from a STAC search: its date window and the scenes on show.
+                ...(state.imagery && { imagery: state.imagery.describe() }),
             };
         }
         const out = { success: true, layers };
@@ -2292,7 +2379,7 @@ export class MapManager {
             const logical = subToLogical.get(styleLayers[i].id);
             if (!logical) continue;
             const state = this.layers.get(logical);
-            if (state && state.visible && state.type !== 'animation') {
+            if (state && state.visible && state.type !== 'animation' && state.type !== 'imagery') {
                 topVisibleId = logical;
                 break;
             }
@@ -2344,7 +2431,7 @@ export class MapManager {
     _cycleBtnShouldBeDisabled() {
         let count = 0;
         for (const state of this.layers.values()) {
-            if (state.visible && state.type !== 'animation') count++;
+            if (state.visible && state.type !== 'animation' && state.type !== 'imagery') count++;
             if (count >= 2) return false;
         }
         return true;

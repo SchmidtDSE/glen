@@ -71,7 +71,11 @@ export function paramFilterExpr(entries, params, values) {
 export function bindParamFilters(map, bus) {
     const apply = () => {
         const tokens = bus.tokens?.() || {};
+        // an imagery layer's date window may use the tokens (SchmidtDSE/glen#641);
+        // one still loading takes them when it is ready
+        map._pendingTokens = tokens;
         for (const [id, state] of map.layers || []) {
+            state.imagery?.setTokens?.(tokens);
             if (!state.paramFilters && !state.tokenFilter) continue;
             const parts = [
                 state.paramFilters ? paramFilterExpr(state.paramFilters, bus.params, bus.values) : null,

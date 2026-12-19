@@ -31,6 +31,7 @@ import {
 } from './portolan.js';
 import { findCollections } from '../app/catalog-tree.js';
 import { cogTileUrl, normalizeLegendClasses, MAX_TILE_URL } from '../app/cog-tiles.js';
+import { searchApi, IMAGERY_DEFAULTS } from '../app/stac-imagery.js';
 import { legendFromPaint } from '../app/legend-helpers.js';
 import { resolveFrameSource } from '../app/raster-frames.js';
 
@@ -273,6 +274,9 @@ export class PortolanCatalog {
 
         if (Array.isArray(spec.items)) await this._addItems(dataset, collection, url, spec, usableStyles);
 
+        // Scenes found by a STAC API search as the view moves (SchmidtDSE/glen#641).
+        if (spec.imagery) this._addImagery(dataset, collection, url, spec);
+
         if (spec.control?.bind === 'frame' && spec.control.frames === 'items') {
             const seriesId = vectors.length + rasters.length > 0 || Array.isArray(spec.items) ? `${id}/series` : id;
             await this._addSeries(dataset, collection, url, spec, seriesId);
@@ -284,6 +288,41 @@ export class PortolanCatalog {
         }
         this.datasets.set(id, dataset);
         return dataset;
+    }
+
+    /**
+     * Register an imagery layer: a collection served by a STAC API, its
+     * scenes searched for the view and a date window and drawn as true
+     * colour (SchmidtDSE/glen#641). The entry's `imagery` block gives the
+     * asset, dates, cloud limit, minimum zoom and how many scenes at once.
+     */
+    _addImagery(dataset, collection, url, spec) {
+        const im = typeof spec.imagery === 'object' && spec.imagery ? spec.imagery : {};
+        const layerId = dataset.layerIds.length || im.id ? `${dataset.id}/${im.id || 'imagery'}` : dataset.id;
+        if (this._taken(layerId)) return;
+        const settings = Object.fromEntries(Object.entries({
+            asset: im.asset, datetime: im.datetime, max_cloud: im.max_cloud, min_zoom: im.min_zoom,
+            max_items: im.max_items, search_limit: im.search_limit, window_days: im.window_days,
+        }).filter(([, v]) => v !== undefined));
+        const bidx = Array.isArray(im.bidx) && im.bidx.length === 3 ? im.bidx : [1, 2, 3];
+        const s = layerSettings(spec, {});
+        this._claimLayerId(layerId, dataset);
+        this.layers.set(layerId, {
+            layerId,
+            datasetId: dataset.id,
+            kind: 'imagery',
+            title: im.display_name || spec.display_name || dataset.title,
+            visible: s.visible === true,
+            opacity: s.opacity ?? 1,
+            ...panelFields(dataset, s),
+            imagery: {
+                api: searchApi(collection, url, im.api),
+                collection: im.collection || collection.id,
+                settings,
+                bidx,
+            },
+        });
+        dataset.layerIds.push(layerId);
     }
 
     /**
@@ -610,6 +649,19 @@ export class PortolanCatalog {
                     sidebar: l.sidebar !== false,
                     toggleGroup: l.toggleGroup || null,
                 };
+                if (l.kind === 'imagery') {
+                    const { api, collection, settings, bidx } = l.imagery;
+                    configs.push({
+                        ...base,
+                        type: 'imagery',
+                        paint: { 'raster-opacity': l.opacity },
+                        imagery: {
+                            api, collection, settings,
+                            tileUrl: (href) => titilerTileUrl(this.titilerUrl, href, { rgb: bidx }),
+                        },
+                    });
+                    continue;
+                }
                 if (l.kind === 'vector') {
                     configs.push({
                         ...base,
@@ -751,7 +803,9 @@ export class PortolanCatalog {
             for (const layerId of ds.layerIds) {
                 const l = this.layers.get(layerId);
                 const notes = [
-                    l.kind === 'vector' ? `vector ${(l.geometryType || '').toLowerCase()}`.trim() : 'raster',
+                    l.kind === 'vector' ? `vector ${(l.geometryType || '').toLowerCase()}`.trim()
+                        : l.kind === 'imagery' ? `true-colour imagery, searched by date from zoom ${l.imagery.settings.min_zoom ?? IMAGERY_DEFAULTS.min_zoom}`
+                            : 'raster',
                     l.series ? `time series of ${l.series.frames.length} dates from ${l.series.first} to ${l.series.last}` : l.date,
                     l.band?.bidx ? `band ${l.band.bidx}` : null,
                     l.visible ? 'on at start' : null,

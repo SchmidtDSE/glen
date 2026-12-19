@@ -537,6 +537,8 @@ Use it when the user asks for a date ("show SST anomaly on 1 March"), a period (
 - play: true to start playback, false to stop.
 - speed: a trajectory layer's playback speed, as a multiple of its normal speed (1, 2, 4).
 
+An imagery layer (true-colour scenes found by a search) takes date, or start and end: a date searches the window centred on it, and start and end search that window; get_map_state's \`imagery\` block lists the scenes on show, with their dates and cloud cover. Its scenes are searched only from its minimum zoom.
+
 A trajectory layer takes only date, play and speed. When its \`animation\` block has \`cycle: "year"\`, it plays every year's tracks on one seasonal clock, and a date is a day of the year (MM-DD); give "05-01" to show 1 May.
 
 The layer is shown if it is hidden. The result gives the date on screen and the range now playing; report those rather than the dates you asked for, since a date snaps to the nearest available frame.`,

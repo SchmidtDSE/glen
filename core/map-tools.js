@@ -130,6 +130,7 @@ export function layerExtent(catalog, layerId) {
 export function applyPublishedStyle(mapManager, catalog, layerId, name) {
     const l = catalog.layers.get(layerId);
     if (!l) return { success: false, error: `Unknown layer: ${layerId}` };
+    if (l.kind === 'imagery') return { success: false, error: `${layerId} is true-colour imagery; it has no published styles. set_style takes its raster paint, such as raster-opacity.` };
     if (l.kind !== 'vector') return { success: false, error: `${layerId} is a raster; use set_raster_colormap.` };
     const s = l.styles.get(name);
     if (!s) {
@@ -155,6 +156,7 @@ export function applyPublishedStyle(mapManager, catalog, layerId, name) {
 export function setRasterColormap(mapManager, catalog, layerId, { colormap, rescale } = {}) {
     const l = catalog.layers.get(layerId);
     if (!l) return { success: false, error: `Unknown layer: ${layerId}` };
+    if (l.kind === 'imagery') return { success: false, error: `${layerId} is true-colour imagery; it has no colour map.` };
     if (l.kind !== 'raster') return { success: false, error: `${layerId} is a vector layer; use set_style or apply_style.` };
     if (l.band?.classes) return { success: false, error: `${layerId} is categorical; its colours come from the publisher's class list.` };
     if (l.band?.rgb) return { success: false, error: `${layerId} is a true-colour image of red, green and blue bands; it has no colour map.` };
@@ -210,6 +212,22 @@ export function describeLayer(catalog, l) {
         base.starting_version = l.versions[l.defaultVersionIndex]?.label ?? null;
     }
     if (l.toggleGroup) base.toggle_group = l.toggleGroup;
+    if (l.kind === 'imagery') {
+        // Its date window and scenes now on show come from get_map_state.
+        const st = l.imagery.settings;
+        return {
+            ...base,
+            kind: 'imagery',
+            true_colour: true,
+            stac_api: l.imagery.api,
+            stac_collection: l.imagery.collection,
+            asset: st.asset ?? 'visual',
+            datetime: st.datetime ?? null,
+            max_cloud: st.max_cloud ?? 20,
+            min_zoom: st.min_zoom ?? 8,
+            max_scenes: st.max_items ?? 48,
+        };
+    }
     if (l.kind === 'raster') {
         return {
             ...base,

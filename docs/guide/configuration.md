@@ -451,6 +451,39 @@ The slider composes with the layer's configured `default_filter` (applied as `["
 }
 ```
 
+## Imagery from a STAC search
+
+An imagery layer draws true-colour satellite scenes for any place and date, found by searching a STAC API as the reader moves the map, with nothing imported into a catalog ([#641](https://github.com/SchmidtDSE/glen/issues/641)). Point `collection_url` at the API's collection and add an `imagery` block:
+
+```json
+{
+  "collection_url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a",
+  "display_name": "Sentinel-2 true colour",
+  "group": "Imagery",
+  "visible": true,
+  "imagery": { "datetime": "2018-05-01/2018-06-15", "max_cloud": 10 }
+}
+```
+
+When the map settles, glen searches the API for the collection's scenes over the view (padded, so a small pan needs no new search) in the date window, under the cloud limit, sorted by `eo:cloud_cover`. It keeps one scene of a place a day, draws the clearest scene of every place before the second-clearest of any, and draws each scene's asset through TiTiler in three bands as a raster bounded to the scene's footprint, the clearest on top. The scenes' black edges are transparent where the COG declares them nodata, as Sentinel-2's TCI files do. The layer's row says how many scenes it shows, or why it shows none.
+
+| Key | Default | |
+|---|---|---|
+| `datetime` | none | The window: `"2018-05-01/2018-06-15"`, a date (the `window_days` centred on it), or an open end (`"2018-05-01/.."`). It may use the Settings controls' tokens, such as `"{{year}}-05-01/{{year}}-06-15"`. Without one, the layer waits for dates. |
+| `max_cloud` | `20` | Scenes under this cloud cover (`eo:cloud_cover`, percent). `null` for any. |
+| `min_zoom` | `8` | Scenes are searched and drawn only from this zoom; below it the row says to zoom in. |
+| `max_items` | `48` | Scenes drawn at once. |
+| `asset` | `"visual"` | The item asset to draw, a three-band 8-bit COG. |
+| `bidx` | `[1, 2, 3]` | Its red, green and blue bands. |
+| `window_days` | `30` | The window around a single date. |
+| `search_limit` | `100` | Items asked of the API per search. |
+| `api` | the collection's `root` link | The STAC API to search. |
+| `collection` | the collection's `id` | The collection's id in that API. |
+
+The agent moves the window with `set_time` (a date, or `start` and `end`), and `get_map_state` lists the scenes on show with their dates and cloud cover. `set_style` takes the layer's raster paint, such as `raster-opacity`.
+
+Element84's [Earth Search](https://earth-search.aws.element84.com/v1) serves Sentinel-2 L2A from 2015 at 10 m with a `visual` asset, readable with no login, and allows a browser to search it. An API whose assets need a signed URL, or whose files are in requester-pays buckets, does not work this way.
+
 ## Raster time series
 
 A raster asset whose data is published as one COG per date can step through those dates ([#421](https://github.com/SchmidtDSE/glen/issues/421)). Give it a `control` with `"bind": "frame"`. The layer then shows a player in the side panel's **Settings**, with play and pause, back and forward, a slider over the dates, and the date on screen. The colormap, `rescale`, `unscale` and legend are the layer's own and do not change between frames.
