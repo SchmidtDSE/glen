@@ -220,6 +220,7 @@ export function describeLayer(catalog, l) {
             ...(l.band?.rgb
                 ? { true_colour: true }
                 : { colormap: l.colormap, range: l.rescale }),
+            ...(l.tileError && { error: l.tileError }),
         };
     }
     const values = new Map((ds?.columns || []).filter(c => Array.isArray(c.values) && c.values.length).map(c => [c.name, c.values]));

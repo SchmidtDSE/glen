@@ -163,7 +163,7 @@ export function resolveRasterBand(asset, config = {}, render = null) {
 
 // Past this length a tile URL is at risk of being refused outright by the
 // tile server or a proxy (an 832-class inline colormap made 47 kB, #350).
-const MAX_TILE_URL = 8000;
+export const MAX_TILE_URL = 8000;
 
 /**
  * Build a TiTiler COG tile URL for a raster layer.

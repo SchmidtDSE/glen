@@ -37,6 +37,15 @@ describe('MapManager hex panel controls (#318)', () => {
         expect(curatedRow.querySelector('.layer-remove-btn')).toBeNull();
     });
 
+    it('says under a layer\'s row why it cannot be drawn (SchmidtDSE/glen#630)', () => {
+        const { mm } = createPanelManager();
+        const row = mm._createLayerItem('landfire/evt', { displayName: 'EVT', visible: false, tileError: 'Not drawn: too many classes.' });
+        const note = row.querySelector(':scope > .layer-status.layer-status--error');
+        expect(note.textContent).toBe('Not drawn: too many classes.');
+        expect(mm._createLayerItem('cpad/holdings', { displayName: 'CPAD', visible: true }).querySelector('.layer-status')).toBeNull();
+        expect(mm._resolvedLegendType({ type: 'raster', tileError: 'x' })).toBeNull();
+    });
+
     it('renders a visibility checkbox reflecting state.visible', () => {
         const { mm } = createPanelManager();
         const shown = mm._createLayerItem('hex-a', { ...hexState(), visible: true });
