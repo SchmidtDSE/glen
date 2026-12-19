@@ -110,6 +110,7 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
         footer.append(footerRight);
         // The harness fills the <select>; the page draws its menu (model-menu.js).
         attachModelMenu(modelSelector);
+        attachReasoningMenu(footerRight, modelSelector);
 
         // Until the agent is ready the Chat tab says so, and is busy.
         messages.setAttribute('aria-busy', 'true');
@@ -281,4 +282,26 @@ function el(tag, attrs = {}) {
         if (v != null) node.setAttribute(k, v);
     }
     return node;
+}
+
+/**
+ * The reasoning-level selector glen-harness adds to the footer once the chat
+ * starts (`#reasoning-effort`, for a model with several levels) gets the
+ * same in-page menu as the model selector. A new model can bring other
+ * levels, which the harness sets just after the model's change.
+ */
+export function attachReasoningMenu(footerRight, modelSelector) {
+    const win = footerRight.ownerDocument.defaultView;
+    let menu = null;
+    const attach = () => {
+        const select = footerRight.querySelector('select#reasoning-effort');
+        if (!select || menu) return;
+        menu = attachModelMenu(select, { label: 'Reasoning level', followDisplay: true });
+        observer.disconnect();
+    };
+    const observer = new win.MutationObserver(attach);
+    observer.observe(footerRight, { childList: true });
+    attach();
+    modelSelector?.addEventListener('change', () => win.setTimeout(() => menu?.sync(), 0));
+    return { get menu() { return menu; } };
 }

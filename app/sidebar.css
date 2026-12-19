@@ -658,6 +658,12 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
     display: none;
 }
 
+/* The harness sets the reasoning select's inline display to show it; the
+   menu in front of it shows instead. */
+.model-menu > select {
+    display: none !important;
+}
+
 .model-menu-button {
     display: inline-flex;
     align-items: center;
