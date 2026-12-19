@@ -831,7 +831,7 @@ Anywhere a block takes SQL or text, it also takes `{ "file": "…" }`, a path re
 | `pick` | How the reader chooses: `list` or `search` (a box that offers the names and matches part of one), and `map` (a click on the `boundary` layer). Default: `["list"]`. |
 | `list` | SQL giving one row per subject: `id`, `name`, and optionally `xmin`, `ymin`, `xmax`, `ymax`, which the map fits to when one is chosen. Its other columns become tokens. |
 | `cells` | Optional SQL for the subject's H3 cells, given to queries as `{{CELLS}}`. |
-| `boundary` | Optional PMTiles layer of the subjects' outlines, drawn on the map, with the chosen one highlighted. `style` sets `line`, `line_opacity`, `selected` and `selected_width`. |
+| `boundary` | Optional PMTiles layer of the subjects' outlines, drawn on the map, with the chosen one highlighted. `style` sets `line`, `line_opacity`, `selected` and `selected_width`. A click chooses the subject under it, whether the kind is a list or a search. Where outlines overlap, the smallest wins: by `area_prop`, a property holding each feature's area, when the tiles have one; otherwise by the listed subjects' boxes; otherwise the outline drawn on top. |
 | `default` | The subject chosen on load. Otherwise the reader chooses. |
 | `hint` | Text under the picker, in place of the default. |
 
@@ -854,6 +854,8 @@ Choosing a subject gives every query `{{ID}}`, `{{NAME}}` and `{{CELLS}}`, and t
 ```
 
 A boundary's `filter` keeps some of its tile's features, as the county layer above keeps California's. It may use the report's tokens, so the outlines follow a control: `["<=", ["get", "dist_max_km"], "{{WIDTH}}"]` draws only the bands within the width the reader sets, and redraws when it changes ([#600](https://github.com/SchmidtDSE/glen/issues/600)). A string that is a whole token takes the token's value, as a number when it reads as one.
+
+With the region on show, the map draws no outlines unless the region names a kind to click into: `"region": { "id": "world", "label": "World", "cells": "…", "pick": { "map": "country" } }` draws the countries' outlines over the World, and a click chooses the country under it ([#647](https://github.com/SchmidtDSE/glen/issues/647)). The kind needs a `boundary`, and with subject tabs it must be in the region's tab.
 
 A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's id, or `region`). The link keeps `?subject=county:06037`, and the region needs no key. `choose_subject` takes a `kind`.
 

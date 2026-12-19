@@ -182,7 +182,9 @@
     "TARGET": "CASE WHEN {{AREA}} <= 1e4 THEN 1 WHEN {{AREA}} >= 2.5e6 THEN 0.15 ELSE 1 - (log10({{AREA}}) - 4) / (log10(2.5e6) - 4) * 0.85 END",
     "GBIF_RECORDS": "SELECT * FROM read_parquet('{{GBIF_HEX}}', hive_partitioning = true)\nWHERE h0 IN (SELECT h0 FROM read_parquet('{{GBIF_INDEX}}') WHERE species = '{{NAME}}') AND species = '{{NAME}}'\n  AND NOT list_has_any(issue, ['ZERO_COORDINATE', 'COORDINATE_INVALID', 'COORDINATE_OUT_OF_RANGE', 'COUNTRY_COORDINATE_MISMATCH'])\n  AND coalesce(occurrencestatus, 'PRESENT') <> 'ABSENT' AND basisofrecord NOT IN ('FOSSIL_SPECIMEN', 'LIVING_SPECIMEN')\n  AND \"year\" IS NOT NULL AND \"year\" >= {{SINCE}}",
     "COUNTRIES": "s3://public-overturemaps/2026-02-18.0/countries.parquet",
-    "COUNTRIES_HEX": "s3://public-overturemaps/2026-02-18.0/countries/hex/h0=*/data_0.parquet"
+    "COUNTRIES_HEX": "s3://public-overturemaps/2026-02-18.0/countries/hex/h0=*/data_0.parquet",
+    "PROVINCES": "s3://public-overturemaps/2026-02-18.0/regions.parquet",
+    "PROVINCES_HEX": "s3://public-overturemaps/2026-02-18.0/regions/hex/h0=*/data_0.parquet"
   },
   "subject": {
     "label": "Subject",
@@ -222,13 +224,44 @@
             true
           ]
         }
+      },
+      {
+        "id": "province",
+        "label": "Provinces",
+        "singular": "Province or state",
+        "plural": "Provinces and states",
+        "pick": [
+          "search",
+          "map"
+        ],
+        "search": "SELECT r.region AS id, any_value(r.name_en) AS name, concat_ws(' · ', any_value(r.name_en), any_value(c.name_en)) AS label,\n  min(r.bbox.xmin) AS xmin, min(r.bbox.ymin) AS ymin, max(r.bbox.xmax) AS xmax, max(r.bbox.ymax) AS ymax\nFROM read_parquet('{{PROVINCES}}') r LEFT JOIN (SELECT country, name_en FROM read_parquet('{{COUNTRIES}}') WHERE is_land) c USING (country)\nWHERE r.is_land AND (r.name_en ILIKE '%{{QUERY}}%' OR c.name_en ILIKE '%{{QUERY}}%' OR r.region = upper('{{QUERY}}'))\nGROUP BY r.region\nORDER BY (lower(any_value(r.name_en)) = lower('{{QUERY}}')) DESC, (any_value(r.name_en) ILIKE '{{QUERY}}%') DESC, any_value(r.name_en)\nLIMIT 12",
+        "lookup": "SELECT r.region AS id, any_value(r.name_en) AS name, concat_ws(' · ', any_value(r.name_en), any_value(c.name_en)) AS label,\n  min(r.bbox.xmin) AS xmin, min(r.bbox.ymin) AS ymin, max(r.bbox.xmax) AS xmax, max(r.bbox.ymax) AS ymax\nFROM read_parquet('{{PROVINCES}}') r LEFT JOIN (SELECT country, name_en FROM read_parquet('{{COUNTRIES}}') WHERE is_land) c USING (country)\nWHERE r.is_land AND r.region = '{{ID}}' GROUP BY r.region",
+        "cells": "SELECT DISTINCT h0, h8 AS c FROM read_parquet('{{PROVINCES_HEX}}', hive_partitioning = true) WHERE region = '{{ID}}'",
+        "boundary": {
+          "url": "https://s3-west.nrp-nautilus.io/public-overturemaps/2026-02-18.0/regions.pmtiles",
+          "source_layer": "regions",
+          "id_prop": "region",
+          "name_prop": "name_en",
+          "filter": [
+            "==",
+            [
+              "get",
+              "is_land"
+            ],
+            true
+          ]
+        },
+        "hint": "Search by the name of a province or state, or of its country. First-level divisions from Overture Maps (February 2026)."
       }
     ],
     "region": {
       "id": "world",
       "label": "World",
       "kind_label": "Global",
-      "cells": "SELECT DISTINCT h0, h3_cell_to_parent(h8, 6) AS c FROM read_parquet('{{COUNTRIES_HEX}}', hive_partitioning = true)"
+      "cells": "SELECT DISTINCT h0, h3_cell_to_parent(h8, 6) AS c FROM read_parquet('{{COUNTRIES_HEX}}', hive_partitioning = true)",
+      "pick": {
+        "map": "country"
+      }
     },
     "tabs": [
       {
@@ -242,7 +275,8 @@
         "id": "region",
         "label": "Region",
         "kinds": [
-          "country"
+          "country",
+          "province"
         ],
         "region": true
       }
@@ -637,7 +671,10 @@
       "label": "Protection",
       "color": "#5b8cc0",
       "when": {
-        "kind": "country"
+        "kind": [
+          "country",
+          "province"
+        ]
       },
       "blurb": "How much of the area's land lies in protected areas and OECMs, against the 30% target.",
       "queries": {
@@ -697,7 +734,8 @@
       "when": {
         "kind": [
           "region",
-          "country"
+          "country",
+          "province"
         ]
       },
       "blurb": "The area's land, from Overture Maps divisions (February 2026).",

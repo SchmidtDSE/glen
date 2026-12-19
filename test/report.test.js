@@ -9,7 +9,7 @@ import {
 } from '../app/report-config.js';
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
-import { createChooseSubjectTool, smallestSubject, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes, wireSubjectTabs, reportReady } from '../core/report.js';
+import { createChooseSubjectTool, pickOutline, outlinesShown, startReport, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes, wireSubjectTabs, reportReady } from '../core/report.js';
 import { boundaryLayers, selectedFilter, boundaryIds, expandFilter, filterUsesTokens, addSubjectBoundary } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
 import { panelSection, SECTION } from '../app/panel-sections.js';
@@ -93,15 +93,9 @@ describe('finding a subject', () => {
         expect(found.row).toBeNull();
         expect(found.matches.map(m => m.id)).toEqual(['A_1', 'A_2']);
     });
-    it("shows a box across the antimeridian east of 180°, and picks the smaller of overlapping outlines", () => {
+    it('shows a box across the antimeridian east of 180°', () => {
         expect(subjectBounds({ xmin: 170, ymin: -10, xmax: -170, ymax: 10 })).toEqual([[170, -10], [190, 10]]);
         expect(subjectBounds({ xmin: 1 })).toBeNull();
-        const subjects = [
-            { id: 'big', xmin: 0, ymin: 0, xmax: 10, ymax: 10 },
-            { id: 'small', xmin: 2, ymin: 2, xmax: 3, ymax: 3 },
-        ];
-        expect(smallestSubject(subjects, ['big', 'small']).id).toBe('small');
-        expect(smallestSubject(subjects, ['none'])).toBeNull();
     });
     it('says "an" before a vowel', () => {
         expect(article('EBSA')).toBe('an');
@@ -1637,5 +1631,88 @@ describe('the Table\'s peers queries with another kind chosen (SchmidtDSE/glen#5
         await report.chooseShape([{ type: 'Polygon', coordinates: [[[-120, 37], [-119.9, 37], [-119.9, 37.1], [-120, 37]]] }], { name: 'My area' });
         await vi.waitFor(() => expect(sent).toContain('PEERS'));
         await vi.waitFor(() => expect(report.peersResults()['bio/peers'].rows).toHaveLength(1));
+    });
+});
+
+describe('map clicks on every kind of subject (SchmidtDSE/glen#647)', () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="pane"></div>'; history.replaceState(null, '', '/'); });
+
+    it('picks the smallest of overlapping outlines by the tiles\' area, then the listed boxes, then the top one', () => {
+        const big = { id: 'big', properties: { AREA: '900' } };
+        const small = { id: 'small', properties: { AREA: 4 } };
+        expect(pickOutline([big, small], { areaProp: 'AREA' })).toBe('small');
+        const rows = [{ id: 'big', xmin: 0, ymin: 0, xmax: 10, ymax: 10 }, { id: 'small', xmin: 2, ymin: 2, xmax: 3, ymax: 3 }];
+        expect(pickOutline([{ id: 'big' }, { id: 'small' }], { rows })).toBe('small');
+        // a search kind has no rows and its tiles no area: the outline drawn on top
+        expect(pickOutline([{ id: 'top' }, { id: 'under' }])).toBe('top');
+        expect(pickOutline([{ id: 'top', properties: {} }, { id: 'under', properties: {} }], { areaProp: 'AREA' })).toBe('top');
+        expect(pickOutline([])).toBeNull();
+    });
+
+    const kinds = [
+        { id: 'country', singular: 'Country', plural: 'Countries', pick: ['list', 'map'], list: 'COUNTRIES', cells: 'COUNTRY {{ID}}',
+          boundary: { url: 'https://x/c.pmtiles', source_layer: 'countries', id_prop: 'country' } },
+        { id: 'pa', singular: 'Protected area', plural: 'Protected areas', pick: ['search', 'map'], search: "SEARCH '%{{QUERY}}%'", lookup: "LOOKUP '{{ID}}'", cells: 'PA {{ID}}',
+          boundary: { url: 'https://x/pa.pmtiles', source_layer: 'pa', id_prop: 'SITE_ID', area_prop: 'REP_AREA' } },
+    ];
+    const config = {
+        subject: { region: { id: 'world', label: 'World', cells: 'WORLD', pick: { map: 'country' } }, kinds },
+        sections: [{ id: 's', queries: { a: 'AREA {{CELLS}}' }, cards: [{ type: 'number', query: 'a', field: 'n' }] }],
+    };
+    const load = (cfg) => loadReport(cfg, { base: 'https://app.test/', fetchText });
+
+    it("checks the region's map pick: a kind the subject has, with a boundary, in the region's tab", async () => {
+        expect((await load(config)).subject.region.map_kind).toBe('country');
+        expect((await load({ ...config, subject: { ...config.subject, region: { id: 'world', cells: 'W' } } })).subject.region.map_kind).toBeNull();
+        const region = (pick) => load({ ...config, subject: { ...config.subject, region: { id: 'world', cells: 'W', pick } } });
+        await expect(region({ map: 'lake' })).rejects.toThrow('does not have');
+        const noOutline = { ...config, subject: { ...config.subject, kinds: [{ ...kinds[0], boundary: undefined, pick: ['list'] }, kinds[1]] } };
+        await expect(load(noOutline)).rejects.toThrow('no boundary');
+        const tabs = [{ id: 'countries', kinds: ['country'] }, { id: 'region', kinds: ['pa'], region: true }];
+        await expect(load({ ...config, subject: { ...config.subject, tabs } })).rejects.toThrow('not in the region\'s tab');
+    });
+
+    async function start() {
+        const clicks = new Map();
+        const visible = new Map();
+        const map = {
+            addSource() {}, addLayer() {}, getLayer: () => true, setFilter() {}, getCanvas: () => ({ style: {} }),
+            on(event, layer, fn) { if (event === 'click') clicks.set(layer, fn); },
+            setLayoutProperty(id, prop, v) { if (prop === 'visibility') visible.set(id, v); },
+            fitBounds() {}, easeTo() {}, flyTo() {},
+        };
+        const query = vi.fn(async (sql) => {
+            if (sql === 'COUNTRIES') return [{ id: 'KE', name: 'Kenya', xmin: 34, ymin: -5, xmax: 42, ymax: 5 }];
+            if (sql.startsWith('LOOKUP')) return sql.includes("'555'") ? [{ id: '555', name: 'Tsavo East' }] : [];
+            return [{ n: 1 }];
+        });
+        let ready;
+        const mapReady = new Promise(r => { ready = r; });
+        const ctx = { config, query, tools: { registerLocal() {} }, layout: { menuMountId: 'pane' }, map: { map, ready: mapReady, addStateSection() {} } };
+        const report = await startReport(ctx, { base: 'https://app.test/', fetchText });
+        ready();
+        await vi.waitFor(() => expect(clicks.size).toBe(2));
+        const click = (kind, features) => clicks.get(boundaryIds(kind === 'country' ? null : kind).layers.fill)({ features });
+        const shown = (kind) => visible.get(boundaryIds(kind === 'country' ? null : kind).layers.fill);
+        return { report, click, shown };
+    }
+
+    it("chooses a search kind's subject from a click, through its lookup", async () => {
+        const { report, click } = await start();
+        report._selectKind('pa');
+        click('pa', [{ properties: { SITE_ID: 999, REP_AREA: 5000 } }, { properties: { SITE_ID: 555, REP_AREA: 12 } }]);
+        await vi.waitFor(() => expect(report.current).toMatchObject({ id: '555', name: 'Tsavo East', kind: 'pa' }));
+    });
+
+    it("shows the region's map-pick kind with the region on show, and a click there chooses in that kind", async () => {
+        const { report, click, shown } = await start();
+        await vi.waitFor(() => expect(report.current?.id).toBe('world'));
+        expect(outlinesShown(report, 'country')).toBe(true);
+        expect(outlinesShown(report, 'pa')).toBe(false);
+        expect(shown('country')).toBe('visible');
+        expect(shown('pa')).toBe('none');
+        click('country', [{ properties: { country: 'KE' } }]);
+        await vi.waitFor(() => expect(report.current).toMatchObject({ id: 'KE', kind: 'country' }));
+        expect(report.kind).toBe('country');
     });
 });
