@@ -117,5 +117,13 @@ describe('MapManager hex legend (#316)', () => {
         expect(mm._fmtLegendValue(1234567)).toBe('1,234,567');
         expect(mm._fmtLegendValue(12.3456)).toBe('12.3');
         expect(mm._fmtLegendValue(0.0012345)).toBe('0.00123');
+        // far from 1: exponent notation, not a row of zeros (SchmidtDSE/glen#631)
+        expect(mm._fmtLegendValue(3.34e-23)).toBe('3.34e-23');
+        expect(mm._fmtLegendValue(-0.0005)).toBe('-5e-4');
+        expect(mm._fmtLegendValue(1.5e12)).toBe('1.5e12');
+        expect(mm._fmtLegendValue(2_000_000_000)).toBe('2e9');
+        expect(mm._fmtLegendValue(0)).toBe('0');
+        expect(mm._fmtLegendValue(0.001)).toBe('0.001');
+        expect(mm._fmtLegendValue(999_999_999)).toBe('999,999,999');
     });
 });

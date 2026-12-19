@@ -3257,6 +3257,12 @@ export class MapManager {
     /** Format a legend value: grouped integers, floats to 3 significant digits. */
     _fmtLegendValue(v) {
         if (typeof v !== 'number' || !isFinite(v)) return String(v);
+        // far from 1, plain digits run across the legend: 3.34e-23, 1.5e12 (SchmidtDSE/glen#631)
+        const a = Math.abs(v);
+        if (a !== 0 && (a < 1e-3 || a >= 1e9)) {
+            const [m, e] = v.toExponential(2).split('e');
+            return `${m.replace(/\.?0+$/, '')}e${Number(e)}`;
+        }
         if (Number.isInteger(v)) return v.toLocaleString('en-US');
         return v.toLocaleString('en-US', { maximumSignificantDigits: 3 });
     }
