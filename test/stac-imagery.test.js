@@ -224,6 +224,26 @@ describe('an imagery layer on the map', () => {
         expect([...map.sources.keys()]).toEqual(['src-imagery-s2-imagery-S2A_12TWN_20180612_1_L2A']);
     });
 
+    it('keeps the old scenes beneath the new ones until the map has drawn them', async () => {
+        const map = fakeMap();
+        let idle;
+        map.once = (ev, fn) => { if (ev === 'idle') idle = fn; };
+        const fetch = fakeApi(pinedale);
+        const { img } = imagery(map, fetch);
+        img.setVisible(true);
+        await vi.waitFor(() => expect(img.scenes).toHaveLength(4));
+        idle();
+        fetch.mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ features: [scene('S2B_12TWN_20220616_0_L2A', '12TWN', '2022-06-16', 0)] }) }));
+        img.setTime({ date: '2022-06-16' });
+        await vi.waitFor(() => expect(img.scenes).toHaveLength(1));
+        const imageryIds = () => map.order.filter(id => id.startsWith('layer-imagery-'));
+        expect(imageryIds()).toHaveLength(5);
+        expect(imageryIds().at(-1)).toBe('layer-imagery-s2-imagery-S2B_12TWN_20220616_0_L2A');
+        idle();
+        expect(imageryIds()).toEqual(['layer-imagery-s2-imagery-S2B_12TWN_20220616_0_L2A']);
+        expect(map.sources.size).toBe(1);
+    });
+
     it('asks again without sorting or the cloud query when the API refuses them, and filters here', async () => {
         const map = fakeMap();
         const fetch = fakeApi([...pinedale, scene('cloudy', '12TWN', '2018-05-20', 60)], { refuse: true });

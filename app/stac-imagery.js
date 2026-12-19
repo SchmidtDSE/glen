@@ -338,14 +338,28 @@ export class StacImagery {
         return (data.features || []).filter(f => max == null || !(Number(f.properties?.['eo:cloud_cover']) >= max));
     }
 
-    /** Keep a layer for each scene, and drop the rest; clearest on top. */
-    _apply(scenes) {
-        const want = new Set(scenes.map(s => s.id));
+    /** Remove the layers of scenes no longer drawn. */
+    _dropStale() {
+        const want = new Set(this.scenes.map(s => s.id));
         for (const [id, l] of this.layers) {
             if (want.has(id)) continue;
             if (this.map.getLayer(l.mapLayerId)) this.map.removeLayer(l.mapLayerId);
             if (this.map.getSource(l.sourceId)) this.map.removeSource(l.sourceId);
             this.layers.delete(id);
+        }
+    }
+
+    /**
+     * Keep a layer for each scene, clearest on top. Scenes no longer wanted
+     * stay beneath the new ones until the map has drawn them, so a new
+     * window or a pan never shows the bare basemap while tiles load; with no
+     * scenes to draw they go at once.
+     */
+    _apply(scenes) {
+        const deferred = scenes.length > 0 && typeof this.map.once === 'function';
+        if (!deferred) {
+            this.scenes = scenes;
+            this._dropStale();
         }
         for (const s of scenes) {
             if (this.layers.has(s.id)) continue;
@@ -360,17 +374,20 @@ export class StacImagery {
             }, this.map.getLayer(this.anchorId) ? this.anchorId : undefined);
             this.layers.set(s.id, { sourceId, mapLayerId });
         }
-        // Each moved just beneath the anchor in turn, so the clearest ends on top.
+        // Each moved just beneath the anchor in turn, so the clearest ends on
+        // top, and every scene kept from before ends below them.
         if (this.map.getLayer(this.anchorId)) {
             for (const s of [...scenes].reverse()) this.map.moveLayer(this.layers.get(s.id).mapLayerId, this.anchorId);
         }
         this.scenes = scenes;
+        if (deferred) this.map.once('idle', () => { if (!this.destroyed) this._dropStale(); });
     }
 
     destroy() {
         this.destroyed = true;
         clearTimeout(this._timer);
         this.map.off?.('moveend', this._onMove);
-        this._apply([]);
+        this.scenes = [];
+        this._dropStale();
     }
 }
