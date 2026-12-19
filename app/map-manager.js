@@ -389,6 +389,7 @@ export class MapManager {
                 defaultTooltipFields: tooltipFields ? [...tooltipFields] : null,
                 colormap: colormap || null,
                 rescale: rescale || null,
+                tileError: config.tileError || null,
                 legendLabel: legendLabel || null,
                 legendType: legendType || null,
                 legendClasses: legendClasses || null,
@@ -491,6 +492,8 @@ export class MapManager {
             defaultTooltipFields: tooltipFields ? [...tooltipFields] : null,
             colormap: colormap || null,
             rescale: rescale || null,
+            // why the layer cannot be drawn, shown under its row (SchmidtDSE/glen#630)
+            tileError: config.tileError || null,
             legendLabel: legendLabel || null,
             legendType: legendType || null,
             legendClasses: legendClasses || null,
@@ -2864,6 +2867,14 @@ export class MapManager {
             wrapper.appendChild(removeBtn);
         }
 
+        if (state.tileError) {
+            const note = document.createElement('div');
+            note.className = 'layer-status layer-status--error';
+            note.setAttribute('role', 'status');
+            note.textContent = state.tileError;
+            wrapper.appendChild(note);
+        }
+
         return wrapper;
     }
 
@@ -3083,7 +3094,7 @@ export class MapManager {
      *   layer contributes no legend.
      */
     _resolvedLegendType(state) {
-        if (state.type === 'raster') return 'raster';
+        if (state.type === 'raster') return state.tileError ? null : 'raster';
         if (this._categoricalLegend(state)) return 'categorical';
         if (state.legendType === 'continuous' && this._continuousVectorLegend(state)) return 'continuous';
         if (state.legendType === 'hex' && this._hexLegend(state)) return 'hex';

@@ -804,6 +804,23 @@ describe('the full app\'s legend, control and GeoJSON settings in glen core', ()
             legendClasses: [{ name: 'X', 'color-hint': '#f00', value: 'x' }] });
     });
 
+    it('says a raster with too many classes for a tile request is not drawn, and gives it no legend (SchmidtDSE/glen#630)', async () => {
+        const many = structuredClone(col);
+        many.assets.lc.bands[0]['classification:classes'] = Array.from({ length: 856 }, (_, i) =>
+            ({ value: 3000 + i, name: `Vegetation type ${i}`, color_hint: (i * 4999).toString(16).padStart(6, '0').slice(-6) }));
+        const c = new PortolanCatalog({ fetchJson: async (u) => structuredClone(u === U ? many : docs[u]), pmtilesMetadata: async () => null });
+        await c.load({ collections: [{ url: U, assets: [{ id: 'lc', legend_type: 'categorical' }] }] });
+        const cfg = byId(c)['c/lc'];
+        expect(cfg.source.tiles[0].length).toBeGreaterThan(8000);
+        expect(cfg).toMatchObject({ tileError: 'Not drawn: its 856 classes are too many to colour in a tile request.', legendType: null, legendClasses: null });
+        expect(describeLayer(c, c.layers.get('c/lc')).error).toMatch(/856 classes/);
+        // a few classes are fine
+        const d = make();
+        await d.load({ collections: [{ url: U, assets: [{ id: 'lc', legend_type: 'categorical' }] }] });
+        expect(byId(d)['c/lc'].tileError).toBeUndefined();
+        expect(byId(d)['c/lc'].legendClasses).toHaveLength(2);
+    });
+
     it('gives paint set in config a legend only when config asks for one', async () => {
         const c = make();
         await c.load({ collections: [{ url: U, assets: [{ id: 'a', default_style: { 'fill-color': ['interpolate', ['linear'], ['get', 'n'], 0, '#fff', 5, '#00f'] } }] }] });

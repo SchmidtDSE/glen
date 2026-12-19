@@ -30,7 +30,7 @@ import {
     rasterBand, selectAssets, layerSettings, itemHref, itemDate, itemMirrorUrl, framesFromItems, withAbsoluteHrefs,
 } from './portolan.js';
 import { findCollections } from '../app/catalog-tree.js';
-import { cogTileUrl, normalizeLegendClasses } from '../app/cog-tiles.js';
+import { cogTileUrl, normalizeLegendClasses, MAX_TILE_URL } from '../app/cog-tiles.js';
 import { legendFromPaint } from '../app/legend-helpers.js';
 import { resolveFrameSource } from '../app/raster-frames.js';
 
@@ -677,9 +677,25 @@ export class PortolanCatalog {
                     cfg.defaultVersionIndex = l.defaultVersionIndex;
                     delete cfg.source;
                 }
+                if (l.kind !== 'vector') this._checkTileUrls(l, configs[configs.length - 1]);
             }
         }
         return configs;
+    }
+
+    /**
+     * A raster whose tile URL is too long for the tile server, as an inline
+     * colormap of hundreds of classes makes it, draws nothing; its row says so
+     * and it has no legend (SchmidtDSE/glen#630).
+     */
+    _checkTileUrls(l, cfg) {
+        const urls = [cfg.source, ...(cfg.versions || []).map(v => v.source)].map(s => s?.tiles?.[0]).filter(Boolean);
+        if (!urls.some(u => u.length > MAX_TILE_URL)) return;
+        const n = l.band?.classes?.length;
+        l.tileError = n
+            ? `Not drawn: its ${n} classes are too many to colour in a tile request.`
+            : 'Not drawn: its tile requests are too long for the tile server.';
+        Object.assign(cfg, { tileError: l.tileError, legendType: null, legendClasses: null, legendStepped: null });
     }
 
     getAll() {
