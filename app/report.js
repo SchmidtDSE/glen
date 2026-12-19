@@ -202,8 +202,12 @@ export class Report {
         const tab = this.tabs?.find(t => t.id === id);
         if (!tab) return false;
         if (this.tab === id) return true;
+        // the reader has moved on: a choice still being found in the other tab is dropped
+        this._picks++;
+        this._pending = null;
         if (this.current && this.tabOf(this.current.kind) === id) {
             this.tab = id;
+            if (this.tabOf(this.kind) !== id) this._selectKind(this.current.kind);
             this._tabChanged();
             return true;
         }

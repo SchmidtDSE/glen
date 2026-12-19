@@ -1411,6 +1411,19 @@ describe('subject tabs (SchmidtDSE/glen#627)', () => {
         expect(report.current).toMatchObject({ id: '12520', kind: 'species' });
     });
 
+    it("shows the tab's own kind on return, and drops a search left behind in the other tab", async () => {
+        const { report } = await make();
+        report.openTab('species');
+        expect(report.kind).toBe('species');
+        const late = report.choose('12520', { kind: 'species' });   // still being found
+        report.openTab('region');
+        expect(report.kind).toBe('region');
+        expect(pane.querySelector('.report-picker-input').hidden).toBe(true);
+        expect(await late.promise).toMatchObject({ superseded: true });
+        expect(report.current).toMatchObject({ id: 'world' });
+        expect(report.tab).toBe('region');
+    });
+
     it("opens on a linked subject's tab, without running the region's sections", async () => {
         const { report, query } = await make({ initial: 'species:12520' });
         expect(report.tab).toBe('species');
