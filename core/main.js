@@ -34,7 +34,7 @@ import { PortolanCatalog, exportCatalogView } from './portolan-catalog.js';
 import { createCoreMapTools } from './map-tools.js';
 import { loadPrompts } from './prompt.js';
 import { ensurePanelActions } from '../app/panel-actions.js';
-import { initialView, loadHighlighter, loadStylesheets, addScripts, addStylesheets, addFavicon, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, resolveModels, runReadyHooks } from './boot.js';
+import { initialView, loadHighlighter, loadStylesheets, addScripts, addStylesheets, addFavicon, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, withAgentDefaults, resolveModels, runReadyHooks } from './boot.js';
 import { createBootProgress } from '../app/boot-progress.js';
 import { createExportParts } from './export-parts.js';
 import { bindMapLink, linkParams, parseMapView } from '../app/link-state.js';
@@ -351,7 +351,7 @@ async function boot(extraPlugins, progress, given = {}) {
     const models = await modelsP;
     if (models.tier) console.log(`[core] Models from the proxy (${models.tier} tier): ${appConfig.llm_models.length}`);
     progress.step(null, 0.95);
-    const agent = new chat.Agent(appConfig, tools, { clientName: `glen-core/${CORE_VERSION}` });
+    const agent = new chat.Agent(withAgentDefaults(appConfig), tools, { clientName: `glen-core/${CORE_VERSION}` });
     agent.setSystemPrompt(systemPrompt);
     // The session export documents SQL sessions; a map-only app leaves it off
     // unless its config turns it on, and then the harness loads it on first use.

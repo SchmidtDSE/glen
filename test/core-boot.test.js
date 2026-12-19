@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeAll, beforeEach } from 'vitest';
-import { initialView, loadHighlighter, HIGHLIGHT_THEME, addScripts, addStylesheets, addFavicon, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, resolveModels, NO_MODEL_SERVICE, MODEL_SERVICE_UNAVAILABLE } from '../core/boot.js';
+import { initialView, loadHighlighter, HIGHLIGHT_THEME, addScripts, addStylesheets, addFavicon, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, withAgentDefaults, resolveModels, NO_MODEL_SERVICE, MODEL_SERVICE_UNAVAILABLE } from '../core/boot.js';
 
 describe('initialView', () => {
     it('opens on the whole world without a view', () => {
@@ -172,6 +172,15 @@ describe('the page\'s libraries and stylesheets (SchmidtDSE/glen#511)', () => {
         expect(doc.querySelector('link').integrity).toBe(PAGE_STYLESHEETS[0].integrity);
         settle(doc);
         await done;
+    });
+});
+
+describe('withAgentDefaults', () => {
+    it('lets the agent make 25 remote queries before a checkpoint unless the app or deployment says otherwise', () => {
+        expect(withAgentDefaults({}).max_tool_calls).toBe(25);
+        expect(withAgentDefaults({ max_tool_calls: 10 }).max_tool_calls).toBe(10);
+        expect(withAgentDefaults({ max_tool_calls: 0 }).max_tool_calls).toBe(0);
+        expect(withAgentDefaults(mergeRuntimeConfig({}, { max_tool_calls: 40 })).max_tool_calls).toBe(40);
     });
 });
 

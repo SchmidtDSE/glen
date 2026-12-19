@@ -24,7 +24,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `custom_basemap` | Replace the NatGeo slot with a custom tile URL. See below. |
 | `layers_note` | A line of plain text at the top of the layer list. See [A note above the layer list](#a-note-above-the-layer-list). |
 | `auto_approve` | Start with remote tool calls auto-approved (no confirmation prompt). Default: `true`. |
-| `max_tool_calls` | Remote queries in auto-approve mode before the agent pauses at a checkpoint. Default: `15`. |
+| `max_tool_calls` | Remote queries in auto-approve mode before the agent pauses at a checkpoint. Default: `25` (`15` before v5.8). |
 | `max_tool_calls_manual` | Remote queries in manual mode before a checkpoint. Default: `100`. |
 | `links` | Links shown in the chat UI. See below. |
 | `header` | App chrome band across the top: logos and top-level nav. Off unless configured. See below. |
@@ -1839,12 +1839,12 @@ On a complex question the agent may run many data queries. Rather than cutting i
 Continuing preserves the agent's in-flight work, so it resumes where it left off instead of re-running earlier queries. Each Continue grants another full interval, so a session is effectively unlimited as long as you keep approving. You can also just type a follow-up to steer the resumed work (e.g. *"continue, but only for Alameda County"*).
 
 ```json
-{ "max_tool_calls": 15, "max_tool_calls_manual": 100 }
+{ "max_tool_calls": 25, "max_tool_calls_manual": 100 }
 ```
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `max_tool_calls` | number | `15` | Remote queries in auto-approve mode before a checkpoint. The checkpoint is the user's periodic gate plus a progress report. Set to `0` to disable. |
+| `max_tool_calls` | number | `25` | Remote queries in auto-approve mode before a checkpoint. The checkpoint is the user's periodic gate plus a progress report. Set to `0` to disable. |
 | `max_tool_calls_manual` | number | `100` | Remote queries in manual mode (⚡ off) before a checkpoint. Set high because you already approve each remote call individually. Set to `0` to disable. |
 
 Both keys may also be supplied at deploy time via `config.json`, which overrides the static `layers-input.json` value.

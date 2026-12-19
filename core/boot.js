@@ -226,6 +226,19 @@ export function mergeRuntimeConfig(appConfig, runtimeConfig) {
     return appConfig;
 }
 
+/**
+ * Remote queries the agent makes in auto-approve mode before it stops to ask
+ * the reader whether to go on. glen's default, above glen-harness's 15; an
+ * app's or deployment's `max_tool_calls` wins.
+ */
+export const MAX_TOOL_CALLS = 25;
+
+/** The agent's settings, with glen's defaults where the app gives none. */
+export function withAgentDefaults(appConfig) {
+    appConfig.max_tool_calls ??= MAX_TOOL_CALLS;
+    return appConfig;
+}
+
 export const NO_MODEL_SERVICE = 'This app names no model service, so the chat has no model.';
 export const MODEL_SERVICE_UNAVAILABLE = 'The model service did not answer, so the chat has no model. Reload the page to try again.';
 
