@@ -476,6 +476,7 @@ When the map settles, glen searches the API for the collection's scenes over the
 | `asset` | `"visual"` | The item asset to draw, a three-band 8-bit COG. |
 | `bidx` | `[1, 2, 3]` | Its red, green and blue bands. |
 | `window_days` | `30` | The window around a single date. |
+| `prefer` | `"cloud"` | Which scene of a place goes on top: the clearest, or with `"date"` the nearest to the window's middle (then the clearest), so neighbouring scenes are from close dates and their seams match, as in a snowmelt sequence. A day given to `set_time` is the middle of its window. |
 | `search_limit` | `100` | Items asked of the API per search. |
 | `api` | the collection's `root` link | The STAC API to search. |
 | `collection` | the collection's `id` | The collection's id in that API. |

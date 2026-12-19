@@ -1,6 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    searchApi, dateWindow, windowInYear, windowTokens, windowLabel, searchBody, footprintKey, pickScenes, searchBbox, contains, StacImagery,
+    searchApi, dateWindow, windowInYear, windowTokens, windowLabel, searchBody, footprintKey, pickScenes, windowCentre, STALE_SCENES_MS, searchBbox, contains, StacImagery,
 } from '../app/stac-imagery.js';
 import { PortolanCatalog } from '../core/portolan-catalog.js';
 import { describeLayer, createCoreMapTools } from '../core/map-tools.js';
@@ -621,5 +621,125 @@ describe('an imagery layer in MapManager', () => {
         expect(bus.values.year).toBe(2020);
         await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
         fetchSpy.mockRestore();
+    });
+});
+
+describe('scenes a new search replaced', () => {
+    // A map with MapLibre's once/on/off and isSourceLoaded, which goes idle
+    // only when told to: an animated layer keeps it from going idle.
+    function eventedMap() {
+        const map = fakeMap();
+        const listeners = new Map();
+        const loadedSources = new Set();
+        map.on = (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(fn); };
+        map.once = (ev, fn) => { const w = (e) => { map.off(ev, w); fn(e); }; w.inner = fn; map.on(ev, w); };
+        map.off = (ev, fn) => { for (const f of listeners.get(ev) || []) if (f === fn || f.inner === fn) listeners.get(ev).delete(f); };
+        map.fire = (ev, e) => { for (const f of [...(listeners.get(ev) || [])]) f(e); };
+        map.count = (ev) => listeners.get(ev)?.size || 0;
+        map.isSourceLoaded = (id) => loadedSources.has(id);
+        map.loadAll = () => { for (const id of map.sources.keys()) loadedSources.add(id); };
+        return map;
+    }
+    const sceneLayers = (map) => map.order.filter(id => id.startsWith('layer-imagery-'));
+    const second = pinedale.map(f => ({ ...f, id: `${f.id}-later`, properties: { ...f.properties, datetime: f.properties.datetime.replace('2018-06', '2018-07').replace('2018-05', '2018-08') } }));
+
+    async function twoWindows() {
+        const map = eventedMap();
+        const fetch = vi.fn(async (_url, init) => {
+            const body = JSON.parse(init.body);
+            return { ok: true, json: async () => ({ features: body.datetime.startsWith('2018-07') ? second : pinedale }) };
+        });
+        const { img } = imagery(map, fetch, { datetime: '2018-06' });
+        img.setVisible(true);
+        await vi.waitFor(() => expect(img.scenes).toHaveLength(4));
+        map.fire('idle');
+        expect(sceneLayers(map)).toHaveLength(4);
+        img.setTime({ date: '2018-07' });
+        await vi.waitFor(() => expect(img.scenes[0].id).toMatch(/-later$/));
+        return { map, img };
+    }
+
+    beforeEach(() => vi.useRealTimers());
+
+    it('go once the new scenes\' tiles have loaded, though the map never goes idle', async () => {
+        const { map } = await twoWindows();
+        // both windows on the map while the new tiles load
+        expect(sceneLayers(map)).toHaveLength(8);
+        // a source's metadata alone is not its tiles
+        map.loadAll();
+        map.fire('sourcedata', { sourceId: 'src-imagery-x', sourceDataType: 'metadata' });
+        expect(sceneLayers(map)).toHaveLength(8);
+        map.fire('sourcedata', { sourceId: 'any', tile: {} });
+        expect(sceneLayers(map)).toHaveLength(4);
+        expect(map.sources.size).toBe(4);
+        expect(map.count('idle')).toBe(0);
+        expect(map.count('sourcedata')).toBe(0);
+    });
+
+    it('wait while any new scene is still loading', async () => {
+        const { map, img } = await twoWindows();
+        const newSources = img.scenes.map(s => img.layers.get(s.id).sourceId);
+        map.isSourceLoaded = (id) => id !== newSources[2];
+        map.fire('sourcedata', { tile: {} });
+        expect(sceneLayers(map)).toHaveLength(8);
+    });
+
+    it('go after a time at most, with no idle and no tiles', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const { map } = await twoWindows();
+        expect(sceneLayers(map)).toHaveLength(8);
+        vi.advanceTimersByTime(STALE_SCENES_MS);
+        expect(sceneLayers(map)).toHaveLength(4);
+        vi.useRealTimers();
+    });
+
+    it('do not pile up over a run of windows, and idle still drops them at once', async () => {
+        const { map, img } = await twoWindows();
+        // a third window before the second's tiles load: one wait, not two
+        img.setTime({ date: '2018-06' });
+        await vi.waitFor(() => expect(img.scenes[0].id).not.toMatch(/-later$/));
+        expect(map.count('idle')).toBe(1);
+        expect(map.count('sourcedata')).toBe(1);
+        map.fire('idle');
+        expect(sceneLayers(map)).toHaveLength(4);
+        expect(map.count('sourcedata')).toBe(0);
+    });
+});
+
+describe('scenes near the window\'s middle (prefer: "date")', () => {
+    const at = (id, place, date, cc) => ({
+        id, bbox: place, properties: { datetime: `${date}T18:00:00Z`, 'eo:cloud_cover': cc },
+        assets: { visual: { href: `https://x/${id}.tif` } },
+    });
+    const A = [-110, 42, -109, 43];
+    const B = [-109, 42, -108, 43];
+    const items = [
+        at('a-early-clear', A, '2019-05-02', 0), at('a-mid', A, '2019-05-16', 8), at('a-late', A, '2019-05-29', 3),
+        at('b-early', B, '2019-05-03', 1), at('b-mid', B, '2019-05-15', 9),
+    ];
+
+    it('ranks each place\'s scenes by distance from the target, then cloud', () => {
+        const target = windowCentre('2019-05-01T00:00:00Z/2019-05-31T23:59:59Z');
+        expect(new Date(target).toISOString().slice(0, 10)).toBe('2019-05-16');
+        expect(pickScenes(items, { target }).map(s => s.id)).toEqual(['a-mid', 'b-mid', 'a-late', 'b-early', 'a-early-clear']);
+        // by cloud without one, as before
+        expect(pickScenes(items).map(s => s.id)).toEqual(['a-early-clear', 'b-early', 'a-late', 'b-mid', 'a-mid']);
+        expect(windowCentre('2019-05-01T00:00:00Z/..')).toBeNull();
+    });
+
+    it('is taken from the catalog and used for the search\'s scenes', async () => {
+        const load = async (imagery) => {
+            const c = new PortolanCatalog({ fetchJson: async () => structuredClone(s2), pmtilesMetadata: async () => null });
+            await c.load({ titiler_url: 'https://titiler.test', collections: [{ collection_url: COLLECTION_URL, imagery }] });
+            return c.getMapLayerConfigs()[0].imagery.settings;
+        };
+        expect((await load({ datetime: '2018-06', prefer: 'date' })).prefer).toBe('date');
+        expect((await load({ datetime: '2018-06', prefer: 'anything' })).prefer).toBeUndefined();
+        const map = fakeMap();
+        const fetch = vi.fn(async () => ({ ok: true, json: async () => ({ features: items }) }));
+        const { img } = imagery(map, fetch, { datetime: '2019-05', prefer: 'date' });
+        img.setVisible(true);
+        await vi.waitFor(() => expect(img.scenes).toHaveLength(5));
+        expect(img.scenes[0].id).toBe('a-mid');
     });
 });
