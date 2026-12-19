@@ -26,7 +26,15 @@ export const IMAGERY_DEFAULTS = {
     max_items: 48,
     search_limit: 100,
     window_days: 30,
+    prefer: 'cloud',
 };
+
+/**
+ * How long scenes a new search replaced may stay beneath the new ones while
+ * their tiles load, at most: a map with an animated layer redraws every
+ * frame and never goes idle (SchmidtDSE/glen#641).
+ */
+export const STALE_SCENES_MS = 4000;
 
 /**
  * The STAC API that serves a collection: the entry's own `api`, else the
@@ -180,19 +188,31 @@ function cloud(item) {
     return Number.isFinite(c) ? c : 101;
 }
 
+function itemTime(item) {
+    const t = Date.parse(item.properties?.datetime || '');
+    return Number.isFinite(t) ? t : null;
+}
+
 /**
- * The scenes to draw, clearest on top first. One scene a place a day (a
- * catalog may list a day's scene twice, processed twice); then the clearest
- * scene of every place before the second-clearest of any, so the view is
- * covered before its gaps are filled; at most `maxItems`.
+ * The scenes to draw, best on top first. One scene a place a day (a catalog
+ * may list a day's scene twice, processed twice); then the best scene of
+ * every place before the second-best of any, so the view is covered before
+ * its gaps are filled; at most `maxItems`. The best is the clearest, or
+ * with a `target` time the nearest to it, then the clearest, so the places'
+ * scenes are from close dates and their seams match.
  * @param {Array} items - the search's features
  * @param {string} asset - the asset key to draw
+ * @param {number} [target] - a time in ms to prefer scenes near
  * @returns {Array<{id, href, bbox, date, cloud, place}>}
  */
-export function pickScenes(items, { asset = IMAGERY_DEFAULTS.asset, maxItems = IMAGERY_DEFAULTS.max_items } = {}) {
+export function pickScenes(items, { asset = IMAGERY_DEFAULTS.asset, maxItems = IMAGERY_DEFAULTS.max_items, target = null } = {}) {
     const byPlace = new Map();
     const seen = new Set();
-    const sorted = [...(items || [])].sort((a, b) => cloud(a) - cloud(b));
+    const far = (item) => {
+        const t = itemTime(item);
+        return t === null ? Infinity : Math.abs(t - target);
+    };
+    const sorted = [...(items || [])].sort((a, b) => (Number.isFinite(target) ? far(a) - far(b) : 0) || cloud(a) - cloud(b));
     for (const item of sorted) {
         const href = item.assets?.[asset]?.href;
         if (!href || !/^https?:/.test(href) || !Array.isArray(item.bbox) || item.bbox.length < 4) continue;
@@ -219,6 +239,12 @@ export function pickScenes(items, { asset = IMAGERY_DEFAULTS.asset, maxItems = I
         if (!any) break;
     }
     return out;
+}
+
+/** The middle of a date window, in ms, or null for an open one. */
+export function windowCentre(window) {
+    const [a, b] = String(window || '').split('/').map(v => Date.parse(v));
+    return Number.isFinite(a) && Number.isFinite(b) ? (a + b) / 2 : null;
 }
 
 /**
@@ -445,7 +471,10 @@ export class StacImagery {
         try {
             const items = await this._search(bbox, window);
             if (seq !== this._seq || this.destroyed) return;
-            const scenes = pickScenes(items, { asset: this.s.asset, maxItems: this.s.max_items });
+            const scenes = pickScenes(items, {
+                asset: this.s.asset, maxItems: this.s.max_items,
+                target: this.s.prefer === 'date' ? windowCentre(window) : null,
+            });
             this.searched = { bbox, window };
             this._apply(scenes);
             const cloudy = this.s.max_cloud != null ? ` under ${this.s.max_cloud}% cloud` : '';
@@ -499,10 +528,10 @@ export class StacImagery {
     }
 
     /**
-     * Keep a layer for each scene, clearest on top. Scenes no longer wanted
-     * stay beneath the new ones until the map has drawn them, so a new
-     * window or a pan never shows the bare basemap while tiles load; with no
-     * scenes to draw they go at once.
+     * Keep a layer for each scene, best on top. Scenes no longer wanted
+     * stay beneath the new ones until the new ones' tiles have loaded, so a
+     * new window or a pan never shows the bare basemap while tiles load;
+     * with no scenes to draw they go at once.
      */
     _apply(scenes) {
         const deferred = scenes.length > 0 && typeof this.map.once === 'function';
@@ -529,12 +558,48 @@ export class StacImagery {
             for (const s of [...scenes].reverse()) this.map.moveLayer(this.layers.get(s.id).mapLayerId, this.anchorId);
         }
         this.scenes = scenes;
-        if (deferred) this.map.once('idle', () => { if (!this.destroyed) this._dropStale(); });
+        if (deferred) this._dropStaleWhenLoaded(scenes.map(s => this.layers.get(s.id).sourceId));
+    }
+
+    /**
+     * Drop the scenes a search replaced once the map is idle, or once every
+     * new scene's source has loaded, or after STALE_SCENES_MS, whichever
+     * comes first. An animated layer repaints every frame and the map never
+     * goes idle, so idle alone left every earlier window's scenes on the map
+     * (SchmidtDSE/glen#641). A newer search replaces the wait.
+     */
+    _dropStaleWhenLoaded(sourceIds) {
+        this._cancelStaleDrop();
+        const map = this.map;
+        const loaded = () => sourceIds.every(id => !map.getSource(id) || map.isSourceLoaded?.(id) !== false);
+        const finish = () => {
+            this._cancelStaleDrop();
+            if (!this.destroyed) this._dropStale();
+        };
+        // Only on a tile's event: a source counts as loaded once its metadata
+        // arrives, before it has asked for tiles; by any tile's load, every
+        // source has asked for the tiles of the view.
+        const onData = (e) => { if (e?.tile && loaded()) finish(); };
+        map.once('idle', finish);
+        map.on?.('sourcedata', onData);
+        const timer = setTimeout(finish, STALE_SCENES_MS);
+        this._staleWait = () => {
+            map.off?.('idle', finish);
+            map.off?.('sourcedata', onData);
+            clearTimeout(timer);
+        };
+    }
+
+    _cancelStaleDrop() {
+        const w = this._staleWait;
+        this._staleWait = null;
+        w?.();
     }
 
     destroy() {
         this.destroyed = true;
         clearTimeout(this._timer);
+        this._cancelStaleDrop();
         this.map.off?.('moveend', this._onMove);
         this.scenes = [];
         this._dropStale();

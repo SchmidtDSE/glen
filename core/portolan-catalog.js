@@ -303,6 +303,7 @@ export class PortolanCatalog {
         const settings = Object.fromEntries(Object.entries({
             asset: im.asset, datetime: im.datetime, max_cloud: im.max_cloud, min_zoom: im.min_zoom,
             max_items: im.max_items, search_limit: im.search_limit, window_days: im.window_days,
+            prefer: im.prefer === 'date' ? 'date' : undefined,
         }).filter(([, v]) => v !== undefined));
         const bidx = Array.isArray(im.bidx) && im.bidx.length === 3 ? im.bidx : [1, 2, 3];
         const s = layerSettings(spec, {});
