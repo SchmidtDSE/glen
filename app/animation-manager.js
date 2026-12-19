@@ -192,10 +192,12 @@ export class TrajectoryAnimation {
             this.globalStart = Math.min(this.globalStart, times[0]);
             this.globalEnd = Math.max(this.globalEnd, end);
         }
-        // A seasonal clock plays the whole year, whatever the data covers.
+        // A seasonal clock plays exactly one year, whatever the data covers.
+        // A track that crosses the cycle's start runs past it, and is drawn
+        // there at the start of the next loop (trackTime, SchmidtDSE/glen#629).
         if (this.config.cycle === 'year' && this.tracksByEntity.size) {
             this.globalStart = 0;
-            this.globalEnd = Math.max(YEAR_MS, this.globalEnd);
+            this.globalEnd = YEAR_MS;
         }
     }
 
@@ -460,7 +462,7 @@ export class TrajectoryAnimation {
      * Build the frame at `time`: a point FeatureCollection (dots and labels)
      * and, in stepped mode with gridded data, the matching cell footprints.
      */
-    _buildFrame(time) {
+    _buildFrame(clock) {
         const { id_field, hex_resolution, show_idle, trail_segments } = this.config;
         const stepped = this.mode === 'stepped';
         const holdMs = this._holdMs();
@@ -473,6 +475,8 @@ export class TrajectoryAnimation {
             let pos;
             const track = this.tracksByEntity.get(id);
             if (track) {
+                const time = this.config.cycle === 'year'
+                    ? trackTime(track, clock, Math.max(trailMs, holdMs)) : clock;
                 // An idle entity (before its first fix or after its last) is
                 // left out, but its trail drains away after it arrives.
                 const idle = !stepped && show_idle === false
@@ -765,6 +769,19 @@ function circlePaint(paint) {
         if (k.startsWith('circle-') && k !== 'circle-color') out[k] = v;
     }
     return out;
+}
+
+/**
+ * The time to draw a track at on a seasonal clock reading `clock`. A track
+ * that crosses the cycle's start keeps its offsets past one year, so at the
+ * start of a loop it is drawn one year on, where it is still under way
+ * (SchmidtDSE/glen#629). `afterMs` is how long it lingers after its last fix
+ * (a trail or a hold).
+ */
+export function trackTime(track, clock, afterMs = 0) {
+    const next = clock + YEAR_MS;
+    const active = t => t >= track.start && t <= track.end + afterMs;
+    return !active(clock) && active(next) ? next : clock;
 }
 
 /**

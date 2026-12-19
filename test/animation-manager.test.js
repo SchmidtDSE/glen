@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     sampleTrack, cellBoundary, TrajectoryAnimation,
-    cycleYearStart, cycleOffset, cycleLabel, parseCycleDate, trailPieces, entityMatches,
+    cycleYearStart, cycleOffset, cycleLabel, parseCycleDate, trailPieces, entityMatches, trackTime,
     speedOptionsHtml,
 } from '../app/animation-manager.js';
 
@@ -287,6 +287,34 @@ describe('a seasonal trajectory layer', () => {
         const anim = layerFrom(features, { cycle: 'year', cycle_start: '08-01' });
         anim.setTime({ date: '05-01' });
         expect(anim._buildFrame(anim.animTime).points.features).toHaveLength(3);
+    });
+
+    it('loops one year, drawing a track that crosses the cycle start at the start of the next loop (SchmidtDSE/glen#629)', () => {
+        // A migration from 20 July to 19 August crosses the 1 August start.
+        const anim = layerFrom([...features, migration('mule-2014', 'Mule deer', '2014-07-20', 30)], cfg);
+        expect(anim.globalEnd).toBe(365 * DAY);
+        const moving = (date) => {
+            anim.setTime({ date });
+            return anim._buildFrame(anim.animTime).points.features.map(f => f.properties.id).sort();
+        };
+        expect(moving('07-25')).toEqual(['mule-2014']);
+        // early August: the same track, carried on from the end of the last loop
+        expect(moving('08-10')).toEqual(['mule-2014']);
+        expect(moving('10-12')).toEqual(['pronghorn-2012']);
+        // one loop is one year: duration_seconds covers it once
+        anim.config.duration_seconds = 120; anim.config.loop = true;
+        anim.animTime = 0; anim.lastFrame = 0; anim.visible = false;
+        globalThis.requestAnimationFrame ??= () => 0;
+        anim._tick(120_000 - 1);
+        expect(anim.animTime).toBeLessThan(365 * DAY);
+        anim._tick(120_000 + 1);
+        expect(anim.animTime).toBe(0);
+        // a track's own time: the clock, or one year on where it is still under way
+        const t = { start: 350 * DAY, end: 380 * DAY };
+        expect(trackTime(t, 10 * DAY)).toBe(375 * DAY);
+        expect(trackTime(t, 20 * DAY)).toBe(20 * DAY);
+        expect(trackTime(t, 20 * DAY, 5 * DAY)).toBe(385 * DAY);
+        expect(trackTime(t, 355 * DAY)).toBe(355 * DAY);
     });
 
     it('reports a date it cannot read', () => {
