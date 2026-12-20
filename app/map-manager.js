@@ -894,7 +894,6 @@ export class MapManager {
             if (!anim) return { success: false, error: `"${args.layer_id}" is still loading.` };
             if (!state.visible) {
                 this.showLayer(args.layer_id);
-                this.syncCheckbox?.(args.layer_id);
             }
             const r = anim.setTime({ date: args.date, play: args.play, speed: args.speed });
             if (!r.success) return { ...r, ...anim.describe() };
@@ -906,7 +905,6 @@ export class MapManager {
             if (!img) return { success: false, error: `"${args.layer_id}" is still loading.` };
             if (!state.visible) {
                 this.showLayer(args.layer_id);
-                this.syncCheckbox?.(args.layer_id);
             }
             const date = args.start || args.end ? `${args.start || '..'}/${args.end || '..'}` : args.date;
             const r = img.setTime({ date });
@@ -925,7 +923,6 @@ export class MapManager {
         }
         if (!state.visible) {
             this.showLayer(args.layer_id);
-            this.syncCheckbox?.(args.layer_id);
         }
         const range = {};
         if ('start' in args) range.start = args.start || null;
@@ -1028,15 +1025,25 @@ export class MapManager {
     // ---- Layer Visibility ----
 
     /**
-     * Show a layer.
-     * @param {string} layerId 
+     * Show a layer. This is the one way a layer is turned on, whoever asks:
+     * its checkbox, the agent, the report or the link (SchmidtDSE/glen#657).
+     * Its row, the legend and every `onVisibility` listener follow. A layer
+     * that was off is raised above the other layers, so the layer shown last
+     * is the one on top and the one a click reaches.
+     * @param {string} layerId
+     * @param {Object} [opts]
+     * @param {boolean} [opts.raise=true] false to put back a layer that was
+     *   on before (a link at start, a layer its `when` hid), where it was
      * @returns {Object} Result
      */
-    showLayer(layerId) {
+    showLayer(layerId, { raise = true } = {}) {
         const state = this.layers.get(layerId);
         if (!state) return { success: false, error: `Unknown layer: ${layerId}. Available: ${this.getLayerIds().join(', ')}` };
 
+        if (raise && !state.visible) this._raise(layerId);
         state.visible = true;
+        // shown directly, so no longer a member its toggle group hid for a missing version
+        state.toggleGroupHiddenForVersion = false;
         if (state.type === 'animation') {
             if (state.animation) state.animation.setVisible(true);
             return this._visibilityChanged(layerId, true);
@@ -1070,6 +1077,7 @@ export class MapManager {
         if (!state) return { success: false, error: `Unknown layer: ${layerId}. Available: ${this.getLayerIds().join(', ')}` };
 
         state.visible = false;
+        state.toggleGroupHiddenForVersion = false;
         if (state.type === 'animation') {
             if (state.animation) state.animation.setVisible(false);
             return this._visibilityChanged(layerId, false);
@@ -1087,10 +1095,55 @@ export class MapManager {
         return this._visibilityChanged(layerId, false);
     }
 
-    /** The result of showLayer or hideLayer, after telling onVisibilityChange (the app's link, app/link-state.js). */
+    /**
+     * onVisibility(fn) → unsubscribe; fn(layerId, visible) after showLayer or
+     * hideLayer, whoever called it: the link and the report listen here.
+     */
+    onVisibility(fn) {
+        (this._visibilityListeners ||= new Set()).add(fn);
+        return () => this._visibilityListeners.delete(fn);
+    }
+
+    /** The result of showLayer or hideLayer, after the layer's row and every listener follow. */
     _visibilityChanged(layerId, visible) {
-        try { this.onVisibilityChange?.(layerId, visible); } catch (err) { console.error('[Map] onVisibilityChange failed:', err); }
+        this._syncRow(layerId);
+        for (const fn of [...(this._visibilityListeners || [])]) {
+            try { fn(layerId, visible); } catch (err) { console.error('[Map] visibility listener failed:', err); }
+        }
         return { success: true, layer: layerId, displayName: this.layers.get(layerId)?.displayName, visible };
+    }
+
+    /**
+     * The given layers that are on, topmost first, in the map's draw order.
+     * @param {string[]} layerIds
+     * @returns {string[]}
+     */
+    visibleTopDown(layerIds) {
+        const on = layerIds.filter(id => this.layers.get(id)?.visible);
+        if (on.length < 2) return on;
+        const style = this.map?.getStyle?.()?.layers || [];
+        const index = new Map(style.map((l, i) => [l.id, i]));
+        const top = id => Math.max(-1, ...this._mapSublayersFor(id).map(sub => index.get(sub) ?? -1));
+        return on.sort((a, b) => top(b) - top(a));
+    }
+
+    /** Move a layer's map layers above every other registered layer's, keeping their own order. */
+    _raise(layerId) {
+        const state = this.layers.get(layerId);
+        // imagery and trajectories place their own sublayers
+        if (!state || state.type === 'animation' || state.type === 'imagery') return;
+        const own = this._mapSublayersFor(layerId);
+        const style = this.map?.getStyle?.()?.layers;
+        if (!own.length || !style) return;
+        const ownSet = new Set(own);
+        const others = new Set();
+        for (const id of this.layers.keys()) if (id !== layerId) for (const sub of this._mapSublayersFor(id)) others.add(sub);
+        let top = -1;
+        style.forEach((l, i) => { if (others.has(l.id)) top = i; });
+        if (top < 0 || style.findIndex(l => ownSet.has(l.id)) > top) return;
+        // just above the top one, so whatever the map draws over the layers stays over
+        const before = style.slice(top + 1).find(l => !ownSet.has(l.id))?.id;
+        for (const sub of own) if (this.map.getLayer(sub)) this.map.moveLayer(sub, before);
     }
 
     // ---- Uploaded Layers (client-side GeoJSON, opt-in — see upload-manager.js) ----
@@ -2415,7 +2468,7 @@ export class MapManager {
      * Toggle the cycle button's disabled attribute based on whether
      * there are 2+ visible non-animation layers (the minimum needed
      * for a visible cycle effect). Called from generateMenu, the
-     * checkbox change handler in generateControls, syncCheckbox, and
+     * checkbox change handler in generateControls, _syncRow, and
      * sendTopVisibleLayerToBack.
      */
     _refreshCycleBtnState() {
@@ -2818,8 +2871,8 @@ export class MapManager {
             } else {
                 // A member lacking the selected version stays off, but is
                 // remembered so picking a version it has brings it back.
-                state.toggleGroupHiddenForVersion = visible;
                 this.hideLayer(id);
+                state.toggleGroupHiddenForVersion = visible;
             }
         }
         this._syncToggleGroupRow(tg);
@@ -2848,15 +2901,14 @@ export class MapManager {
             if (idx < 0) {
                 unavailable.push(id);
                 if (state.visible) {
-                    state.toggleGroupHiddenForVersion = true;
                     this.hideLayer(id);
+                    state.toggleGroupHiddenForVersion = true;
                 }
                 continue;
             }
             this.switchVersion(id, idx);
             if (state.toggleGroupHiddenForVersion && !state.visible) {
-                state.toggleGroupHiddenForVersion = false;
-                this.showLayer(id);
+                this.showLayer(id, { raise: false });
             }
         }
         this._syncToggleGroupRow(tg);
@@ -3005,18 +3057,12 @@ export class MapManager {
         this._refreshCycleBtnState();
     }
 
-    /**
-     * Sync a checkbox to match current layer visibility
-     * (called when agent changes visibility programmatically).
-     */
-    syncCheckbox(layerId) {
+    /** A layer's checkbox (or its toggle group's) and the cycle button, after its visibility changed. */
+    _syncRow(layerId) {
         const state = this.layers.get(layerId);
         if (!state) return;
         const tg = state.toggleGroup && this._toggleGroups?.get(state.toggleGroup);
         if (tg) {
-            // The agent set this member directly, so it's no longer one the
-            // row hid for lacking a version.
-            state.toggleGroupHiddenForVersion = false;
             this._syncToggleGroupRow(tg);
             this._refreshCycleBtnState();
             return;

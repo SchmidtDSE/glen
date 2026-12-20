@@ -125,9 +125,7 @@ ${pickLayerNudge}`,
                 required: ['layer_id']
             },
             execute: (args) => {
-                const result = mapManager.showLayer(args.layer_id);
-                if (result.success) mapManager.syncCheckbox(args.layer_id);
-                return JSON.stringify(result);
+                return JSON.stringify(mapManager.showLayer(args.layer_id));
             },
         },
 
@@ -142,9 +140,7 @@ ${pickLayerNudge}`,
                 required: ['layer_id']
             },
             execute: (args) => {
-                const result = mapManager.hideLayer(args.layer_id);
-                if (result.success) mapManager.syncCheckbox(args.layer_id);
-                return JSON.stringify(result);
+                return JSON.stringify(mapManager.hideLayer(args.layer_id));
             },
         },
 

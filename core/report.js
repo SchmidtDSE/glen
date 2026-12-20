@@ -290,27 +290,12 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
         const kinds = report.kinds.filter(k => k.boundary);
         // A layer kind's outlines are its View layer (SchmidtDSE/glen#648): they
         // choose a subject only while the report is on show, so a click in View
-        // keeps the layer's own popup, and the layer is on while its kind is on
-        // show; the report turns off a layer it turned on when the kind is left.
+        // keeps the layer's own popup.
         const reportOnShow = () => {
             const active = sidebarHooks.tabs?.active;
             return !active || active === 'report' || (report.tabs || []).some(t => t.id === active);
         };
-        const shownByReport = new Set();
         const shownNow = (id, kind = report.kind) => outlinesShown(report, id, kind) && (!report.kindOf(id)?.layer || reportOnShow());
-        const syncLayers = (kind = report.kind) => {
-            for (const k of report.kinds) {
-                if (!k.layer || !k.boundary || !ctx.map?.layers) continue;
-                const on = ctx.map.layers.get(k.layer)?.visible === true;
-                if (shownNow(k.id, kind) && !on) {
-                    ctx.map.showLayer?.(k.layer);
-                    shownByReport.add(k.id);
-                } else if (!outlinesShown(report, k.id, kind) && shownByReport.has(k.id)) {
-                    shownByReport.delete(k.id);
-                    if (on) ctx.map.hideLayer?.(k.layer);
-                }
-            }
-        };
         if (kinds.length && ctx.map?.map) {
             ctx.map.ready.then(async () => {
                 const { addSubjectBoundary, expandFilter, filterUsesTokens } = await import('../app/subject-map.js');
@@ -355,7 +340,6 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
         if (report.shapeKinds.length) wireShapes(ctx, report);
         showOutlines = (kind = report.kind) => {
             for (const [id, o] of outlines) o.show(shownNow(id, kind));
-            syncLayers(kind);
         };
         report.onKind(showOutlines);
         if (report.kinds.some(k => k.layer)) document.addEventListener(TAB_EVENT, () => showOutlines());
@@ -383,11 +367,55 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     if (shown) report.showSections(shown, { source: 'start' });
     report.onSections((ids) => updateLink({ [SECTIONS_LINK_KEY]: sectionsLinkValue(report, ids) }));
     report.start({ initial: linkParams().get(SUBJECT_LINK_KEY) });
+    if (spec.subject && ctx.map?.onVisibility) wireLayerKinds(ctx.map, report);
     // start() sets the first kind without telling onKind. Outlines the map
     // drew while the Table was starting were shown for no kind, so hidden,
     // and could not be clicked.
     showOutlines();
     return report;
+}
+
+/**
+ * A layer kind and its View layer go through the map's one path for turning
+ * layers on and off (SchmidtDSE/glen#657), so View, the report's picker and
+ * the agent cannot disagree:
+ * - choosing the kind shows its layer, which is raised to the top;
+ * - showing the layer by any route (its checkbox, the agent, a link) shows the
+ *   kind in its tab's picker, and leaves the subject as it is;
+ * - hiding the layer of the kind a tab shows moves that tab to the topmost
+ *   layer kind still on, else to the subject's own kind, else the tab's first.
+ * Leaving a kind turns nothing off, and the report keeps no record of which
+ * layers it turned on.
+ * @param {Object} mapManager - showLayer, layers, onVisibility, visibleTopDown
+ * @param {Object} report
+ */
+export function wireLayerKinds(mapManager, report) {
+    const layerKinds = report.kinds.filter(k => k.layer && k.boundary);
+    if (!layerKinds.length) return;
+    const showKindLayer = (kind) => {
+        const k = report.kindOf(kind);
+        if (k?.layer && mapManager.layers?.get(k.layer)?.visible === false) mapManager.showLayer(k.layer);
+    };
+    report.onKind(showKindLayer);
+    showKindLayer(report.kind);   // start() chose it without telling onKind: a link's layer kind
+    mapManager.onVisibility((layerId, visible) => {
+        const mine = layerKinds.filter(k => k.layer === layerId);
+        if (visible) {
+            for (const k of mine) report.showKind(k.id);
+            return;
+        }
+        for (const k of mine) {
+            const tab = report.tabOf(k.id);
+            if (report.kindInTab(tab) !== k.id) continue;
+            const inTab = layerKinds.filter(o => report.tabOf(o.id) === tab);
+            const topLayer = mapManager.visibleTopDown?.([...new Set(inTab.map(o => o.layer))])?.[0];
+            const subjectKind = report.current?.kind;
+            const next = inTab.find(o => o.layer === topLayer)?.id
+                ?? (subjectKind != null && subjectKind !== k.id && report.tabOf(subjectKind) === tab ? subjectKind : null)
+                ?? report.firstKind(tab);
+            if (next != null && next !== k.id) report.showKind(next);
+        }
+    });
 }
 
 /** Whether the app's export is on: `true`, or a block not turned off. */

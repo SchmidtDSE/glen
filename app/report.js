@@ -68,6 +68,7 @@ export class Report {
         this.kind = null;
         this.tab = null;              // the subject tab on show, with subject.tabs (SchmidtDSE/glen#627)
         this._tabSubjects = new Map();   // tab id → the last subject chosen in it
+        this._tabKinds = new Map();      // tab id → the kind it was left on, or was given while hidden
         this._tabListeners = new Set();
         this.results = new Map();
         this.refResults = new Map();   // `${ref}|${section}/${query}` → a subject reference's rows
@@ -214,15 +215,16 @@ export class Report {
         // the reader has moved on: a choice still being found in the other tab is dropped
         this._picks++;
         this._pending = null;
+        const left = this._tabKinds.get(id);
         if (this.current && this.tabOf(this.current.kind) === id) {
             this.tab = id;
-            if (this.tabOf(this.kind) !== id) this._selectKind(this.current.kind);
+            if (this.tabOf(this.kind) !== id) this._selectKind(left ?? this.current.kind);
             this._tabChanged();
             return true;
         }
         const back = this._tabSubjects.get(id) || (tab.region ? regionRow(this.spec.subject.region) : null);
         this.tab = id;
-        this._selectKind(back ? back.kind : (tab.region ? REGION : tab.kinds[0]));
+        this._selectKind(left ?? (back ? back.kind : this.firstKind(id)));
         if (back) this._setCurrent(back, source);
         this._tabChanged();
         return true;
@@ -667,8 +669,38 @@ export class Report {
         return true;
     }
 
+    /**
+     * Show a kind in its tab's picker and leave the subject as it is: in the
+     * tab on show now, or in its own tab when the reader opens it. The map
+     * calls this when a kind's View layer is turned on or off (SchmidtDSE/glen#657).
+     */
+    showKind(kind) {
+        if (kind === REGION ? !this.spec.subject?.region : !this.kindOf(kind)) return false;
+        const tab = this.tabOf(kind);
+        if (!this.tabs || tab === this.tab) {
+            if (this.kind !== kind) this._selectKind(kind);
+        } else {
+            this._tabKinds.set(tab, kind);
+        }
+        return true;
+    }
+
+    /** The kind a tab opens on with nothing chosen: the region in its tab (or with no tabs), else its first kind. */
+    firstKind(tab) {
+        const t = this.tabs?.find(x => x.id === tab);
+        if (t) return t.region ? REGION : t.kinds[0];
+        return this.spec.subject?.region ? REGION : this.kinds[0]?.id;
+    }
+
+    /** The kind a tab's picker shows: the kind on show for the tab on show (or with no tabs), else the one it was left on. */
+    kindInTab(tab) {
+        if (!this.tabs || tab === this.tab) return this.kind;
+        return this._tabKinds.get(tab) ?? null;
+    }
+
     _selectKind(kind, { notify = true } = {}) {
         this.kind = kind;
+        if (this.tabs && kind != null) this._tabKinds.set(this.tabOf(kind), kind);
         if (kind !== REGION) this._loadList(kind);
         this._showKind();
         if (notify) {
