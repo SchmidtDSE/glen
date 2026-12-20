@@ -25,7 +25,7 @@
  */
 
 import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
-import { expand, matchesWhen } from './params.js';
+import { expand, matchesWhen, SUBJECT_KEYS } from './params.js';
 import { resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, lookupId, layerRow, idFilter, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
 import { shapeAoi, storedAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, filterExpression, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
 import { renderCard, pickRow } from './report-cards.js';
@@ -127,11 +127,20 @@ export class Report {
         return () => this._sectionListeners.delete(fn);
     }
 
-    /** Whether a section's `when.kind` takes in the subject's kind: the menu offers only those (SchmidtDSE/glen#627). */
+    /** What a `when` matches the subject by: its kind and that kind's tab (SchmidtDSE/glen#627, SchmidtDSE/glen#648). */
+    _subjectContext() {
+        const kind = this.current?.kind ?? null;
+        return { kind, tab: kind == null ? null : this.tabOf(kind) };
+    }
+
+    /**
+     * Whether a section's `when` takes in the subject, by its `kind`, `tab`
+     * and a `not` of them, leaving the controls aside: the menu offers only
+     * those (SchmidtDSE/glen#627).
+     */
     _kindApplies(item) {
-        const kind = item?.when?.kind;
-        if (kind === undefined) return true;
-        return (Array.isArray(kind) ? kind : [kind]).map(String).includes(String(this.current?.kind ?? null));
+        const when = subjectWhen(item?.when);
+        return !when || matchesWhen(when, [], {}, this._subjectContext());
     }
 
     _showMenu() {
@@ -243,9 +252,10 @@ export class Report {
         }
     }
 
-    /** Controls with a `when.kind` show only for that kind of subject, and none in a tab with no subject of its own. */
+    /** Controls with a `when.kind` or `when.tab` show only for that subject, and none in a tab with no subject of its own. */
     _syncContext() {
-        this.params?.setContext?.({ kind: this.current && this.subjectInTab() ? this.current.kind : null });
+        const kind = this.current && this.subjectInTab() ? this.current.kind : null;
+        this.params?.setContext?.({ kind, tab: kind == null ? null : this.tabOf(kind) });
     }
 
     /** The rows of a kind's list, each with its kind; empty until it loads. */
@@ -350,14 +360,13 @@ export class Report {
         if (menu && item?.cards && this.off.has(item.id)) return false;
         const when = item?.when;
         if (!when) return true;
-        const { kind, grouped, ...rest } = when;
-        // the Table's peers queries rank the first kind whatever subject is chosen
-        if (!subject) return !Object.keys(rest).length || matchesWhen(rest, this.params?.params || [], this.params?.values || {});
+        const { grouped, ...rest } = when;
+        // the Table's peers queries rank the first kind whatever subject is chosen:
+        // with no context, matchesWhen leaves the subject's kind and tab aside
+        if (!subject) return matchesWhen(rest, this.params?.params || [], this.params?.values || {});
         // a breakdown of an uploaded area by one of its columns (SchmidtDSE/glen#585)
         if (grouped !== undefined && Boolean(this.current?.shape_groups) !== (grouped === true || grouped === 'true')) return false;
-        if (kind !== undefined && !this._kindApplies(item)) return false;
-        if (!Object.keys(rest).length) return true;
-        return matchesWhen(rest, this.params?.params || [], this.params?.values || {});
+        return matchesWhen(rest, this.params?.params || [], this.params?.values || {}, this._subjectContext());
     }
 
     /** The cards of a section that apply now. */
@@ -1704,4 +1713,18 @@ function shapeHint(k, sources) {
 /** "a" or "an" before a word. */
 export function article(word) {
     return /^[aeiou]/i.test(String(word || '')) && !/^(eu|uni|use|one)/i.test(word) ? 'an' : 'a';
+}
+
+/** A `when`'s keys about the subject (`kind`, `tab`, and a `not` of them), or null with none. */
+export function subjectWhen(when) {
+    if (!when || typeof when !== 'object') return null;
+    const out = {};
+    for (const [k, v] of Object.entries(when)) {
+        if (SUBJECT_KEYS.includes(k)) out[k] = v;
+        else if (k === 'not') {
+            const inner = subjectWhen(v);
+            if (inner) out.not = inner;
+        }
+    }
+    return Object.keys(out).length ? out : null;
 }

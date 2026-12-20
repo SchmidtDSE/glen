@@ -36,7 +36,7 @@
  * chat gets an Export report button of its own.
  */
 
-import { loadReport, subjectBounds, isShapePick, REGION } from '../app/report-config.js';
+import { loadReport, subjectBounds, isShapePick, checkWhen, REGION } from '../app/report-config.js';
 import { Report } from '../app/report.js';
 import { updateLink, linkParams } from '../app/link-state.js';
 import { glenStylesheets } from './boot.js';
@@ -272,6 +272,10 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
         if (!k.layer) continue;
         const problem = resolveLayerKind(k, ctx.catalog, { layerCells: spec.subject.layer_cells, s3Sources: ctx.config?.s3_sources });
         if (problem) console.warn(`[report] ${problem}`);
+    }
+    // a control's `when` may name a subject tab too; the controls plugin cannot check it
+    for (const p of ctx.params?.params || []) {
+        try { checkWhen(p.when, spec.subject, `Control "${p.id}"`); } catch (err) { console.warn(`[report] ${err.message}`); }
     }
     const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane, extensions: ctx.reportExtensions || null, uploadTable });
     ctx.report = report;

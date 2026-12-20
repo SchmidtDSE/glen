@@ -101,15 +101,25 @@ export function paramTokenNames(p) {
  * Whether an item applies at the current settings. `when` maps a param id to
  * a value or a list of values; every param named must match. An item without
  * `when` always applies.
+ *
+ * Besides the controls, a `when` may name the report's subject: `kind`, its
+ * kind (SchmidtDSE/glen#627), and `tab`, the subject tab holding that kind
+ * (SchmidtDSE/glen#648), each matched only where the caller knows it
+ * (`context`). `not` holds a `when` of its own, and the item applies unless
+ * that matches: `{ "tab": "region", "not": { "kind": "region" } }`. What the
+ * caller cannot know is left out of a `not`, so it never excludes by a guess.
  */
 export function matchesWhen(when, params, values = {}, context = null) {
     if (!when) return true;
     return Object.entries(when).every(([id, want]) => {
-        // `kind` names the report's kind of subject (SchmidtDSE/glen#627): matched
-        // only where the caller knows it, and never held a value to its default
-        if (id === 'kind' && !params.some(x => x.id === 'kind')) {
-            if (context?.kind === undefined) return true;
-            return (Array.isArray(want) ? want : [want]).map(String).includes(String(context.kind));
+        // the subject's kind and tab, never held a value to a default
+        if (SUBJECT_KEYS.includes(id) && !params.some(x => x.id === id)) {
+            if (context?.[id] === undefined) return true;
+            return (Array.isArray(want) ? want : [want]).map(String).includes(String(context[id]));
+        }
+        if (id === 'not' && !params.some(x => x.id === 'not')) {
+            const known = knownWhen(want, params, context);
+            return !known || !matchesWhen(known, params, values, context);
         }
         const p = params.find(x => x.id === id);
         const v = values[id] ?? (p ? paramDefault(p) : undefined);
@@ -119,6 +129,18 @@ export function matchesWhen(when, params, values = {}, context = null) {
         if (Array.isArray(v) && p?.multiple) return v.length > 0 && v.every(x => wants.some(w => sameValue(w, x)));
         return wants.some(w => sameValue(w, v));
     });
+}
+
+/** What a `when` may name about the report's subject, besides the controls. */
+export const SUBJECT_KEYS = ['kind', 'tab'];
+
+/** A `not`'s keys the caller can decide, or null when it can decide none. */
+function knownWhen(when, params, context) {
+    if (!when || typeof when !== 'object') return null;
+    const out = Object.fromEntries(Object.entries(when).filter(([id]) => (
+        !(SUBJECT_KEYS.includes(id) && !params.some(x => x.id === id)) || context?.[id] !== undefined
+    )));
+    return Object.keys(out).length ? out : null;
 }
 
 /**

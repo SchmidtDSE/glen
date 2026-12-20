@@ -906,7 +906,7 @@ A layer kind may still give `search` and `lookup` queries to be found by name. I
 }
 ```
 
-Every kind is in one tab, and `"region": true` marks the tab that holds the region. A tab's id may not be `layers`, `report`, `table` or `chat`; `sidebar.open` takes it, or its label. There is still one subject: choosing one moves it to its tab, and when a subject tab is on show the sidebar shows that tab, while from View, Table or Chat it only gets a dot. A tab the reader opens brings back the subject last chosen in it, or the region in the region's tab. A tab with neither shows its picker alone, runs none of its sections, and leaves the subject as it was until the reader picks one. In each tab the picker offers only its kinds, and sections, menu chips and controls with a `when` naming a kind show only while the subject is the tab's. The link, `choose_subject` and the export work as with one tab.
+Every kind is in one tab, and `"region": true` marks the tab that holds the region. A tab's id may not be `layers`, `report`, `table` or `chat`; `sidebar.open` takes it, or its label. There is still one subject: choosing one moves it to its tab, and when a subject tab is on show the sidebar shows that tab, while from View, Table or Chat it only gets a dot. A tab the reader opens brings back the subject last chosen in it, or the region in the region's tab. A tab with neither shows its picker alone, runs none of its sections, and leaves the subject as it was until the reader picks one. In each tab the picker offers only its kinds, and sections, menu chips and controls with a `when` naming a kind or a `tab` show only while the subject is the tab's. The link, `choose_subject` and the export work as with one tab.
 
 **A drawn or uploaded area.** A kind with `"pick": ["draw", "upload"]` (or either one) is an area the reader draws on the map or uploads as a GeoJSON file of polygons or points, or a CSV file of points, and needs no list ([#585](https://github.com/SchmidtDSE/glen/issues/585)). With the kind on show, the picker offers Draw an area and Upload a file, which start the [draw](#plugins) and [uploads](#geojson-upload) plugins; a button whose plugin the app does not load is left out. The polygons are filled with H3 resolution-10 cells once, and the cells listed compacted when that is shorter SQL than the polygons, so each section reads the same cells without filling again. The area is given to queries as `{{SHAPE}}`, SQL with `h0`, `h8` and `h10`, and the kind's `cells` is `{{SHAPE}}` unless it says how to use it, for example joined to the land grid:
 
@@ -927,6 +927,14 @@ A file of points (occurrence records, say) is the subject as the resolution-10 c
 with the query grouping by `grp`, for example `… JOIN ({{SHAPE_GROUPS}}) a ON e.h0 = a.h0 AND e.h10 = a.h10 … GROUP BY grp`.
 
 **What shows when.** A section, a card or a bar series may carry `when`: control values (`{ "manager": "all" }`, as for charts), `kind`, a kind id or `region` or a list of them, and `grouped` (above). What does not apply is hidden, its queries wait until it shows, and the saved report and `choose_subject` leave it out.
+
+With [subject tabs](#report-and-table), `tab` names a tab, or a list of them: what carries it applies while the subject is one of that tab's, one of its kinds or the region in the region's tab. `not` holds a `when` of its own, and what carries it applies unless that matches ([#648](https://github.com/SchmidtDSE/glen/issues/648)). Together they keep a section to a tab without listing its kinds, so a kind added to the tab needs no other edit:
+
+```json
+{ "id": "ecosystems", "when": { "tab": "region", "not": { "kind": "region" } }, … }
+```
+
+Every key of a `when` must match, `not` included: `{ "tab": "region", "not": { "kind": ["region", "pa"] }, "counted": "pa_oecm" }`. A `tab` that is not one of the subject's tabs, or a `tab` in an app with no subject tabs, stops the report with an error that names it.
 
 ### References
 
@@ -1007,7 +1015,7 @@ A query marked `"peers": true` returns every subject's rows, with an `id` column
 
 Number cards in a section sit together in a row of tiles. `method` folds under the section's cards.
 
-With `"report": { "section_menu": true }` (or `{ "label": "Themes" }` to name it), the Explore tab offers a chip per section above the report, as glen-charts' explorer offers its themes. All are on at first; a section the reader turns off is hidden, runs no queries and is left out of the saved report and of what the agent is told, and the link keeps the sections on show (`?sections=habitat,water`, or `none`). A section with `"in_menu": false` stays out of the menu and is always shown, as an overview would be. A section whose `when` names a `kind` has a chip only while the subject is of that kind. A section's `peers` query that no card reads, the Table tab's, runs whichever sections are on show.
+With `"report": { "section_menu": true }` (or `{ "label": "Themes" }` to name it), the Explore tab offers a chip per section above the report, as glen-charts' explorer offers its themes. All are on at first; a section the reader turns off is hidden, runs no queries and is left out of the saved report and of what the agent is told, and the link keeps the sections on show (`?sections=habitat,water`, or `none`). A section with `"in_menu": false` stays out of the menu and is always shown, as an overview would be. A section whose `when` names a `kind` or `tab` has a chip only while the subject is of that kind or tab (and not of a kind its `not` names). A section's `peers` query that no card reads, the Table tab's, runs whichever sections are on show.
 
 With `"report": { "lazy": true }`, a section runs its queries only when it comes within a screen of the view, and each new subject starts over, so only the sections in view run at once ([#585](https://github.com/SchmidtDSE/glen/issues/585)). A report whose lower sections are slow, such as a species' habitat and climate over a continent-wide range, then answers the first sections in seconds. A section's own `"lazy": false` (or `true`) overrides the report's. A section not yet in view says it loads when scrolled to, is left out of the saved report, and is listed to the agent as not loaded; peers queries run regardless, for the Table tab.
 
@@ -1484,7 +1492,7 @@ A control is written in the form of a glen-charts param: an id, a label, a token
 | `control` | How it is drawn: `"segmented"` (buttons), `"select"` (a menu), `"slider"` (one of ordered options) or `"range"` (two handles over ordered stops). Without it, five options or fewer are buttons and more are a menu. |
 | `default` | The starting value; two options for a range. Defaults to the first option, or a range's full span. |
 | `format` | A label for bare option values, with `{}` for the value: `"{} km"`. |
-| `when` | `{ "<control id>": value or [values] }`: show the control only at those settings of the controls before it. Elsewhere it is hidden and held at its default. `kind`, a kind id of the [report's subject](#subject) or `region` or a list of them, shows the control only while the subject is of that kind; there it is hidden but keeps its value, and the agent cannot set it ([#627](https://github.com/SchmidtDSE/glen/issues/627)). |
+| `when` | `{ "<control id>": value or [values] }`: show the control only at those settings of the controls before it. Elsewhere it is hidden and held at its default. `kind`, a kind id of the [report's subject](#subject) or `region` or a list of them, shows the control only while the subject is of that kind; there it is hidden but keeps its value, and the agent cannot set it ([#627](https://github.com/SchmidtDSE/glen/issues/627)). `tab` and `not` work as for a [section](#report-and-table) ([#648](https://github.com/SchmidtDSE/glen/issues/648)). |
 | `tokens` | On a range, the two token names, low then high. Defaults to `{{TOKEN_MIN}}` and `{{TOKEN_MAX}}`. |
 | `all_label` | On a range, what to show when the full span is chosen, such as "All years". |
 

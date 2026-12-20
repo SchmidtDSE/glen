@@ -699,10 +699,13 @@
       "label": "Protection",
       "color": "#5b8cc0",
       "when": {
-        "kind": [
-          "country",
-          "province"
-        ]
+        "tab": "region",
+        "not": {
+          "kind": [
+            "region",
+            "basin"
+          ]
+        }
       },
       "blurb": "How much of the area's land lies in protected areas and OECMs, against the 30% target.",
       "queries": {
@@ -760,12 +763,7 @@
       "label": "Land",
       "color": "#8a6d1f",
       "when": {
-        "kind": [
-          "region",
-          "country",
-          "province",
-          "basin"
-        ]
+        "tab": "region"
       },
       "blurb": "The area's land, from Overture Maps divisions (February 2026).",
       "queries": {
