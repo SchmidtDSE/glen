@@ -1630,9 +1630,19 @@ The browser writes the file directly, so the bucket needs anonymous `PUT` **and*
 
 **Colour range.** A `COUNT` or `SUM` tileset is coloured over each H3 level's own minimum and maximum, since its values grow about seven times from one level to the next. An `AVG`, `MIN` or `MAX` tileset keeps one scale at every level, so it is coloured over its finest level's range at every zoom, and a colour means the same value whichever level is on screen ([#521](https://github.com/SchmidtDSE/glen/issues/521)). A `range` of `[min, max]` puts that one range on every level instead, as when a hex layer should match another layer's legend ([#520](https://github.com/SchmidtDSE/glen/issues/520)). Calling `add_hex_tile_layer` again for a tileset already on the map recolours it in place with the call's `range`, `scale`, `palette` or `value_column`; changing its opacity or 3D still means removing it first.
 
-**Live hex layers.** With the [controls plugin](#controls), a hex layer can follow the settings as a chart does ([#426](https://github.com/SchmidtDSE/glen/issues/426)). Its SQL uses the controls' `{{TOKEN}}`s; glen runs `register_hex_tiles` itself at the current settings and, when the reader changes a control the SQL uses, builds the tiles again and points the same layer at them. The layer keeps its id (`hex-<layer_id>`), its row in the layer panel and whether it is shown, and its colour scale and legend follow the new values. While the tiles build, its row says it is updating, and a failed build is reported there. A layer the reader removes stops updating.
+**Live hex layers.** With the [controls plugin](#controls) or a report, a hex layer can follow the settings as a chart does ([#426](https://github.com/SchmidtDSE/glen/issues/426)). Its SQL uses the controls' `{{TOKEN}}`s; glen runs `register_hex_tiles` itself at the current settings and, when the reader changes a control the SQL uses, builds the tiles again and points the same layer at them. The layer keeps its id (`hex-<layer_id>`), its row in the layer panel and whether it is shown, and its colour scale and legend follow the new values. While the tiles build, its row says it is updating, and a failed build is reported there. A layer the reader removes stops updating.
 
 The plugin's `layers` option lists live hex layers to draw when the app opens. Each is an `add_hex_tile_layer` call with `layer_id`, `sql` (the `register_hex_tiles` SELECT, its first column an H3 index) and `agg` (`register_hex_tiles`' aggregation: `COUNT`, the default, `SUM`, `AVG`, `MIN`, `MAX` or `COUNT_DISTINCT`), and the tool's styling arguments (`value_column`, `display_name`, `palette`, `scale`, `range`, `opacity`, `extrude`). An optional `when` hides the layer, its row and its legend at other settings, as it hides a chart. A hidden layer's tiles are not built until it is shown again, and a layer the reader turned off stays off.
+
+**Live hex layers over the report.** In an app with a [report](#report-and-table), a live hex layer's SQL takes the report's tokens as a section's queries do ([#626](https://github.com/SchmidtDSE/glen/issues/626)): the subject's `{{ID}}`, `{{NAME}}`, `{{KIND}}`, `{{CELLS}}` and `{{RES}}`, the app's own `tokens` and the controls'. The layer is built again whenever its SQL comes out different, after a new subject or a control, and its `when` is a section's `when`, so it may name the subject's `kind` or `tab`. A layer whose SQL needs a subject waits, its row hidden, until one is chosen. This colours the chosen subject's cells on the map, such as a species' range or a plan's project areas:
+
+```json
+{ "url": "core/plugins/hex.js", "options": { "layers": [
+  { "layer_id": "species-range", "display_name": "Chosen species' range",
+    "sql": "WITH {{RANGE_CELLS}} SELECT cell AS h3, 1 AS n FROM rng",
+    "agg": "COUNT", "fit_bounds": false, "when": { "kind": "species" } }
+] } }
+```
 
 ```json
 { "url": "https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/core/plugins/hex.js",
