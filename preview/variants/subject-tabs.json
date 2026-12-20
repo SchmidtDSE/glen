@@ -271,6 +271,7 @@
         "singular": "Basin",
         "plural": "Basins",
         "layer": "hydrobasins/unified-pmtiles",
+        "name": "Basin {HYBAS_ID} ({SUB_AREA} km²)",
         "area_prop": "SUB_AREA"
       }
     ],

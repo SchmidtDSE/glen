@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { loadReport, layerRow, idFilter } from '../app/report-config.js';
 import { Report } from '../app/report.js';
-import { resolveLayerKind, startReport } from '../core/report.js';
+import { resolveLayerKind, startReport, nameFromTiles } from '../core/report.js';
 import { boundaryIds, boundaryLayers } from '../app/subject-map.js';
 import { sidebarHooks } from '../app/layout-manager.js';
 import { TAB_EVENT } from '../app/sidebar-tabs.js';
@@ -184,6 +184,49 @@ describe('a layer kind in the report', () => {
         // the picker of a kind chosen only on the map says so
         report.setKind('basin');
         expect(document.querySelector('.report-hint')?.textContent).toBe('Click a Basin on the map.');
+    });
+
+    // SchmidtDSE/glen#662: a link gives no feature to name the subject from
+    it("names a basin from a link once the map has its tiles, and re-runs only a query that reads its name", async () => {
+        const spec = await load({ ...config, sections: [{ id: 's', queries: { a: 'AREA {{CELLS}}', b: "NAME '{{NAME}}'" }, cards: [{ type: 'number', query: 'a', field: 'n' }, { type: 'number', query: 'b', field: 'n' }] }] });
+        const k = spec.subject.kinds[1];
+        resolveLayerKind(k, fakeCatalog(), { layerCells: LAYER_CELLS });
+        k.name = '{NAME}';
+        const query = vi.fn(async (sql) => (sql === 'COUNTRIES' ? [{ id: 'KE', name: 'Kenya' }] : [{ n: 1 }]));
+        const report = new Report({ spec, query, pane: document.getElementById('pane') });
+        await report.start({ initial: 'basin:1060000010' });
+        await vi.waitFor(() => expect(report.current?.name).toBe('Basin 1060000010'));
+        await vi.waitFor(() => expect(query.mock.calls.map(c => c[0])).toContain("NAME 'Basin 1060000010'"));
+        let tiles = [];
+        const idle = [];
+        const map = {
+            getLayer: (id) => (id === 'layer-hydrobasins/unified-pmtiles' ? { source: 'src-basins' } : null),
+            querySourceFeatures: vi.fn((source, { sourceLayer, filter }) => {
+                expect([source, sourceLayer]).toEqual(['src-basins', 'hydrobasins_level_06']);
+                return tiles.filter(f => String(f.properties.HYBAS_ID) === filter[2]);
+            }),
+            on: (event, fn) => { if (event === 'idle') idle.push(fn); },
+        };
+        const heard = vi.fn();
+        report.subscribe(heard);
+        nameFromTiles(map, report);
+        expect(report.current.name).toBe('Basin 1060000010');
+        // the feature arrives with its tiles
+        tiles = [{ properties: { HYBAS_ID: 1060000010, NAME: 'Congo' } }];
+        const before = query.mock.calls.length;
+        idle.forEach(fn => fn());
+        expect(report.current).toEqual({ id: '1060000010', name: 'Congo', kind: 'basin' });
+        expect(document.querySelector('.report-subject').textContent).toBe('Congo');
+        await vi.waitFor(() => expect(query.mock.calls.slice(before).map(c => c[0])).toEqual(["NAME 'Congo'"]));
+        // the same subject is not looked for again, and listeners heard nothing
+        const looks = map.querySourceFeatures.mock.calls.length;
+        idle.forEach(fn => fn());
+        expect(map.querySourceFeatures.mock.calls.length).toBe(looks);
+        expect(heard).not.toHaveBeenCalled();
+        // a clicked basin is named already; a renamed subject that is no longer current is left alone
+        report.choose('1060000011', { kind: 'basin', source: 'map', properties: { HYBAS_ID: 1060000011, NAME: 'Nile' } });
+        expect(report.current.name).toBe('Nile');
+        expect(report.nameFromFeature('basin', '1060000010', { NAME: 'Congo' })).toBe(false);
     });
 
     async function start(cfg = config) {
