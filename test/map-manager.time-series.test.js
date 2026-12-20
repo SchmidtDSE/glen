@@ -181,10 +181,11 @@ describe('raster time series in MapManager (#421)', () => {
 
     it('setTime shows a hidden layer', async () => {
         const mm = await makeManager({ visible: false });
-        mm.syncCheckbox = vi.fn();
+        const heard = [];
+        mm.onVisibility((id, visible) => heard.push([id, visible]));
         await mm.setTime({ layer_id: 'sst', date: '2026-01-03' });
         expect(mm.layers.get('sst').visible).toBe(true);
-        expect(mm.syncCheckbox).toHaveBeenCalledWith('sst');
+        expect(heard).toEqual([['sst', true]]);
         mm.map.tileDone(id(3));
         expect(mm.map.opacity(id(3))).toBe(0.8);
     });

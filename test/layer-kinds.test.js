@@ -143,7 +143,7 @@ describe('a layer kind in the report', () => {
         expect(document.querySelector('.report-hint')?.textContent).toBe('Click a Basin on the map.');
     });
 
-    async function start() {
+    async function start(cfg = config) {
         const clicks = new Map();
         const visible = new Map();
         const map = {
@@ -154,21 +154,29 @@ describe('a layer kind in the report', () => {
             setLayoutProperty(id, prop, v) { if (prop === 'visibility') visible.set(id, v); },
             fitBounds() {}, easeTo() {}, flyTo() {},
         };
-        const layers = new Map([['hydrobasins/unified-pmtiles', { visible: false }]]);
+        const layers = new Map([['hydrobasins/unified-pmtiles', { visible: false }], ['ecoregions/pmtiles', { visible: false }]]);
+        // MapManager's one path: show raises to the top, and every listener hears
+        const listeners = new Set();
+        let order = [...layers.keys()];   // bottom to top
+        const set = (id, visible) => { layers.get(id).visible = visible; listeners.forEach(fn => fn(id, visible)); };
         const mapManager = {
             map, ready: Promise.resolve(), addStateSection() {}, layers,
-            showLayer: vi.fn((id) => { layers.get(id).visible = true; }),
-            hideLayer: vi.fn((id) => { layers.get(id).visible = false; }),
+            showLayer: vi.fn((id) => { if (!layers.get(id).visible) order = [...order.filter(x => x !== id), id]; set(id, true); }),
+            hideLayer: vi.fn((id) => set(id, false)),
+            onVisibility: (fn) => listeners.add(fn),
+            visibleTopDown: (ids) => [...order].reverse().filter(id => ids.includes(id) && layers.get(id).visible),
         };
         const query = vi.fn(async (sql) => (sql === 'COUNTRIES' ? [{ id: 'KE', name: 'Kenya' }] : [{ n: 1 }]));
-        const ctx = { config, query, catalog: fakeCatalog(), tools: { registerLocal() {} }, layout: { menuMountId: 'pane' }, map: mapManager };
+        const catalog = fakeCatalog();
+        catalog.layers.set('ecoregions/pmtiles', { kind: 'vector', datasetId: 'ecoregions', url: 'https://x/eco.pmtiles', sourceLayer: 'eco', fields: { ECO_ID: 'Number' } });
+        const ctx = { config: cfg, query, catalog, tools: { registerLocal() {} }, layout: { menuMountId: 'pane' }, map: mapManager };
         const report = await startReport(ctx, { base: 'https://app.test/', fetchText });
-        await vi.waitFor(() => expect(clicks.size).toBe(1));
+        await vi.waitFor(() => expect(clicks.size).toBe(report.kinds.filter(k => k.boundary).length));
         const fill = boundaryIds('basin').layers.fill;
         return { report, map, mapManager, layers, click: (features) => clicks.get(fill)({ features }), shown: () => visible.get(fill) };
     }
 
-    it("draws over the View layer's own source, turns the layer on with its kind and off again, and names a clicked basin", async () => {
+    it("draws over the View layer's own source, turns the layer on with its kind and leaves it on, and names a clicked basin", async () => {
         const { report, map, mapManager, layers, click, shown } = await start();
         // the View layer's source, not a second copy of its tiles
         expect(map.addSource).not.toHaveBeenCalled();
@@ -181,9 +189,66 @@ describe('a layer kind in the report', () => {
         expect(report.current).toEqual({ id: '1060000010', name: 'Basin 1060000010', kind: 'basin' });
         report.choose('KE', { kind: 'country' });
         await vi.waitFor(() => expect(report.current?.id).toBe('KE'));
-        expect(mapManager.hideLayer).toHaveBeenCalledWith('hydrobasins/unified-pmtiles');
-        expect(layers.get('hydrobasins/unified-pmtiles').visible).toBe(false);
+        // leaving the kind turns nothing off (SchmidtDSE/glen#657); its outlines stop taking clicks
+        expect(mapManager.hideLayer).not.toHaveBeenCalled();
+        expect(layers.get('hydrobasins/unified-pmtiles').visible).toBe(true);
         expect(shown()).toBe('none');
+    });
+
+    // SchmidtDSE/glen#657: View, the picker and the agent go through one path
+    it('shows the kind when its layer is turned on anywhere, and keeps the subject', async () => {
+        const { report, mapManager, shown } = await start();
+        report.choose('KE', { kind: 'country' });
+        await vi.waitFor(() => expect(report.current?.id).toBe('KE'));
+        mapManager.showLayer('hydrobasins/unified-pmtiles');   // its checkbox, or the agent
+        expect(report.kind).toBe('basin');
+        expect(report.current.id).toBe('KE');
+        expect(shown()).toBe('visible');
+        expect(document.querySelector('.report-hint')?.textContent).toBe('Click a Basin on the map.');
+    });
+
+    it("moves to the subject's kind when the kind's layer is turned off", async () => {
+        const { report, mapManager, shown } = await start();
+        report.choose('KE', { kind: 'country' });
+        await vi.waitFor(() => expect(report.current?.id).toBe('KE'));
+        report.setKind('basin');
+        mapManager.hideLayer('hydrobasins/unified-pmtiles');
+        expect(report.kind).toBe('country');
+        expect(shown()).toBe('none');
+        // the region, with no subject of another kind
+        report.setKind('region');
+        report.setKind('basin');
+        mapManager.hideLayer('hydrobasins/unified-pmtiles');
+        expect(report.kind).toBe('region');
+    });
+
+    it('a report-drawn kind leaves the View layers on; the layer shown last is the kind', async () => {
+        const eco = { id: 'eco', singular: 'Ecoregion', plural: 'Ecoregions', layer: 'ecoregions/pmtiles', id_prop: 'ECO_ID' };
+        const { report, mapManager, layers } = await start({ ...config, subject: { ...config.subject, kinds: [...config.subject.kinds, eco] } });
+        report.setKind('basin');
+        report.setKind('eco');
+        expect(layers.get('hydrobasins/unified-pmtiles').visible).toBe(true);
+        expect(mapManager.visibleTopDown(['hydrobasins/unified-pmtiles', 'ecoregions/pmtiles'])).toEqual(['ecoregions/pmtiles', 'hydrobasins/unified-pmtiles']);
+        report.setKind('country');
+        expect(layers.get('ecoregions/pmtiles').visible).toBe(true);
+        expect(report.kind).toBe('country');
+        // turning off the kind on show falls to the topmost layer kind still on
+        report.setKind('eco');
+        mapManager.hideLayer('ecoregions/pmtiles');
+        expect(report.kind).toBe('basin');
+    });
+
+    it("with subject tabs, a layer turned on from another tab waits for its own tab's picker", async () => {
+        const tabbed = { ...config, subject: { ...config.subject, kinds: [...config.subject.kinds, { id: 'species', singular: 'Species', plural: 'Species', list: 'SPECIES', cells: 'RANGE {{ID}}' }],
+            tabs: [{ id: 'region', label: 'Region', kinds: ['country', 'basin'], region: true }, { id: 'species', label: 'Species', kinds: ['species'] }] } };
+        const { report, mapManager } = await start(tabbed);
+        report.openTab('species');
+        mapManager.showLayer('hydrobasins/unified-pmtiles');
+        expect(report.kind).toBe('species');
+        expect(report.kindInTab('region')).toBe('basin');
+        report.openTab('region');
+        expect(report.kind).toBe('basin');
+        expect(report.current.kind).toBe('region');
     });
 
     it('chooses a basin only while the report is on show, so a click in View keeps its popup', async () => {

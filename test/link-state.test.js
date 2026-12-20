@@ -77,10 +77,11 @@ function fakeMapManager(visible) {
             getCenter: () => ({ lng: -77.3, lat: 18.1 }),
             getZoom: () => 9, getBearing: () => 0, getPitch: () => 0,
         },
-        showLayer: vi.fn((id) => { layers.get(id).visible = true; mm.onVisibilityChange?.(id, true); }),
-        hideLayer: vi.fn((id) => { layers.get(id).visible = false; mm.onVisibilityChange?.(id, false); }),
-        syncCheckbox: vi.fn(),
+        showLayer: vi.fn((id) => { layers.get(id).visible = true; listeners.forEach(fn => fn(id, true)); }),
+        hideLayer: vi.fn((id) => { layers.get(id).visible = false; listeners.forEach(fn => fn(id, false)); }),
+        onVisibility: (fn) => listeners.add(fn),
     };
+    const listeners = new Set();
     return { mm, handlers };
 }
 
@@ -91,9 +92,9 @@ describe('bindMapLink', () => {
         const res = bindMapLink(mm, ['a', 'b', 'c']);
         expect(res.layers).toEqual(['b', 'c']);
         expect(mm.hideLayer).toHaveBeenCalledWith('a');
-        expect(mm.showLayer).toHaveBeenCalledWith('b');
-        expect(mm.showLayer).not.toHaveBeenCalledWith('c');
-        expect(mm.syncCheckbox.mock.calls.map(c => c[0])).toEqual(['a', 'b']);
+        // put back in the app's own draw order: a link does not say which was on top
+        expect(mm.showLayer).toHaveBeenCalledWith('b', { raise: false });
+        expect(mm.showLayer.mock.calls.map(c => c[0])).toEqual(['b']);
         expect(mm.layers.get('hex-1').visible).toBe(false);
         expect(location.search).toBe('?layers=b,c');
     });

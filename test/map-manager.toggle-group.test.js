@@ -91,11 +91,11 @@ describe('MapManager toggle groups (#349)', () => {
         mm.generateControls(container);
         const cb = container.querySelector('#toggle-tg-g');
 
-        mm.showLayer('b/cog'); mm.syncCheckbox('b/cog');
+        mm.showLayer('b/cog');
         expect(cb.checked).toBe(false);
         expect(cb.indeterminate).toBe(true);
 
-        mm.showLayer('a/cog'); mm.syncCheckbox('a/cog');
+        mm.showLayer('a/cog');
         expect(cb.checked).toBe(true);
         expect(cb.indeterminate).toBe(false);
     });
@@ -171,7 +171,7 @@ describe('MapManager toggle groups (#349)', () => {
         it('does not resurrect a member the agent hid on purpose', () => {
             const cb = container.querySelector('#toggle-tg-mtbs');
             cb.checked = true; click(cb);
-            mm.hideLayer('mtbs-ak/sev'); mm.syncCheckbox('mtbs-ak/sev');
+            mm.hideLayer('mtbs-ak/sev');
 
             mm.switchToggleGroupVersion('MTBS', '1986');
             expect(mm.layers.get('mtbs-ak/sev').visible).toBe(false);

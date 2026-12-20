@@ -21,7 +21,6 @@ function fakeMap() {
         hideLayer(id) { layers.get(id).visible = false; },
         showLayer(id) { layers.get(id).visible = true; },
         setLayerRowHidden(id, h) { this.rowHidden.set(id, h); },
-        syncCheckbox() {},
     };
 }
 

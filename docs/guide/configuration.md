@@ -868,7 +868,9 @@ A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's 
   "cells": "…{{ID}}…" }
 ```
 
-**A kind from a View layer.** A kind may name one of the app's PMTiles layers instead of a list, so its features become subjects chosen by a click, such as HydroBASINS' basins ([#648](https://github.com/SchmidtDSE/glen/issues/648)). Its outlines are the layer itself; the report adds only the chosen feature's line, and turns the layer on while the kind is on show (and off again when the reader leaves the kind, if the report turned it on). A click chooses a feature only while the report's tab is on show, so in View a click keeps the layer's own popup.
+**A kind from a View layer.** A kind may name one of the app's PMTiles layers instead of a list, so its features become subjects chosen by a click, such as HydroBASINS' basins ([#648](https://github.com/SchmidtDSE/glen/issues/648)). Its outlines are the layer itself; the report adds only the chosen feature's line. A click chooses a feature only while the report's tab is on show, so in View a click keeps the layer's own popup.
+
+The kind and its layer go through the one path every layer takes ([#657](https://github.com/SchmidtDSE/glen/issues/657)), so View, the picker and the chat always agree. Choosing the kind turns its layer on, and its checkbox in View follows. Turning the layer on by any route (its checkbox, the chat, a link) shows the kind in its tab's picker, and the subject stays until the reader clicks a feature. A layer turned on is drawn above the others, so the layer shown last is the kind on show and the one a click reaches. Turning off the layer of the kind on show moves the picker to the topmost layer kind still on, else to the subject's own kind, else to the tab's first. Leaving a kind turns nothing off, and choosing a kind the report draws itself, such as Country, leaves the View layers as they are.
 
 ```json
 "subject": {

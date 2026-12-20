@@ -127,8 +127,7 @@ export class LiveHexLayers {
             e.hiddenByWhen = false;
             if (onMap) {
                 this.map.setLayerRowHidden?.(id, false);
-                if (e.wasVisible) this.map.showLayer?.(id);
-                this.map.syncCheckbox?.(id);
+                if (e.wasVisible) this.map.showLayer?.(id, { raise: false });
             }
         }
         if (shown && e.stale) this._schedule(id);

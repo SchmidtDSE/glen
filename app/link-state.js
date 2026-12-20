@@ -125,8 +125,8 @@ export function linkParams(win = globalThis.window) {
  * link's `map` and `layers` up to date as the reader moves the map and turns
  * layers on and off.
  *
- * @param {Object} mapManager - MapManager: map, layers, showLayer, hideLayer,
- *   syncCheckbox and the onVisibilityChange hook
+ * @param {Object} mapManager - MapManager: map, layers, showLayer, hideLayer
+ *   and onVisibility
  * @param {string[]} layerIds - the app's catalog layers, the only ones a link names
  * @param {Object} [opts]
  * @param {Window} [opts.win]
@@ -142,8 +142,8 @@ export function bindMapLink(mapManager, layerIds, { win = globalThis.window } = 
         const on = new Set(wanted);
         for (const id of layerIds) {
             if (on.has(id) === isOn(id)) continue;
-            if (on.has(id)) mapManager.showLayer(id); else mapManager.hideLayer(id);
-            mapManager.syncCheckbox?.(id);
+            // the app's own draw order: a link does not say which layer was on top
+            if (on.has(id)) mapManager.showLayer(id, { raise: false }); else mapManager.hideLayer(id);
         }
     }
 
@@ -158,7 +158,7 @@ export function bindMapLink(mapManager, layerIds, { win = globalThis.window } = 
         updateLink({ map: formatMapView({ center: [c.lng, c.lat], zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() }) }, win);
     };
     mapManager.map.on('moveend', writeView);
-    mapManager.onVisibilityChange = writeLayers;
+    mapManager.onVisibility(writeLayers);
     writeLayers();
     return { layers: wanted };
 }
