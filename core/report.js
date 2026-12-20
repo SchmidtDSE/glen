@@ -380,11 +380,44 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     report.onSections((ids) => updateLink({ [SECTIONS_LINK_KEY]: sectionsLinkValue(report, ids) }));
     report.start({ initial: linkParams().get(SUBJECT_LINK_KEY) });
     if (spec.subject && ctx.map?.onVisibility) wireLayerKinds(ctx.map, report);
+    if (report.kinds.some(k => k.layer && k.name) && ctx.map?.map) ctx.map.ready.then(() => nameFromTiles(ctx.map.map, report));
     // start() sets the first kind without telling onKind. Outlines the map
     // drew while the Table was starting were shown for no kind, so hidden,
     // and could not be clicked.
     showOutlines();
     return report;
+}
+
+/**
+ * A layer kind's subject chosen with no feature to read (a link, the agent)
+ * is named by its kind's `name` template once the map has the feature's
+ * tiles (SchmidtDSE/glen#662). The map's loaded tiles are looked through
+ * whenever it goes idle, until that subject is named or another is chosen;
+ * a subject chosen by a click is named already.
+ */
+export function nameFromTiles(map, report) {
+    let done = null;
+    const keyOf = (c) => `${c.kind}:${c.id}`;
+    const check = () => {
+        const c = report.current;
+        const k = c && report.kindOf(c.kind);
+        if (!k?.layer || !k.name || !k.boundary || done === keyOf(c)) return;
+        const source = map.getLayer?.(`layer-${k.layer}`)?.source;
+        if (!source) return;
+        const [f] = map.querySourceFeatures?.(source, {
+            sourceLayer: k.boundary.source_layer,
+            filter: ['==', ['to-string', ['get', k.boundary.id_prop]], c.id],
+        }) || [];
+        if (!f) return;
+        done = keyOf(c);
+        report.nameFromFeature(c.kind, c.id, f.properties);
+    };
+    map.on('idle', check);
+    report.subscribe((row, { source }) => {
+        if (row && source === 'map') done = keyOf(row);
+        check();
+    });
+    check();
 }
 
 /**

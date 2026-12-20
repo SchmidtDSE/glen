@@ -804,6 +804,29 @@ export class Report {
         return found;
     }
 
+    /**
+     * Name a layer kind's subject from its feature's properties, when it was
+     * chosen with none to read (a link, the agent) and the map has since
+     * found the feature (SchmidtDSE/glen#662). Only the name changes: the
+     * subject is the same, so listeners are not told and a query re-runs only
+     * if it reads {{NAME}}.
+     * @returns {boolean} whether the name changed
+     */
+    nameFromFeature(kind, id, properties) {
+        const c = this.current;
+        const k = this.kindOf(kind);
+        if (!c || !k?.layer || c.kind !== kind || c.id !== String(id)) return false;
+        const { name } = layerRow(k, id, properties);
+        if (name === c.name) return false;
+        this.current = { ...c, name };
+        if (this.tabs && this._tabSubjects.get(this.tabOf(kind)) === c) this._tabSubjects.set(this.tabOf(kind), this.current);
+        this._showKind();
+        this._showSubject();
+        this._runAll();
+        this._renderAll();
+        return true;
+    }
+
     /** Back to the region, when there is one: what the page shows with no area chosen. */
     clear({ source = 'reader' } = {}) {
         const region = regionRow(this.spec.subject?.region);
