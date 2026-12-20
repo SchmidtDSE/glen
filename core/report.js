@@ -127,6 +127,19 @@ export function resolveLayerKind(kind, catalog, { layerCells = null, s3Sources =
     if (!layer || layer.kind !== 'vector' || layer.geojson || !layer.url) {
         return `Subject kind "${kind.id}" names the layer "${kind.layer}", which is not one of the app's PMTiles layers.`;
     }
+    // the catalog may say which property is a feature's id and which hex asset
+    // holds its cells; the kind's own id_prop and cells win (SchmidtDSE/glen#648)
+    const dataset = catalog.datasets?.get(layer.datasetId);
+    const tiles = dataset?.stac?.assets?.[layer.assetKey] || {};
+    const primary = [].concat(tiles['table:primary_key'] ?? []);
+    kind.id_prop ??= primary.length === 1 ? String(primary[0]) : null;
+    if (!kind.id_prop) return `Subject kind "${kind.id}" names the layer "${kind.layer}" but no id_prop, and the layer's asset gives no table:primary_key.`;
+    const hex = tiles['glen:hex'];
+    if (!kind.cells && !kind.cells_asset && hex?.asset) kind.cells_asset = { asset: String(hex.asset), column: '' };
+    if (kind.cells_asset && !kind.cells_asset.column) {
+        kind.cells_asset.column = String((hex?.asset === kind.cells_asset.asset && hex.key) || kind.id_prop);
+    }
+    if (kind.cells_asset && !layerCells) return `Subject kind "${kind.id}" takes its cells from the asset "${kind.cells_asset.asset}": give subject.layer_cells, the query that reads them.`;
     kind.boundary = {
         url: layer.url,
         source_layer: layer.sourceLayer,
@@ -138,7 +151,6 @@ export function resolveLayerKind(kind, catalog, { layerCells = null, s3Sources =
     kind.id_column = { column: kind.id_prop, type: layer.fields?.[kind.id_prop] || null };
     if (!kind.cells_asset) return null;
     const { asset: key, column } = kind.cells_asset;
-    const dataset = catalog.datasets?.get(layer.datasetId);
     const asset = dataset?.stac?.assets?.[key];
     if (!asset?.href) return `Subject kind "${kind.id}": the collection of the layer "${kind.layer}" has no asset "${key}".`;
     const res = asset['h3:native_resolution'];

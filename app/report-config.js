@@ -204,11 +204,9 @@ async function loadSubject(s, base, fetchText) {
             // cells from the layer's collection's hex asset, filtered by the feature's id
             cells_asset: fromAsset ? { asset: String(k.cells.asset), column: String(k.cells.column || k.id_prop || '') } : null,
         };
-        if (layer && !kind.id_prop) throw new Error(`Subject kind "${id}" names the layer "${layer}" but no id_prop, the feature property that is the subject's id.`);
         if (layer && !pick.includes('map')) pick.push('map');
         if (fromAsset && !layer) throw new Error(`Subject kind "${id}" takes its cells from an asset, which needs a layer.`);
         if (fromAsset && !s.layer_cells) throw new Error(`Subject kind "${id}" takes its cells from an asset: give subject.layer_cells, the query that reads them.`);
-        if (fromAsset && !kind.cells_asset.column) throw new Error(`Subject kind "${id}" takes its cells from an asset: name its id column.`);
         if (!kind.list && !kind.search && !shape && !layer) throw new Error(one ? 'subject needs a list query (id, name and a bounding box).' : `Subject kind "${id}" needs a list query (id, name and a bounding box).`);
         if (kind.search && !kind.lookup) throw new Error(`Subject kind "${id}" has a search query but no lookup query to find one by {{ID}} (for links and the agent).`);
         if (kind.search && !pick.includes('search')) pick.push('search');

@@ -382,6 +382,8 @@ export class PortolanCatalog {
             title,
             visible: s.visible === true,
             url: v.url,
+            // the STAC asset, whose table:primary_key and glen:hex a subject kind reads (SchmidtDSE/glen#648)
+            assetKey: v.key,
             sourceLayer,
             // Layers drawn from one file share its source, as the full app's aliases do.
             sourceId: `src-${v.url}`,

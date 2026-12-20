@@ -886,10 +886,16 @@ The kind and its layer go through the one path every layer takes ([#657](https:/
 | Field | Description |
 |---|---|
 | `layer` | The layer's id, as `show_layer` names it. It starts with the STAC collection's own id, which can differ from the entry's `collection_id` (MEOW's layers are `high-seas/meow/…` for an entry that says `meow`); a kind naming a layer the app lacks says so in the console. |
-| `id_prop` | The feature property that is the subject's id. |
+| `id_prop` | The feature property that is the subject's id. Optional when the layer's PMTiles asset gives `table:primary_key`. |
 | `name` | The subject's name from the clicked feature's properties, `{PROPERTY}` for each, spaces and all (`{Site name}`). From a link or the agent, with no feature, the name is the kind's singular and the id. |
-| `cells` | SQL as for any kind, or `{ "asset", "column" }`: the layer's collection's hex asset and its id column. Then the cells are `subject.layer_cells`, with `{{HEX}}` the asset's path, `{{H3_COLUMN}}` its native resolution's column (`h6`) and `{{ID_FILTER}}` the id column equal to the subject's id, typed from the asset's `table:columns` and safe for an id from a link. One `layer_cells` serves every such kind, and its columns are whatever the app's sections read. |
+| `cells` | SQL as for any kind, or `{ "asset", "column" }`: the layer's collection's hex asset and its id column. Then the cells are `subject.layer_cells`, with `{{HEX}}` the asset's path, `{{H3_COLUMN}}` its native resolution's column (`h6`) and `{{ID_FILTER}}` the id column equal to the subject's id, typed from the asset's `table:columns` and safe for an id from a link. One `layer_cells` serves every such kind, and its columns are whatever the app's sections read. Optional when the layer's PMTiles asset gives `glen:hex`. |
 | `area_prop` | As for a `boundary`: of overlapping features under a click, the smallest wins. |
+
+**From the catalog alone.** A PMTiles asset may say which property is a feature's id (`"table:primary_key": "HYBAS_ID"`) and which hex asset holds each feature's cells (`"glen:hex": { "asset": "levels-h6-hex", "key": "HYBAS_ID" }`, with `key` the id column there). A layer kind then needs only its layer, and the kind's own `id_prop` and `cells` take precedence over the catalog's:
+
+```json
+{ "id": "basin", "singular": "Basin", "plural": "Basins", "layer": "hydrobasins/unified-pmtiles" }
+```
 
 A layer kind may still give `search` and `lookup` queries to be found by name. Its link is `?subject=basin:1060000010`.
 
