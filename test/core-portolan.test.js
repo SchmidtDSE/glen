@@ -309,6 +309,8 @@ describe('PortolanCatalog', () => {
         expect(cfg.paint['circle-color'][0]).toBe('match');
         expect([...c.layers.get('roads').styles.keys()]).toEqual(['default', 'categorical']);
         expect(c.getAll()[0]._rawStac.id).toBe('roads');
+        // the STAC asset behind the layer, found under the link's alias, for a subject kind's table:primary_key and glen:hex
+        expect(c.layers.get('roads').assetKey).toBe('visual');
     });
 
     it('marks the columns as the tiles\' own only when the archive lists its fields (SchmidtDSE/glen#527)', async () => {

@@ -45,7 +45,7 @@ function fakeCatalog() {
 }
 
 describe('a layer kind in config', () => {
-    it('is picked on the map, and needs its id property, and a layer and layer_cells for cells from an asset', async () => {
+    it('is picked on the map, and needs a layer and layer_cells for cells from an asset', async () => {
         const spec = await load(config);
         const k = spec.subject.kinds[1];
         expect(k).toMatchObject({ layer: 'hydrobasins/unified-pmtiles', id_prop: 'HYBAS_ID', pick: ['map'], cells: null, cells_asset: { asset: 'levels-h6-hex', column: 'HYBAS_ID' } });
@@ -53,7 +53,8 @@ describe('a layer kind in config', () => {
         expect(spec.subject.region.res).toBe(6);
         expect(spec.subject.layer_cells).toBe(LAYER_CELLS);
         const kinds = (b) => ({ ...config, subject: { ...config.subject, kinds: [config.subject.kinds[0], b] } });
-        await expect(load(kinds({ ...basin, id_prop: undefined }))).rejects.toThrow('no id_prop');
+        // the id property may come from the catalog instead (below)
+        expect((await load(kinds({ ...basin, id_prop: undefined }))).subject.kinds[1].id_prop).toBeNull();
         await expect(load(kinds({ ...basin, layer: undefined, list: 'L' }))).rejects.toThrow('needs a layer');
         await expect(load({ ...config, subject: { ...config.subject, layer_cells: undefined } })).rejects.toThrow('subject.layer_cells');
         await expect(load(kinds({ ...basin, res: 16 }))).rejects.toThrow('0 to 15');
@@ -106,7 +107,7 @@ describe('resolving a layer kind from the catalog', () => {
         const k = () => structuredClone(spec.subject.kinds[1]);
         expect(resolveLayerKind({ ...k(), layer: 'nope' }, fakeCatalog())).toMatch(/not one of the app's PMTiles layers/);
         expect(resolveLayerKind({ ...k(), layer: 'rivers' }, fakeCatalog())).toMatch(/PMTiles/);
-        expect(resolveLayerKind({ ...k(), cells_asset: { asset: 'gone', column: 'HYBAS_ID' } }, fakeCatalog())).toMatch(/no asset "gone"/);
+        expect(resolveLayerKind({ ...k(), cells_asset: { asset: 'gone', column: 'HYBAS_ID' } }, fakeCatalog(), { layerCells: LAYER_CELLS })).toMatch(/no asset "gone"/);
         const cat = fakeCatalog();
         delete cat.datasets.get('hydrobasins').stac.assets['levels-h6-hex']['h3:native_resolution'];
         expect(resolveLayerKind(k(), cat, { layerCells: LAYER_CELLS })).toMatch(/h3:native_resolution/);
@@ -115,6 +116,48 @@ describe('resolving a layer kind from the catalog', () => {
         expect(resolveLayerKind(own, fakeCatalog())).toBeNull();
         expect(own.cells).toBe('OWN {{ID_FILTER}}');
         expect(own.id_column).toEqual({ column: 'HYBAS_ID', type: 'Number' });
+    });
+});
+
+describe('a layer kind from the catalog alone (SchmidtDSE/geo-workflows#1193)', () => {
+    // the PMTiles asset says which property is a feature's id and which hex asset holds its cells
+    const stacCatalog = (tiles = { 'table:primary_key': 'HYBAS_ID', 'glen:hex': { asset: 'levels-h6-hex', key: 'HYBAS_ID' } }) => {
+        const cat = fakeCatalog();
+        cat.layers.get('hydrobasins/unified-pmtiles').assetKey = 'unified-pmtiles';
+        cat.datasets.get('hydrobasins').stac.assets['unified-pmtiles'] = { href: 'https://x/level_06.pmtiles', ...tiles };
+        return cat;
+    };
+    const bare = { id: 'basin', singular: 'Basin', plural: 'Basins', layer: 'hydrobasins/unified-pmtiles' };
+    const only = (kind) => load({ ...config, subject: { ...config.subject, kinds: [config.subject.kinds[0], kind] } }).then(s => s.subject.kinds[1]);
+
+    it('needs only the layer: its id property and cells come from the asset', async () => {
+        const k = await only(bare);
+        expect(resolveLayerKind(k, stacCatalog(), { layerCells: LAYER_CELLS })).toBeNull();
+        expect(k.id_prop).toBe('HYBAS_ID');
+        expect(k.boundary.id_prop).toBe('HYBAS_ID');
+        expect(k.cells_asset).toEqual({ asset: 'levels-h6-hex', column: 'HYBAS_ID' });
+        expect(k.cells).toContain("read_parquet('s3://public-hydrobasins/levels-h6/hex/h0=*/data_0.parquet'");
+        expect(k.res).toBe(6);
+        expect(k.id_column).toEqual({ column: 'HYBAS_ID', type: 'int64' });
+        expect(layerRow(k, '1060000010', null).name).toBe('Basin 1060000010');
+    });
+
+    it("lets the kind's own id_prop and cells win, and a one-column primary key in a list", async () => {
+        const own = await only({ ...bare, id_prop: 'MAIN_BAS', cells: 'OWN {{ID_FILTER}}' });
+        expect(resolveLayerKind(own, stacCatalog(), { layerCells: LAYER_CELLS })).toBeNull();
+        expect(own.id_prop).toBe('MAIN_BAS');
+        expect(own.cells_asset).toBeNull();
+        expect(own.cells).toBe('OWN {{ID_FILTER}}');
+        const listed = await only(bare);
+        expect(resolveLayerKind(listed, stacCatalog({ 'table:primary_key': ['HYBAS_ID'] }), { layerCells: LAYER_CELLS })).toBeNull();
+        expect(listed.id_prop).toBe('HYBAS_ID');
+        expect(listed.cells_asset).toBeNull();   // no glen:hex: no cells
+    });
+
+    it('says what is missing: an id property, or layer_cells for the asset', async () => {
+        expect(resolveLayerKind(await only(bare), fakeCatalog(), { layerCells: LAYER_CELLS })).toMatch(/no id_prop.*table:primary_key/);
+        expect(resolveLayerKind(await only(bare), stacCatalog({ 'table:primary_key': ['A', 'B'] }))).toMatch(/table:primary_key/);
+        expect(resolveLayerKind(await only(bare), stacCatalog())).toMatch(/subject\.layer_cells/);
     });
 });
 

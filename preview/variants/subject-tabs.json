@@ -271,12 +271,6 @@
         "singular": "Basin",
         "plural": "Basins",
         "layer": "hydrobasins/unified-pmtiles",
-        "id_prop": "HYBAS_ID",
-        "name": "Basin {HYBAS_ID}",
-        "cells": {
-          "asset": "levels-h6-hex",
-          "column": "HYBAS_ID"
-        },
         "area_prop": "SUB_AREA"
       }
     ],
