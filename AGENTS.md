@@ -86,6 +86,7 @@ Settled architectural calls are recorded in `docs/design/` so they aren't re-lit
 - [`docs/design/panel-sections.md`](docs/design/panel-sections.md) — the layer panel's named sections and their order, why Map stays above Layers, how toggles and actions are told apart, and the Map and Analysis views that replaced the Legend tab.
 - [`docs/design/v5-extensions.md`](docs/design/v5-extensions.md) — what is config, what is app code in the app's repo, and what earns a glen plugin (no app's data paths, more than one app); the extension API app code is written against (`ctx.callTool`, `ctx.addTab`, `cardType`, `reportToken`, `ctx.query`, the uploads event).
 - [`docs/design/v5-subject-tabs.md`](docs/design/v5-subject-tabs.md) — a subject's kinds grouped into sidebar tabs (Species and Region): one subject, the sidebar following its tab, a tab opening on its last subject, and the agent never moving the reader off View, Table or Chat.
+- [`docs/design/interfaces.md`](docs/design/interfaces.md) — the interfaces every part meets through (one set of tokens, one `when`, one path for layers, one subject, outside components doing the heavy work), which parts still read their own, and the rules for new work. Read it before adding a part or a config key.
 - [`docs/design/v4-layout.md`](docs/design/v4-layout.md) — why glen core's shared modules stay in `app/`, and why v4 deletes the full app's own modules instead of moving the shared ones.
 
 ## Configuration
