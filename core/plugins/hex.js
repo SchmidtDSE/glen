@@ -86,7 +86,9 @@ const plugin = {
             if (maplibre) addHexTileProtocol(maplibre, live);
             fetchFn = hexFetch(live, (...a) => globalThis.fetch(...a));
         }
-        const live = hasControlsPlugin(ctx.config) ? await this.liveLayers(ctx, { fetchFn, waitForBuild }) : null;
+        // live layers follow the controls' tokens and the report's (SchmidtDSE/glen#626)
+        const hasReport = Boolean(ctx.config?.subject || ctx.config?.sections?.length);
+        const live = hasControlsPlugin(ctx.config) || hasReport ? await this.liveLayers(ctx, { fetchFn, waitForBuild }) : null;
         for (const t of createHexTileTools(ctx.map, { ...(fetchFn ? { fetchFn } : {}), waitForBuild, live })) ctx.tools.registerLocal(t);
         if (!live) return;
         ctx.map?.addStateSection?.('live_hex_layers', () => (live.layers.size ? live.describe() : null));
@@ -117,7 +119,7 @@ const plugin = {
             return parseToolObject(r.result);
         };
         const resolve = (args) => resolveHexMetadata(args, fetchFn || ((...a) => globalThis.fetch(...a)), undefined, waitForBuild);
-        return new LiveHexLayers({ map: ctx.map, register, resolve, params: () => ctx.params || null });
+        return new LiveHexLayers({ map: ctx.map, register, resolve, params: () => ctx.params || null, report: () => ctx.report || null });
     },
 };
 

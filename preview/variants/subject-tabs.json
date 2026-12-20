@@ -916,7 +916,25 @@
         ]
       }
     },
-    "core/plugins/hex.js",
+    {
+      "url": "core/plugins/hex.js",
+      "options": {
+        "layers": [
+          {
+            "layer_id": "species-range",
+            "display_name": "Chosen species' range",
+            "sql": "WITH {{RANGE_CELLS}} SELECT cell AS h3, 1 AS n FROM rng",
+            "agg": "COUNT",
+            "palette": "viridis",
+            "opacity": 0.6,
+            "fit_bounds": false,
+            "when": {
+              "kind": "species"
+            }
+          }
+        ]
+      }
+    },
     {
       "url": "iucn.js",
       "options": {

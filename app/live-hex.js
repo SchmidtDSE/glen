@@ -16,6 +16,14 @@
  * A layer an app's config lists may carry `when`, as a chart does: at other
  * settings its row is hidden and its hexes are off the map, and its tiles are
  * not built until it applies again.
+ *
+ * In an app with a report, the SQL takes the report's tokens as a section's
+ * queries do (SchmidtDSE/glen#626): the subject's `{{ID}}`, `{{NAME}}`,
+ * `{{KIND}}`, `{{CELLS}}` and `{{RES}}`, the app's own `tokens` and the
+ * controls'. The layer is built again whenever its SQL comes out different,
+ * after a new subject or a control, and its `when` may name the subject's
+ * `kind` and `tab`. A layer whose SQL needs a subject waits, row hidden,
+ * until one is chosen.
  */
 
 import { tokensIn, expand, matchesWhen } from './params.js';
@@ -46,16 +54,45 @@ export class LiveHexLayers {
      * @param {(sql: string, agg: string) => Promise<Object>} opts.register - runs register_hex_tiles, returns its result object
      * @param {(args: Object) => Promise<Object>} opts.resolve - resolveHexMetadata: value column, stats and bounds for a tile URL
      * @param {() => Object|null} [opts.params] - the controls' ParamBus
+     * @param {() => Object|null} [opts.report] - the report, whose tokens the SQL may use
      * @param {number} [opts.debounceMs]
      */
-    constructor({ map, register, resolve, params = null, debounceMs = DEBOUNCE_MS }) {
+    constructor({ map, register, resolve, params = null, report = null, debounceMs = DEBOUNCE_MS }) {
         this.map = map;
         this.register = register;
         this.resolve = resolve;
         this.params = params;
+        this.report = report || (() => null);
         this.debounceMs = debounceMs;
         this.layers = new Map();   // layer id → { spec, used, seq, timer, added }
         this._unsub = null;
+        this._reportUnsub = null;
+    }
+
+    /** The tokens the SQL may use: the report's, which hold the controls', else the controls'. */
+    tokens() {
+        const report = this.report();
+        if (report) {
+            try { return report.tokens(); } catch (err) { console.warn('[hex] report tokens:', err.message); }
+        }
+        return this.params?.()?.tokens() || {};
+    }
+
+    /** The layer's SQL at the current settings, or null while a token it needs is unbound. */
+    sqlOf(e, tokens = this.tokens()) {
+        return e.used.size && this.unbound(e, tokens).length ? null : (e.used.size ? expand(e.spec.sql, tokens, 'sql') : e.spec.sql);
+    }
+
+    /**
+     * The tokens the layer's SQL uses that nothing binds now, directly or in
+     * a token's value (the report leaves `{{CELLS}}` as written in the app's
+     * tokens until a subject is chosen).
+     */
+    unbound(e, tokens = this.tokens()) {
+        const has = (t) => Object.prototype.hasOwnProperty.call(tokens, t);
+        const out = new Set([...e.used].filter(t => !has(t)));
+        for (const t of e.used) if (has(t)) for (const inner of tokensIn(String(tokens[t]))) if (!has(inner)) out.add(inner);
+        return [...out];
     }
 
     /**
@@ -72,8 +109,8 @@ export class LiveHexLayers {
         const id = liveHexId(spec.layer_id);
         const used = tokensIn(spec.sql);
         const bus = used.size ? this.params?.() : null;
-        if (used.size && !bus) {
-            return { success: false, error: `sql uses ${[...used].map(t => `{{${t}}}`).join(', ')}, but this app has no controls to set them.` };
+        if (used.size && !bus && !this.report()) {
+            return { success: false, error: `sql uses ${[...used].map(t => `{{${t}}}`).join(', ')}, but this app has no controls or report to set them.` };
         }
         const prev = this.layers.get(id);
         if (prev?.timer) clearTimeout(prev.timer);
@@ -81,11 +118,20 @@ export class LiveHexLayers {
         const entry = { spec, used, when, seq: prev?.seq || 0, timer: null, added: !!this.map.layers?.has(id), stale: false, hiddenByWhen: prev?.hiddenByWhen || false, wasVisible: prev?.wasVisible ?? true };
         this.layers.set(id, entry);
         if (used.size || when) this._subscribe();
+        if (!used.size && !when) entry.lastSql = spec.sql;
         if (!this.applies(id)) {
             // built when it is next shown
             entry.stale = true;
             this._applyWhen(id);
-            return { success: true, layer_id: id, deferred: true, note: 'Not drawn at the current settings, because of the layer\'s `when`; it is built when they match.' };
+            const missing = this.unbound(entry);
+            if (this._whenHolds(entry) && !this.report()) {
+                this.layers.delete(id);
+                return { success: false, error: `sql uses ${missing.map(t => `{{${t}}}`).join(', ')}, which no control binds.` };
+            }
+            const note = this._whenHolds(entry)
+                ? `Not drawn yet: its sql uses ${missing.map(t => `{{${t}}}`).join(', ')}, which nothing binds now. The report binds its subject's tokens once a subject is chosen; the layer is built then.`
+                : 'Not drawn at the current settings, because of the layer\'s `when`; it is built when they match.';
+            return { success: true, layer_id: id, deferred: true, note };
         }
         this._applyWhen(id);
         // A first build has no row to mark busy: a placeholder stands in the
@@ -102,11 +148,20 @@ export class LiveHexLayers {
         return this.layers.has(liveHexId(id));
     }
 
-    /** Whether a layer's `when` holds at the current settings. */
+    /** Whether a layer is drawn at the current settings: its `when` holds and every token its SQL uses is bound. */
     applies(id) {
         const e = this.layers.get(id);
+        if (!e) return true;
+        return this._whenHolds(e) && this.sqlOf(e) !== null;
+    }
+
+    _whenHolds(e) {
+        if (!e.when) return true;
         const bus = this.params?.();
-        return !e?.when || !bus || matchesWhen(e.when, bus.params, bus.values);
+        const report = this.report();
+        // the report's `when`, for a section: the controls, the subject's kind and tab
+        if (report) return report.applies({ when: e.when }, { menu: false });
+        return !bus || matchesWhen(e.when, bus.params, bus.values, bus.context);
     }
 
     /**
@@ -146,13 +201,26 @@ export class LiveHexLayers {
 
     _subscribe() {
         const bus = this.params?.();
-        if (this._unsub || !bus) return;
-        this._unsub = bus.subscribe((changed) => {
-            for (const [id, e] of this.layers) {
-                if ([...e.used].some(t => changed.has(t))) e.stale = true;
-                this._applyWhen(id);
-            }
-        });
+        if (!this._unsub && bus) {
+            const offTokens = bus.subscribe(() => this._changed());
+            const offContext = bus.onContext?.(() => this._changed());
+            this._unsub = () => { offTokens?.(); offContext?.(); };
+        }
+        const report = this.report();
+        if (!this._reportUnsub && report) {
+            const offs = [report.subscribe(() => this._changed()), report.onKind?.(() => this._changed()), report.onTab?.(() => this._changed())];
+            this._reportUnsub = () => offs.forEach(f => f?.());
+        }
+    }
+
+    /** Settings changed: a layer whose SQL now comes out different is built again. */
+    _changed() {
+        const tokens = this.tokens();
+        for (const [id, e] of this.layers) {
+            const sql = this.sqlOf(e, tokens);
+            if (sql !== null && sql !== e.lastSql) e.stale = true;
+            this._applyWhen(id);
+        }
     }
 
     _schedule(id) {
@@ -185,10 +253,11 @@ export class LiveHexLayers {
         const { spec } = e;
         let sql;
         try {
-            sql = e.used.size ? expand(spec.sql, this.params?.()?.tokens() || {}, 'sql') : spec.sql;
+            sql = e.used.size ? expand(spec.sql, this.tokens(), 'sql') : spec.sql;
         } catch (err) {
             return fail(err.message);
         }
+        e.lastSql = sql;
         let reg;
         try {
             reg = await this.register(sql, spec.agg || 'COUNT');
