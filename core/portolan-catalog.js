@@ -383,7 +383,11 @@ export class PortolanCatalog {
             visible: s.visible === true,
             url: v.url,
             // the STAC asset, whose table:primary_key and glen:hex a subject kind reads (SchmidtDSE/glen#648)
-            assetKey: v.key,
+            // (a `pmtiles` link is named after its file, so the asset is the one of the same file)
+            assetKey: [v.key, ...(v.aliases || [])].find(k => {
+                const a = dataset.stac?.assets?.[k];
+                return a?.href && resolveHref(a.href, dataset.url) === v.url;
+            }) || null,
             sourceLayer,
             // Layers drawn from one file share its source, as the full app's aliases do.
             sourceId: `src-${v.url}`,
