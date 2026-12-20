@@ -336,7 +336,9 @@ async function boot(extraPlugins, progress, given = {}) {
     // The tab the app opens on (sidebar.open) showed from the first frame; a
     // plugin's tab exists only now. An opening view whose content never came
     // (the report failed) is dropped.
-    if (appConfig.sidebar?.open) sidebarHooks.tabs?.openAppTab(appConfig.sidebar.open);
+    // A link that names a subject opens on the subject's tab instead (core/report.js openLinkedSubject).
+    const linkedSubject = ctx.report?.spec?.subject && linkParams().has('subject');
+    if (appConfig.sidebar?.open && !linkedSubject) sidebarHooks.tabs?.openAppTab(appConfig.sidebar.open);
     sidebarHooks.tabs?.settle();
 
     /* ── 5. Agent and chat ─────────────────────────────────────────────── */

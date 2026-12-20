@@ -9,7 +9,7 @@ import {
 } from '../app/report-config.js';
 import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { Report, article } from '../app/report.js';
-import { createChooseSubjectTool, pickOutline, outlinesShown, startReport, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes, wireSubjectTabs, reportReady } from '../core/report.js';
+import { createChooseSubjectTool, pickOutline, outlinesShown, startReport, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes, wireSubjectTabs, reportReady, openLinkedSubject } from '../core/report.js';
 import { boundaryLayers, selectedFilter, boundaryIds, expandFilter, filterUsesTokens, addSubjectBoundary } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
 import { panelSection, SECTION } from '../app/panel-sections.js';
@@ -1425,6 +1425,25 @@ describe('subject tabs (SchmidtDSE/glen#627)', () => {
         await settle();
         expect(sent(query).some(q => q.endsWith('WORLD'))).toBe(false);
         expect(sent(query)).toContain('SP RANGE 12520');
+    });
+
+    // SchmidtDSE/glen#665: whoever sent the link chose the subject for the reader to see
+    it("asks the sidebar to open on a linked subject's tab, as the app's own opening tab", async () => {
+        const opened = [];
+        const tabs = { openAppTab: (t) => { opened.push(t); return true; } };
+        const { report } = await make({ initial: 'species:12520' });
+        expect(openLinkedSubject(report, tabs)).toBe(true);
+        expect(opened).toEqual(['species']);
+        const { report: regional } = await make({ initial: 'region' });
+        openLinkedSubject(regional, tabs);
+        expect(opened.at(-1)).toBe('region');
+        // a report with no subject tabs opens Explore; one with no subject, nothing
+        const flat = new Report({ spec: await loadReport({ subject: { kinds: [{ id: 'park', singular: 'Park', plural: 'Parks', list: 'L' }] }, sections: [] }, { base: 'https://app.test/', fetchText }), query: async () => [], pane });
+        openLinkedSubject(flat, tabs);
+        expect(opened.at(-1)).toBe('report');
+        const none = new Report({ spec: await loadReport({ sections: [{ id: 's', queries: { q: 'Q' }, cards: [{ type: 'number', query: 'q', field: 'n' }] }] }, { base: 'https://app.test/', fetchText }), query: async () => [], pane });
+        expect(openLinkedSubject(none, tabs)).toBe(false);
+        expect(opened).toHaveLength(3);
     });
 
     it('keeps kind-bound controls to the tab with its own subject', async () => {

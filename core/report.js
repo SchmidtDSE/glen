@@ -378,7 +378,10 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     const shown = parseSectionsLink(report, linkParams().get(SECTIONS_LINK_KEY));
     if (shown) report.showSections(shown, { source: 'start' });
     report.onSections((ids) => updateLink({ [SECTIONS_LINK_KEY]: sectionsLinkValue(report, ids) }));
-    report.start({ initial: linkParams().get(SUBJECT_LINK_KEY) });
+    const initial = linkParams().get(SUBJECT_LINK_KEY);
+    report.start({ initial });
+    // start() sets the link's kind and tab before it waits for any list
+    if (initial) openLinkedSubject(report);
     if (spec.subject && ctx.map?.onVisibility) wireLayerKinds(ctx.map, report);
     if (report.kinds.some(k => k.layer && k.name) && ctx.map?.map) ctx.map.ready.then(() => nameFromTiles(ctx.map.map, report));
     // start() sets the first kind without telling onKind. Outlines the map
@@ -501,6 +504,19 @@ export function wireSubjectTabs(report, tabs = sidebarHooks.tabs, doc = document
         doc.removeEventListener(TAB_EVENT, onTab);
         offTab();
     };
+}
+
+/**
+ * A link that names a subject opens the sidebar on that subject's tab, or on
+ * Explore when the report has no subject tabs, unless the reader has chosen a
+ * tab on this page before (SchmidtDSE/glen#665). Whoever sent the link chose
+ * the subject for the reader to see. Only the link's subject does this; a
+ * later choice never moves the reader (docs/design/v5-subject-tabs.md).
+ * Call it once `report.start()` has set the link's kind and tab.
+ */
+export function openLinkedSubject(report, tabs = sidebarHooks.tabs) {
+    if (!report.spec.subject) return false;
+    return tabs?.openAppTab?.(report.tabs ? report.tab : 'report') || false;
 }
 
 /**

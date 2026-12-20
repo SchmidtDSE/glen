@@ -59,6 +59,12 @@ There is still one subject at a time. The link (`?subject=species:12520`),
   `v5-layout.md`'s rule that the agent never switches tabs: the reader is
   never taken from the chat or the map. Switching between two subject tabs
   only follows the report's own subject.
+- **A link that names a subject opens on its tab** (SchmidtDSE/glen#665).
+  Whoever sent the link chose the subject for the reader to see, so the page
+  opens on the subject's tab, in place of the app's `sidebar.open`. As with
+  `sidebar.open`, a tab the reader chose on that page before still wins. Only
+  the link's subject does this: a subject chosen later, by anyone, never moves
+  the reader.
 - **Opening a subject tab brings back its last subject.** The Region tab
   opens on the region chosen there last, else the region (World). A Species
   tab that has had no species shows its search and nothing else, and the
