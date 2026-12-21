@@ -172,7 +172,9 @@ export const MAX_TILE_URL = 8000;
  * A colour image (`rgb`, SchmidtDSE/glen#635) asks for its three bands and
  * no colour map, which TiTiler refuses for more than one band; `rescale` is
  * sent only when one is given, as 8-bit imagery needs none.
- * @param {Object} o { legendType, legendClasses, colormap, rescale, nodata, bidx, rgb, unscale }
+ * @param {Object} o { legendType, legendClasses, classColormap, colormap, rescale, nodata, bidx, rgb, unscale };
+ *   `classColormap`, a categorical colormap TiTiler holds by name, is sent in
+ *   place of the classes' colours
  * @returns {string}
  */
 export function cogTileUrl(titilerUrl, cogUrl, o) {
@@ -186,6 +188,10 @@ export function cogTileUrl(titilerUrl, cogUrl, o) {
     if (o.unscale) url += '&unscale=true';
     if (rgb) {
         if (o.rescale) url += `&rescale=${o.rescale}`;
+    } else if (o.legendType === 'categorical' && o.classColormap) {
+        // a categorical colormap TiTiler holds by name (SchmidtDSE/glen#630):
+        // the URL stays short however many classes there are
+        url += `&colormap_name=${encodeURIComponent(o.classColormap)}`;
     } else if (o.legendType === 'categorical' && o.legendClasses?.length) {
         // Inline colormap from the classes' color hints (STAC "RRGGBB" or config "#RRGGBB").
         const cmap = {};

@@ -49,11 +49,12 @@ const ITEM_FETCHES_AT_ONCE = 8;
  * TiTiler tile URL for a single-band COG, built by the full app's
  * `cogTileUrl` (app/cog-tiles.js) so both apps draw a raster the same way.
  */
-export function titilerTileUrl(titilerUrl, cogUrl, { colormap, rescale, nodata, classes, unscale, bidx, rgb } = {}) {
+export function titilerTileUrl(titilerUrl, cogUrl, { colormap, rescale, nodata, classes, classColormap, unscale, bidx, rgb } = {}) {
     return cogTileUrl(titilerUrl, cogUrl, {
         rgb: rgb || null,
         legendType: classes?.length ? 'categorical' : null,
         legendClasses: classes || null,
+        classColormap: classColormap || null,
         colormap: colormap || 'viridis',
         rescale,
         nodata,
@@ -631,6 +632,7 @@ export class PortolanCatalog {
             rescale: overrides.rescale ?? layer.rescale,
             nodata: layer.band?.nodata,
             classes: layer.band?.classes,
+            classColormap: layer.band?.classColormap,
             unscale: layer.band?.unscale,
             bidx: layer.band?.bidx,
             rgb: layer.band?.rgb,
