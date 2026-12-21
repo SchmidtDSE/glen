@@ -22,6 +22,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `welcome` | Welcome message: `{ "message": "...", "examples": ["...", "..."] }` |
 | `default_basemap` | Which basemap is active on load: `"natgeo"` (default), `"satellite"`, or `"plain"`. |
 | `custom_basemap` | Replace the NatGeo slot with a custom tile URL. See below. |
+| `hillshade` | Shade the terrain's relief over raster layers: `true`, or `{ "visible": false, "paint": { … } }`. See below. |
 | `layers_note` | A line of plain text at the top of the layer list. See [A note above the layer list](#a-note-above-the-layer-list). |
 | `auto_approve` | Start with remote tool calls auto-approved (no confirmation prompt). Default: `true`. |
 | `max_tool_calls` | Remote queries in auto-approve mode before the agent pauses at a checkpoint. Default: `25` (`15` before v5.8). |
@@ -756,6 +757,18 @@ Both fields are optional independently — you can swap the URL without changing
   "custom_basemap": { "url": "...", "label": "My Style" },
   "default_basemap": "plain"
 }
+```
+
+**`hillshade`** — shades the terrain's relief over raster layers ([#660](https://github.com/SchmidtDSE/glen/issues/660)). A flat-coloured raster such as NDVI or land cover covers the relief the basemap carries, so mountains look flat even in a tilted view. With `hillshade` on, MapLibre's hillshade layer, drawn from the keyless Terrain Tiles on AWS, sits just above the topmost raster layer on show and below the vector layers above it. With no raster on show it is hidden, since the basemaps carry their own shading. The Basemap section gains a "Shading" button, and the Data page credits the elevation tiles.
+
+```json
+{ "hillshade": true }
+```
+
+`{ "visible": false }` offers the button but starts with shading off. `paint` overrides any of the default [hillshade paint](https://maplibre.org/maplibre-style-spec/layers/#hillshade) properties (exaggeration 0.6, a warm shadow, a faint highlight, light from the northwest):
+
+```json
+{ "hillshade": { "paint": { "hillshade-exaggeration": 0.4 } } }
 ```
 
 ## Hex grid
