@@ -1565,6 +1565,26 @@ describe('sections that load when they come into view', () => {
         expect(res.note).toMatch(/still running.*does not start them again/);
     });
 
+    it('gives the agent a bar card\'s values and a failed query\'s error (SchmidtDSE/glen#675)', async () => {
+        const spec = await loadReport({
+            subject: { label: 'Area', list: 'LIST', cells: 'CELLS {{ID}}' },
+            sections: [
+                { id: 'shares', queries: { a: 'SHARES {{ID}}' }, cards: [{ type: 'bar', query: 'a', category: 'label', series: [{ field: 'strict', label: 'Strictly protected' }, { field: 'oecm', label: 'OECMs' }] }] },
+                { id: 'broken', queries: { b: 'BROKEN {{ID}}' }, cards: [{ type: 'number', query: 'b', field: 'n' }] },
+            ],
+        }, { base: 'https://app.test/', fetchText });
+        const query = async (sql) => {
+            if (sql === 'LIST') return [{ id: 'br', name: 'Brazil' }];
+            if (sql.startsWith('BROKEN')) throw new Error('read_parquet: file not found');
+            return [{ label: 'Land', strict: 0.078, oecm: 0.01 }];
+        };
+        const report = new Report({ spec, query, pane });
+        await report.start();
+        const res = await createChooseSubjectTool(report, { settle: { pollMs: 5 } }).execute({ subject: 'Brazil' });
+        expect(res.sections.find(x => x.id === 'shares').values).toEqual([{ label: 'Strictly protected', value: 0.078 }, { label: 'OECMs', value: 0.01 }]);
+        expect(res.sections.find(x => x.id === 'broken')).toMatchObject({ error: expect.stringContaining('file not found'), values: [] });
+    });
+
     it('runs every section at once without report.lazy, or with no IntersectionObserver', async () => {
         const off = await make(false);
         off.report.choose('a');

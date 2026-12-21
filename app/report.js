@@ -1170,6 +1170,7 @@ export class Report {
         };
         for (const section of this.spec.sections) {
             const values = [];
+            const errors = new Set();
             let loading = false;
             if (!this.applies(section)) continue;
             for (const card of this.cardsOf(section)) {
@@ -1188,6 +1189,8 @@ export class Report {
                 if (!q) continue;
                 const data = this._cardData(section, q);
                 if (data.state === 'loading') { loading = true; continue; }
+                // a failed query is named, so the agent knows why a number is missing
+                if (data.state === 'error') { if (data.error) errors.add(String(data.error)); continue; }
                 if (data.state !== 'ready') continue;
                 if (card.type === 'number') {
                     const row = data.rows.find(r => !card.row || Object.entries(card.row).every(([k, v]) => String(r[k]) === String(v)));
@@ -1196,6 +1199,14 @@ export class Report {
                         .map(r => ({ label: r.label, value: r.value ?? pickRow(r.rows || [], card.row)?.[card.field] ?? null }))
                         .filter(r => r.value !== null);
                     values.push({ label: card.label || card.field, value: row[card.field] ?? null, ...(refs.length && { references: refs }) });
+                } else if (card.type === 'bar' && card.category !== '__label') {
+                    // each bar's value, by its series and category (SchmidtDSE/glen#675)
+                    for (const r of data.rows) {
+                        for (const sr of card.series || []) {
+                            const cat = card.category && data.rows.length > 1 ? `${r[card.category]}: ` : '';
+                            values.push({ label: `${cat}${sr.label || sr.field}`, value: r[sr.field] ?? null });
+                        }
+                    }
                 } else if (card.type === 'strip') {
                     for (const r of data.rows) {
                         values.push({
@@ -1210,7 +1221,7 @@ export class Report {
                 out.sections.push({ id: section.id, label: section.label, not_loaded: true, values: [] });
                 continue;
             }
-            out.sections.push({ id: section.id, label: section.label, ...(loading && { loading: true }), values });
+            out.sections.push({ id: section.id, label: section.label, ...(loading && { loading: true }), ...(errors.size && { error: [...errors].join('; ') }), values });
         }
         return out;
     }
