@@ -191,8 +191,11 @@ export function rasterBand(asset, render = null, opts = null) {
         ...(typeof cfg.unscale === 'boolean' ? { unscale: cfg.unscale } : {}),
     }, render);
     const nodata = shared.nodata ?? asset?.nodata ?? null;
-    let classes = shared.rgb ? null : (shared.legendClasses || asset?.['classification:classes'] || null);
-    if (Array.isArray(classes) && nodata != null) classes = classes.filter(c => c.value == null || String(c.value) !== String(nodata));
+    const dropNodata = (list) => (Array.isArray(list) && nodata != null ? list.filter(c => c.value == null || String(c.value) !== String(nodata)) : list);
+    const classes = dropNodata(shared.rgb ? null : (shared.legendClasses || asset?.['classification:classes'] || null));
+    // The data's own classes, which a config's legend_classes never trims:
+    // what describe_layer reports as the band's classes (SchmidtDSE/glen#673).
+    const dataClasses = dropNodata(shared.rgb ? null : (band['classification:classes'] || asset?.['classification:classes'] || null));
     return {
         bidx: shared.bidx,
         // a colour image's red, green and blue bands (SchmidtDSE/glen#635)
@@ -206,6 +209,7 @@ export function rasterBand(asset, render = null, opts = null) {
         unit: band.unit || null,
         dataType: band.data_type || null,
         classes: Array.isArray(classes) && classes.length ? classes : null,
+        dataClasses: Array.isArray(dataClasses) && dataClasses.length ? dataClasses : null,
     };
 }
 

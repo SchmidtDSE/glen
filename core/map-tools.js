@@ -9,6 +9,8 @@
  */
 
 import { describeColor } from './portolan.js';
+import { parquetPath, isQueryableAsset } from '../app/stac-details.js';
+import { resolveHref } from '../app/catalog-tree.js';
 import {
     createMapControlTools,
     createProjectionTool,
@@ -96,13 +98,16 @@ Colour maps: viridis, magma, inferno, plasma, cividis, ylorrd, ylgnbu, blues, gr
             description: 'Full metadata for one layer: every feature property with its description and coded values, the published styles with the values or range each colours by, a raster\'s statistics, unit and classes, the layer\'s versions, its source and license, and links to the publisher\'s README and agent guide. The system prompt names layers only, so call this before you filter, style, recolour or set tooltips on a layer whose properties, styles or values you have not yet seen, and for the source and license to name when you first show a dataset.',
             inputSchema: {
                 type: 'object',
-                properties: { layer_id: { type: 'string' } },
+                properties: {
+                    layer_id: { type: 'string' },
+                    codes: { type: 'array', items: { type: ['integer', 'string'] }, description: 'A categorical raster: the class codes whose names you want, when its classes are too many to list.' },
+                },
                 required: ['layer_id'],
             },
             execute: (args) => {
                 const l = catalog.layers.get(args.layer_id);
                 if (!l) return json(unknown(args.layer_id));
-                return json({ success: true, ...describeLayer(catalog, l) });
+                return json({ success: true, ...describeLayer(catalog, l, { codes: Array.isArray(args.codes) ? args.codes : null }) });
             },
         },
         {
@@ -191,8 +196,84 @@ function replaceRasterTiles(map, sourceId, mapLayerId, tileUrl) {
     map.addLayer(def, beforeId);
 }
 
+/**
+ * How long a raster's class list may be, as JSON, and still be given in
+ * full in describe_layer's result. glen-harness cuts that result at 16k
+ * characters, and the layer's other details need room beside it. A longer
+ * list is given as its count, a legend table to join in SQL and a lookup by
+ * code (SchmidtDSE/glen#673).
+ */
+export const INLINE_CLASSES_CHARS = 6000;
+
+/** A class's code and name, without its colour: the colours are the legend's. */
+function className(c) {
+    return { value: c.value, name: c.title || c.description || c.name || String(c.value) };
+}
+
+/**
+ * A collection's legend tables: parquet assets with the `metadata` role,
+ * such as LANDFIRE's legend.parquet, one row per class code with its name,
+ * to join in SQL (SchmidtDSE/geo-workflows#1198).
+ */
+export function legendTables(ds) {
+    const out = [];
+    for (const [key, a] of Object.entries(ds?.stac?.assets || {})) {
+        if (!(a?.roles || []).includes('metadata') || !isQueryableAsset(a)) continue;
+        const { path } = parquetPath(ds.url ? resolveHref(a.href || '', ds.url) : (a.href || ''));
+        out.push({
+            asset: key,
+            ...(a.title && { title: a.title }),
+            read_parquet: `read_parquet('${path}')`,
+            ...(Array.isArray(a['table:columns']) && { columns: a['table:columns'].map(c => c?.name).filter(Boolean) }),
+            ...(a.description && { description: a.description }),
+        });
+    }
+    return out;
+}
+
+/**
+ * A raster band for describe_layer (SchmidtDSE/glen#673). Its `classes` are
+ * always the data's, from STAC, never an app's trimmed legend: in full when
+ * short, else their count, the collection's legend table and the names of
+ * the `codes` asked for. An app's legend that shows fewer is said so.
+ */
+export function describeBand(band, ds, codes = null) {
+    if (!band) return band;
+    const { classes: shown, dataClasses, ...rest } = band;
+    const data = dataClasses || null;
+    const out = { ...rest };
+    const tables = legendTables(ds);
+    if (data) {
+        const all = data.map(className);
+        out.class_count = all.length;
+        if (Array.isArray(codes) && codes.length) {
+            const byCode = new Map(all.map(c => [String(c.value), c]));
+            const want = [...new Set(codes.map(String))];
+            out.classes = want.filter(v => byCode.has(v)).map(v => byCode.get(v));
+            const unknown = want.filter(v => !byCode.has(v));
+            if (unknown.length) out.unknown_codes = unknown;
+            out.classes_note = `The ${out.classes.length} class${out.classes.length === 1 ? '' : 'es'} asked for by code, of ${all.length}.`;
+        } else if (JSON.stringify(all).length <= INLINE_CLASSES_CHARS) {
+            out.classes = all;
+        } else {
+            out.classes = null;
+            out.classes_note = `${all.length} classes, too many to list here. `
+                + (tables.length ? 'Join the legend table below in SQL for every name, or ' : '')
+                + 'call describe_layer again with `codes` for the names of the codes you have.';
+        }
+    }
+    if (shown && (!data || shown.length !== data.length)) {
+        // the legend on the map, which an app may trim to what it paints
+        out.legend = data
+            ? { shows: shown.length, of: data.length, note: `The map's legend shows ${shown.length} of the data's ${data.length} classes; the others are not painted.` }
+            : { shows: shown.length, classes: shown.map(className) };
+    }
+    if (tables.length) out.legend_tables = tables;
+    return out;
+}
+
 /** Everything the catalog knows about one layer, for describe_layer. */
-export function describeLayer(catalog, l) {
+export function describeLayer(catalog, l, { codes = null } = {}) {
     const ds = catalog.datasets.get(l.datasetId);
     const desc = new Map((ds?.columns || []).map(c => [c.name, c.description]));
     const base = {
@@ -235,7 +316,7 @@ export function describeLayer(catalog, l) {
             kind: 'raster',
             ...(l.itemId && { item: l.itemId, date: l.date }),
             ...(l.series && { time_series: { dates: l.series.frames.length, first: l.series.first, last: l.series.last } }),
-            band: l.band,
+            band: describeBand(l.band, ds, codes),
             ...(l.band?.rgb
                 ? { true_colour: true }
                 : { colormap: l.colormap, range: l.rescale }),
