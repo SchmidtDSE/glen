@@ -145,6 +145,22 @@ function h3Columns(asset) {
 }
 
 /**
+ * Raster bands with each band's class list given as its count. The classes'
+ * names and colours belong to describe_layer and the collection's legend
+ * table: a long list here would crowd out the assets after it
+ * (SchmidtDSE/glen#673).
+ */
+function bandsWithoutClasses(bands) {
+    if (!Array.isArray(bands)) return bands;
+    return bands.map((b) => {
+        const list = b?.['classification:classes'];
+        if (!Array.isArray(list)) return b;
+        const { 'classification:classes': _, ...rest } = b;
+        return { ...rest, classes: `${list.length} classes (names: describe_layer, or the collection's legend table)` };
+    });
+}
+
+/**
  * Lines for a collection's queryable assets. Each asset lists its own column
  * names and types; every column's description and values appear once, in a
  * shared block after the assets. `compact` leaves the columns out, for the
@@ -169,7 +185,7 @@ export function formatParquetAssets(col, { compact = false, sources = DEFAULT_S3
         }
         if (asset.description) lines.push(`    - ${asset.description}`);
         for (const k of EXTENSION_FIELDS) {
-            if (asset[k] != null) lines.push(`    - ${k}: ${pyStr(asset[k])}`);
+            if (asset[k] != null) lines.push(`    - ${k}: ${pyStr(k === 'raster:bands' ? bandsWithoutClasses(asset[k]) : asset[k])}`);
         }
         if (compact) continue;
         // An asset without its own list is described by the collection's
