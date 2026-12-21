@@ -3,7 +3,7 @@
 // layer, its features are chosen by a click, and its cells come from the
 // layer's collection's hex asset.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { loadReport, layerRow, idFilter } from '../app/report-config.js';
+import { loadReport, layerRow, idFilter, layerFindQueries } from '../app/report-config.js';
 import { Report } from '../app/report.js';
 import { resolveLayerKind, startReport, nameFromTiles } from '../core/report.js';
 import { boundaryIds, boundaryLayers } from '../app/subject-map.js';
@@ -388,6 +388,9 @@ describe("a layer kind found by name in its collection's table", () => {
         expect(k.find.search).toContain(`lower("TERRITORY1") LIKE '%' || lower('{{QUERY}}') || '%'`);
         expect(k.find.search).toContain('AS _exact');
         expect(k.find.search).not.toContain('AREA_KM2');
+        // a float id that is whole reads as the tiles give it (ecoregion 3, not 3.0)
+        const { lookup } = layerFindQueries({ id_prop: 'ECO_ID', name: '{ECO_NAME}' }, { path: 's3://e.parquet', columns: [{ name: 'ECO_ID', type: 'double' }, { name: 'ECO_NAME', type: 'string' }] });
+        expect(lookup).toContain(`CASE WHEN "ECO_ID" = round("ECO_ID") THEN CAST(CAST("ECO_ID" AS BIGINT) AS VARCHAR)`);
         // not the hex asset, and none without a table
         const bare = (await load(eezConfig)).subject.kinds[1];
         resolveLayerKind(bare, eezCatalog(false), { layerCells: LAYER_CELLS });

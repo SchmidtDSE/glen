@@ -494,7 +494,11 @@ export function layerFindQueries(kind, table) {
     const used = [...String(kind.name || '').matchAll(/\{([^{}]+)\}/g)].map(m => m[1]).filter(c => c !== kind.id_prop && names.has(c));
     const text = cols.filter(c => STRING_TYPES.test(String(c.type || '')) && c.name !== kind.id_prop).map(c => c.name).slice(0, 16);
     const from = `FROM read_parquet('${table.path.replace(/'/g, "''")}')`;
-    const id = `CAST(${ident(kind.id_prop)} AS VARCHAR)`;
+    // a float id that is whole reads as the tiles give it: 3, not 3.0
+    const idType = String(cols.find(c => c.name === kind.id_prop)?.type || '');
+    const id = /float|double|real|decimal/i.test(idType)
+        ? `CASE WHEN ${ident(kind.id_prop)} = round(${ident(kind.id_prop)}) THEN CAST(CAST(${ident(kind.id_prop)} AS BIGINT) AS VARCHAR) ELSE CAST(${ident(kind.id_prop)} AS VARCHAR) END`
+        : `CAST(${ident(kind.id_prop)} AS VARCHAR)`;
     const select = [`${id} AS id`, ...[...new Set(used)].map(ident)].join(', ');
     const lookup = `SELECT ${select} ${from} WHERE ${id} = '{{ID}}' LIMIT 1`;
     if (!text.length) return { lookup, search: null };
