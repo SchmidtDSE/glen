@@ -1459,6 +1459,8 @@ Bar charts are glen-charts' horizontal bars in plain SVG: one row per category, 
 
 A chart can be changed in place: pass the `chart_id` that `render_chart` returned, or choose one, and the chart with that id is redrawn instead of a new panel opening. With the [controls plugin](#controls) or a [report](#report-and-table), a chart's `sql`, `title` and axis labels may use their `{{TOKEN}}`s: the controls', and in an app with a report, the report's, the subject's `{{ID}}`, `{{NAME}}` and `{{CELLS}}` among them ([#667](https://github.com/SchmidtDSE/glen/issues/667)). The chart re-runs whenever its SQL or labels come out different, after a control or a new subject, and its `when` may name the subject's `kind` or `tab`, as a section's does. A configured chart whose SQL needs a subject waits, hidden, until one is chosen.
 
+The agent's SQL takes the same tokens ([#668](https://github.com/SchmidtDSE/glen/issues/668)). In an app with controls or a report, glen fills them into the SQL of `render_chart`, a live `add_hex_tile_layer` and the SQL server's own tools, such as `query` and `register_hex_tiles`, before it runs, and `get_map_state` names the tokens bound now under `tokens`, without their values. So "chart this for the chosen forest" can use `{{CELLS}}` rather than rewriting the report's query. A query that uses a token nothing binds yet fails, naming it.
+
 The plugin's `charts` option lists charts to draw when the app opens. Each is a `render_chart` call, with an optional `when` that shows the chart only at some settings of the controls:
 
 ```json

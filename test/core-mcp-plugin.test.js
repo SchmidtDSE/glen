@@ -3,8 +3,10 @@ import { PortolanCatalog } from '../core/portolan-catalog.js';
 import { createCatalogTools } from '../app/catalog-tools.js';
 import { readFileSync } from 'node:fs';
 import mcpPlugin, {
-    resolveServers, workerUrl, HARNESS_MCP_CLIENT, connectWithRetry, retryDelay, QUERY_STAND_IN, SQL_UNAVAILABLE_NOTICE, matchSqlArg,
+    resolveServers, workerUrl, HARNESS_MCP_CLIENT, connectWithRetry, retryDelay, QUERY_STAND_IN, SQL_UNAVAILABLE_NOTICE, matchSqlArg, SQL_TOKENS_NOTE,
 } from '../core/plugins/mcp.js';
+import { Scope } from '../app/scope.js';
+import { ParamBus } from '../app/params.js';
 
 describe('resolveServers', () => {
     it('reads the single-server shorthand', () => {
@@ -84,7 +86,8 @@ describe('workerUrl', () => {
 });
 
 describe('mcp plugin setup', () => {
-    const tool = (name) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } });
+    const SQL_TOOLS = new Set(['query', 'register_hex_tiles']);
+    const tool = (name) => ({ name, description: name, inputSchema: { type: 'object', properties: SQL_TOOLS.has(name) ? { sql_query: { type: 'string' } } : {} } });
     const listings = {
         'https://a/mcp': ['query', 'browse_stac_catalog', 'get_stac_details', 'get_schema', 'get_collection'],
         'https://b/mcp': ['fit_sdm', 'query'],
@@ -245,6 +248,28 @@ describe('mcp plugin setup', () => {
         expect(out).toMatchObject({ success: true, idCount: 2 });
         expect(tools.execute.mock.calls[0][1].sql_query).toContain('FROM (SELECT id FROM t) _filter_subquery');
         expect(ctx.map.setFilter).toHaveBeenCalledWith('roads', ['in', ['get', 'id'], ['literal', ['a', 'b']]]);
+    });
+
+    it('fills the page\'s tokens into a server tool\'s SQL in an app with controls or a report, and says so once (SchmidtDSE/glen#668)', async () => {
+        const { ctx, tools } = context();
+        ctx.config = { plugins: ['core/plugins/controls.js'] };
+        ctx.scope = new Scope({ params: new ParamBus([{ id: 'year', token: 'YEAR', options: [2020, 2021] }]) });
+        await plugin.setup(ctx, { url: 'https://a/mcp' });
+        const [list, , fill] = tools.registerRemote.mock.calls[0];
+        expect(list.find(t => t.name === 'query').description).toBe(`query\n\n${SQL_TOKENS_NOTE}`);
+        expect(fill('query', { sql_query: 'SELECT * FROM t WHERE y = {{YEAR}} -- {{NOT_FILLED}}' }))
+            .toEqual({ sql_query: 'SELECT * FROM t WHERE y = 2020 -- {{NOT_FILLED}}' });
+        const plain = { sql_query: 'SELECT 1' };
+        expect(fill('query', plain)).toBe(plain);
+        expect(() => fill('query', { sql_query: 'SELECT {{CELLS}}' })).toThrow(/Unbound token \{\{CELLS\}\} in sql_query; bound now: \{\{YEAR\}\}/);
+    });
+
+    it('leaves a server tool\'s SQL and description alone in an app with no tokens', async () => {
+        const { ctx, tools } = context();
+        await plugin.setup(ctx, { url: 'https://a/mcp' });
+        const [list, , fill] = tools.registerRemote.mock.calls[0];
+        expect(fill).toBeNull();
+        expect(list.find(t => t.name === 'query').description).toBe('query');
     });
 
     it('re-registers only the reconnecting server, with the same filters', async () => {

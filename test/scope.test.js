@@ -3,7 +3,7 @@
 // every part that runs SQL or fills a filter, over the controls, the report or
 // both, and the charts and layer filters that read it.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { Scope, scopeOf, offersTokens } from '../app/scope.js';
+import { Scope, scopeOf, offersTokens, fillSqlArgs, takesSql } from '../app/scope.js';
 import { ParamBus } from '../app/params.js';
 import { loadReport } from '../app/report-config.js';
 import { Report } from '../app/report.js';
@@ -76,6 +76,27 @@ describe('the scope', () => {
         expect(scope.applies({ kind: 'forest' })).toBe(true);
         expect(scope.applies({ kind: 'forest', mode: 'b' })).toBe(false);
         expect(scope.applies({ not: { kind: 'huc' } })).toBe(true);
+    });
+
+    it('names the tokens bound now for get_map_state, leaving out one waiting on a subject (SchmidtDSE/glen#668)', async () => {
+        const report = await makeReport(bus);
+        const scope = new Scope({ params: bus, report });
+        expect(scope.boundNames()).toContain('BUDGET');
+        expect(scope.boundNames()).not.toContain('UNITS');
+        expect(scope.boundNames()).not.toContain('CELLS');
+        report.choose('f1', { kind: 'forest' });
+        expect(scope.boundNames()).toEqual(expect.arrayContaining(['BUDGET', 'CELLS', 'ID', 'NAME', 'UNITS']));
+    });
+
+    it('fills a tool call\'s sql or sql_query, and refuses one with a token unbound (SchmidtDSE/glen#668)', async () => {
+        const report = await makeReport(bus);
+        const scope = new Scope({ params: bus, report });
+        expect(() => fillSqlArgs(scope, { sql: 'SELECT n FROM ({{UNITS}})' })).toThrow(/Unbound token \{\{CELLS\}\} in sql/);
+        report.choose('f2', { kind: 'forest' });
+        expect(fillSqlArgs(scope, { sql_query: 'SELECT n FROM ({{UNITS}})', agg: 'MIN' }))
+            .toEqual({ sql_query: 'SELECT n FROM (SELECT * FROM units WHERE h8 IN (FOREST f2))', agg: 'MIN' });
+        expect(takesSql({ inputSchema: { properties: { sql: {} } } })).toBe(true);
+        expect(takesSql({ inputSchema: { properties: { id: {} } } })).toBe(false);
     });
 
     it('is made once per page, with the controls and report already there', () => {

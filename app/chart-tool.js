@@ -444,7 +444,7 @@ x / y name the columns to plot; series (optional) splits/colors by a column. Kee
 
 Pass the chart_id of a chart already drawn to change it in place instead of opening another.${offersTokens ? `
 
-sql, title and the axis labels may use the {{TOKEN}}s of the app's controls (get_map_state lists them under controls) and, in an app with a report, the report's. The chart then re-runs whenever its sql comes out different.` : ''}`,
+sql, title and the axis labels may use the {{TOKEN}}s get_map_state lists under tokens. The chart then re-runs whenever its sql comes out different, after the reader changes a control or the subject.` : ''}`,
         inputSchema: {
             type: 'object',
             properties: {

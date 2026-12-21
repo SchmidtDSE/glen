@@ -105,7 +105,7 @@ already has. Examples:
 | Imagery date window | scope's (#667) | — | one path | follows |
 | Agent: `add_hex_tile_layer` with `sql` | scope's | — | one path | follows |
 | Agent: `render_chart` with `sql` | scope's (#667) | — | — | follows |
-| **Agent: `query`** | **none** | — | — | **no** |
+| Agent: `query`, `register_hex_tiles`, `filter_by_query` | scope's (#668) | — | — | filled when sent |
 | Agent: `choose_subject`, `show_layer` | — | — | one path | `report.choose` |
 | Plugins (`ctx.query`, `ctx.callTool`) | code calls `report.tokens()` itself | — | one path | `report.subscribe` |
 
@@ -116,7 +116,10 @@ The parts in bold are the seams that remain.
 1. **One token source and one `when` for every part that runs SQL**
    (SchmidtDSE/glen#667), done: charts, layer filters, imagery and live hex
    layers read the page's scope, and rerun by the rule above.
-2. **The agent's SQL tools take the same tokens** (SchmidtDSE/glen#668).
+2. **The agent's SQL tools take the same tokens** (SchmidtDSE/glen#668), done:
+   a server tool's `sql` or `sql_query` is filled from the scope before it is
+   sent (glen-harness's `argsRewriter`), and `get_map_state` names the tokens
+   bound now under `tokens`. What follows was the problem.
    Today `add_hex_tile_layer` expands the report's tokens, `render_chart` the
    controls' and `query` none. The agent can't say `{{CELLS}}` for the chosen
    subject, though the report holds it. The fix: every glen tool that takes

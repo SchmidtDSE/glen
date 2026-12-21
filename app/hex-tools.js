@@ -417,7 +417,7 @@ Use when the agent is iterating — e.g. user asks to replace one hex analysis w
 function addLiveHex(tool, live) {
     tool.description += `
 
-Live hex layers: instead of tile_url, pass \`sql\` (the SELECT you would give register_hex_tiles; it may use the controls' {{TOKEN}}s and, in an app with a report, the report's, such as {{CELLS}} for the chosen subject), \`agg\` and a \`layer_id\`. This tool registers the tiles itself and builds them again whenever the SQL comes out different, after the reader changes a control or the subject, so the map follows the settings as a chart does. Call again with the same layer_id to replace its SQL or styling.`;
+Live hex layers: instead of tile_url, pass \`sql\` (the SELECT you would give register_hex_tiles; it may use the {{TOKEN}}s get_map_state lists under tokens), \`agg\` and a \`layer_id\`. This tool registers the tiles itself and builds them again whenever the SQL comes out different, after the reader changes a control or the subject, so the map follows the settings as a chart does. Call again with the same layer_id to replace its SQL or styling.`;
     const props = tool.inputSchema.properties;
     props.tile_url.description += ' Omit it when you pass sql.';
     props.sql = { type: 'string', description: 'Live layer: the register_hex_tiles SELECT (first column an H3 index), which may use {{TOKEN}}s. Replaces tile_url.' };
