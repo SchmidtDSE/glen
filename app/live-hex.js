@@ -23,10 +23,11 @@
  * controls'. The layer is built again whenever its SQL comes out different,
  * after a new subject or a control, and its `when` may name the subject's
  * `kind` and `tab`. A layer whose SQL needs a subject waits, row hidden,
- * until one is chosen.
+ * until one is chosen. Tokens, `when` and changes all come from the page's
+ * scope (app/scope.js, SchmidtDSE/glen#667).
  */
 
-import { tokensIn, expand, matchesWhen } from './params.js';
+import { tokensIn } from './params.js';
 import { chooseHexScale, hexColourStats } from './hex-tools.js';
 
 export const DEBOUNCE_MS = 800;
@@ -53,46 +54,28 @@ export class LiveHexLayers {
      * @param {Object} opts.map - MapManager (addHexTileLayer, updateHexTileLayer, setLayerStatus, layers)
      * @param {(sql: string, agg: string) => Promise<Object>} opts.register - runs register_hex_tiles, returns its result object
      * @param {(args: Object) => Promise<Object>} opts.resolve - resolveHexMetadata: value column, stats and bounds for a tile URL
-     * @param {() => Object|null} [opts.params] - the controls' ParamBus
-     * @param {() => Object|null} [opts.report] - the report, whose tokens the SQL may use
+     * @param {Object} [opts.scope] - the page's Scope (app/scope.js): tokens, `when` and changes
      * @param {number} [opts.debounceMs]
      */
-    constructor({ map, register, resolve, params = null, report = null, debounceMs = DEBOUNCE_MS }) {
+    constructor({ map, register, resolve, scope = null, debounceMs = DEBOUNCE_MS }) {
         this.map = map;
         this.register = register;
         this.resolve = resolve;
-        this.params = params;
-        this.report = report || (() => null);
+        this.scope = scope;
         this.debounceMs = debounceMs;
         this.layers = new Map();   // layer id → { spec, used, seq, timer, added }
         this._unsub = null;
-        this._reportUnsub = null;
-    }
-
-    /** The tokens the SQL may use: the report's, which hold the controls', else the controls'. */
-    tokens() {
-        const report = this.report();
-        if (report) {
-            try { return report.tokens(); } catch (err) { console.warn('[hex] report tokens:', err.message); }
-        }
-        return this.params?.()?.tokens() || {};
     }
 
     /** The layer's SQL at the current settings, or null while a token it needs is unbound. */
-    sqlOf(e, tokens = this.tokens()) {
-        return e.used.size && this.unbound(e, tokens).length ? null : (e.used.size ? expand(e.spec.sql, tokens, 'sql') : e.spec.sql);
+    sqlOf(e) {
+        if (!e.used.size) return e.spec.sql;
+        return this.scope ? this.scope.fill(e.spec.sql, 'sql') : null;
     }
 
-    /**
-     * The tokens the layer's SQL uses that nothing binds now, directly or in
-     * a token's value (the report leaves `{{CELLS}}` as written in the app's
-     * tokens until a subject is chosen).
-     */
-    unbound(e, tokens = this.tokens()) {
-        const has = (t) => Object.prototype.hasOwnProperty.call(tokens, t);
-        const out = new Set([...e.used].filter(t => !has(t)));
-        for (const t of e.used) if (has(t)) for (const inner of tokensIn(String(tokens[t]))) if (!has(inner)) out.add(inner);
-        return [...out];
+    /** The tokens the layer's SQL uses that nothing binds now. */
+    unbound(e) {
+        return this.scope ? this.scope.unbound(e.spec.sql) : [...e.used];
     }
 
     /**
@@ -108,8 +91,7 @@ export class LiveHexLayers {
         }
         const id = liveHexId(spec.layer_id);
         const used = tokensIn(spec.sql);
-        const bus = used.size ? this.params?.() : null;
-        if (used.size && !bus && !this.report()) {
+        if (used.size && !this.scope?.params && !this.scope?.report) {
             return { success: false, error: `sql uses ${[...used].map(t => `{{${t}}}`).join(', ')}, but this app has no controls or report to set them.` };
         }
         const prev = this.layers.get(id);
@@ -124,7 +106,7 @@ export class LiveHexLayers {
             entry.stale = true;
             this._applyWhen(id);
             const missing = this.unbound(entry);
-            if (this._whenHolds(entry) && !this.report()) {
+            if (this._whenHolds(entry) && !this.scope?.report) {
                 this.layers.delete(id);
                 return { success: false, error: `sql uses ${missing.map(t => `{{${t}}}`).join(', ')}, which no control binds.` };
             }
@@ -156,12 +138,7 @@ export class LiveHexLayers {
     }
 
     _whenHolds(e) {
-        if (!e.when) return true;
-        const bus = this.params?.();
-        const report = this.report();
-        // the report's `when`, for a section: the controls, the subject's kind and tab
-        if (report) return report.applies({ when: e.when }, { menu: false });
-        return !bus || matchesWhen(e.when, bus.params, bus.values, bus.context);
+        return !e.when || !this.scope || this.scope.applies(e.when);
     }
 
     /**
@@ -200,25 +177,14 @@ export class LiveHexLayers {
     }
 
     _subscribe() {
-        const bus = this.params?.();
-        if (!this._unsub && bus) {
-            const offTokens = bus.subscribe(() => this._changed());
-            const offContext = bus.onContext?.(() => this._changed());
-            this._unsub = () => { offTokens?.(); offContext?.(); };
-        }
-        const report = this.report();
-        if (!this._reportUnsub && report) {
-            const offs = [report.subscribe(() => this._changed()), report.onKind?.(() => this._changed()), report.onTab?.(() => this._changed())];
-            this._reportUnsub = () => offs.forEach(f => f?.());
-        }
+        if (!this._unsub && this.scope) this._unsub = this.scope.subscribe(() => this._changed());
     }
 
     /** Settings changed: a layer whose SQL now comes out different is built again. */
     _changed() {
-        const tokens = this.tokens();
         for (const [id, e] of this.layers) {
-            const sql = this.sqlOf(e, tokens);
-            if (sql !== null && sql !== e.lastSql) e.stale = true;
+            const sql = this.sqlOf(e);
+            if (sql !== null) e.stale = sql !== e.lastSql;
             this._applyWhen(id);
         }
     }
@@ -253,10 +219,11 @@ export class LiveHexLayers {
         const { spec } = e;
         let sql;
         try {
-            sql = e.used.size ? expand(spec.sql, this.tokens(), 'sql') : spec.sql;
+            sql = this.sqlOf(e);
         } catch (err) {
             return fail(err.message);
         }
+        if (sql == null) return fail(this.scope ? this.scope.whyUnbound(spec.sql, 'sql') : 'sql uses tokens nothing binds.');
         e.lastSql = sql;
         let reg;
         try {

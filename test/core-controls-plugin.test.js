@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import plugin, { controlsPrompt } from '../core/plugins/controls.js';
-import chartsPlugin, { hasControlsPlugin } from '../core/plugins/charts.js';
+import chartsPlugin from '../core/plugins/charts.js';
+import { offersTokens } from '../app/scope.js';
 import { ParamBus } from '../app/params.js';
 import { ControlPanel } from '../app/control-panel.js';
 
@@ -210,9 +211,9 @@ describe('ControlPanel', () => {
 
 describe('charts plugin with controls', () => {
     it('knows when the app loads the controls plugin', () => {
-        expect(hasControlsPlugin({ plugins: ['core/plugins/controls.js', 'core/plugins/charts.js'] })).toBe(true);
-        expect(hasControlsPlugin({ plugins: [{ url: 'https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@v4.1.0/core/plugins/controls.js' }] })).toBe(true);
-        expect(hasControlsPlugin({ plugins: ['core/plugins/charts.js'] })).toBe(false);
+        expect(offersTokens({ plugins: ['core/plugins/controls.js', 'core/plugins/charts.js'] })).toBe(true);
+        expect(offersTokens({ plugins: [{ url: 'https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@v4.1.0/core/plugins/controls.js' }] })).toBe(true);
+        expect(offersTokens({ plugins: ['core/plugins/charts.js'] })).toBe(false);
     });
 
     it('draws the configured charts once the app is ready, with their tokens filled', async () => {

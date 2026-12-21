@@ -8,7 +8,7 @@
  */
 
 import { validateChartSpec } from './chart-renderer.js';
-import { expand, tokensIn, matchesWhen, fillText } from './params.js';
+import { tokensIn, fillText } from './params.js';
 
 const CHART_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 // Long enough to take two quick clicks (an area, then a module that hides
@@ -62,25 +62,27 @@ async function runJsonArrayQuery(runQuery, wrappedSql) {
 }
 
 /**
- * Charts whose SQL uses param tokens, re-run when a control changes one of
- * them (SchmidtDSE/glen#426). A change waits for the controls to settle
- * (`debounceMs`), the panel shows that it is updating, and a run that a newer
- * one overtook is dropped. A chart with `when` is hidden at settings it does
- * not apply to, and re-runs when it is shown again if a token changed while
- * it was hidden.
+ * Charts whose SQL uses tokens, re-run when their SQL or labels come out
+ * different (SchmidtDSE/glen#426): after a control, or in an app with a
+ * report, a new subject (SchmidtDSE/glen#667). Tokens, `when` and changes come
+ * from the page's scope (app/scope.js). A change waits for the settings to
+ * settle (`debounceMs`), the panel shows that it is updating, and a run that a
+ * newer one overtook is dropped. A chart with `when`, or whose SQL needs a
+ * token nothing binds yet, is hidden, and runs when it is shown again if its
+ * SQL changed while it was hidden.
  */
 export class LiveCharts {
     /**
      * @param {Object} opts
      * @param {Object} opts.renderer - a ChartRenderer
      * @param {(sql: string, args: Object) => Promise<{ok: boolean, rows?: Array, error?: string}>} opts.fetchRows
-     * @param {() => Object|null} opts.params - the ParamBus, or null
+     * @param {Object} [opts.scope] - the page's Scope (app/scope.js), or null
      * @param {number} [opts.debounceMs]
      */
-    constructor({ renderer, fetchRows, params, debounceMs = DEBOUNCE_MS }) {
+    constructor({ renderer, fetchRows, scope = null, debounceMs = DEBOUNCE_MS }) {
         this.renderer = renderer;
         this.fetchRows = fetchRows;
-        this.params = params;
+        this.scope = scope;
         this.debounceMs = debounceMs;
         this.charts = new Map();   // id → { args, used, when, seq, timer, stale }
         this._unsub = null;
@@ -90,9 +92,24 @@ export class LiveCharts {
     track(id, args, { when = null, stale = false } = {}) {
         const prev = this.charts.get(id);
         if (prev?.timer) clearTimeout(prev.timer);
-        this.charts.set(id, { args, used: new Set([...tokensIn(args.sql), ...labelTokens(args)]), when, seq: prev?.seq || 0, timer: null, stale });
+        const c = { args, used: new Set([...tokensIn(args.sql), ...labelTokens(args)]), when, seq: prev?.seq || 0, timer: null, stale };
+        // drawn now at these settings, unless it waits to run
+        if (!stale) c.last = this.textOf(c);
+        this.charts.set(id, c);
         this._subscribe();
         this._applyWhen(id);
+    }
+
+    /**
+     * A chart's SQL and labels at the current settings, as one string to
+     * compare with the last run's, or null while its SQL needs a token
+     * nothing binds.
+     */
+    textOf(c) {
+        const sql = c.args.sql ? (tokensIn(c.args.sql).size ? this.scope?.fill(c.args.sql) ?? null : c.args.sql) : '';
+        if (sql === null) return null;
+        const tokens = this.scope?.tokens() || {};
+        return JSON.stringify([sql, ...LABEL_FIELDS.map(k => fillText(c.args[k], tokens) ?? null)]);
     }
 
     untrack(id) {
@@ -105,23 +122,24 @@ export class LiveCharts {
         return this.charts.has(id);
     }
 
-    /** Whether a chart's `when` holds at the current settings. */
+    /** Whether a chart shows at the current settings: its `when` holds and every token its SQL uses is bound. */
     applies(id) {
         const c = this.charts.get(id);
-        const bus = this.params?.();
-        return !c?.when || !bus || matchesWhen(c.when, bus.params, bus.values);
+        if (!c) return true;
+        if (c.when && this.scope && !this.scope.applies(c.when)) return false;
+        return !c.args.sql || !tokensIn(c.args.sql).size || this.textOf(c) !== null;
     }
 
     _subscribe() {
-        const bus = this.params?.();
-        if (this._unsub || !bus) return;
-        this._unsub = bus.subscribe((changed) => this._onChange(changed));
+        if (this._unsub || !this.scope) return;
+        this._unsub = this.scope.subscribe(() => this._onChange());
     }
 
-    _onChange(changed) {
+    /** Settings changed: a chart whose SQL or labels now come out different runs again. */
+    _onChange() {
         for (const [id, c] of this.charts) {
-            const touched = [...c.used].some(t => changed.has(t));
-            if (touched) c.stale = true;
+            const text = this.textOf(c);
+            if (text !== null) c.stale = text !== c.last;
             this._applyWhen(id);
         }
     }
@@ -159,20 +177,20 @@ export class LiveCharts {
      */
     exportQuery(id) {
         const c = this.charts.get(id);
-        const bus = this.params?.();
-        if (!c?.args?.sql || !bus) return null;
+        if (!c?.args?.sql || !this.scope) return null;
         const used = tokensIn(c.args.sql);
         if (!used.size) return null;
         let sql;
         try {
-            sql = expand(c.args.sql, bus.tokens(), `chart ${id}`);
+            sql = this.scope.fill(c.args.sql, `chart ${id}`);
         } catch {
             return null;
         }
-        const settings = bus.describe()
+        if (sql == null) return null;
+        const settings = (this.scope.params?.describe?.() || [])
             .filter(p => p.tokens.some(t => used.has(t) || c.used.has(t)))
             .map(p => ({ label: String(p.label), value: String(p.value_label ?? p.value ?? '') }));
-        const title = typeof c.args.title === 'string' ? fillText(c.args.title, bus.tokens()) : undefined;
+        const title = typeof c.args.title === 'string' ? fillText(c.args.title, this.scope.tokens()) : undefined;
         return { sql, settings, ...(title !== undefined && { title }) };
     }
 
@@ -182,7 +200,8 @@ export class LiveCharts {
         if (!c) return { success: false, error: `No chart ${id}.` };
         const seq = ++c.seq;
         this.renderer.setStatus?.(id, { loading: true });
-        const tokens = this.params?.()?.tokens() || {};
+        const tokens = this.scope?.tokens() || {};
+        c.last = this.textOf(c);
         if (!c.args.sql) {
             // labels only: redraw the rows already drawn
             const rows = this.renderer._charts?.get(id)?.rows || c.args.data || [];
@@ -192,7 +211,8 @@ export class LiveCharts {
         }
         let sql;
         try {
-            sql = expand(c.args.sql, tokens, `chart ${id}`);
+            sql = tokensIn(c.args.sql).size ? this.scope?.fill(c.args.sql, `chart ${id}`) ?? null : c.args.sql;
+            if (sql == null) throw new Error(this.scope ? this.scope.whyUnbound(c.args.sql, `chart ${id}`) : 'sql uses tokens, but this app has no controls or report to set them.');
         } catch (err) {
             this.renderer.setStatus?.(id, { error: err.message });
             return { success: false, error: err.message };
@@ -215,6 +235,7 @@ export class LiveCharts {
 }
 
 const LABEL_FIELDS = ['title', 'x_label', 'y_label'];
+
 
 /** The text fields of a chart that may use tokens, as in a y label naming the unit. */
 function labelTokens(args) {
@@ -245,16 +266,18 @@ function chartSpec(args, tokens = null) {
  *   `s3_scope`, passed on to the query function, for data on a host other
  *   than the SQL server's default (glen core, whose Portolan data is often on
  *   Google Cloud Storage). The full app leaves them off, so its tool is as before.
- * @param {() => Object|null} [options.params] - the app's ParamBus, read when a
- *   chart is drawn (glen core's controls plugin). With it, `sql` may use the
- *   controls' {{TOKEN}}s and the chart re-runs when one changes.
+ * @param {Object} [options.scope] - the page's Scope (app/scope.js). With it,
+ *   `sql` and the labels may use its {{TOKEN}}s (the controls', and the
+ *   report's in an app with one), and the chart re-runs when its SQL changes.
+ * @param {boolean} [options.tokens] - whether the app offers tokens, which
+ *   the tool's description then mentions
  * @param {number} [options.debounceMs] - how long a live chart waits for the
  *   controls to settle before it re-runs
  * @returns {Object} a tool definition (name/description/inputSchema/execute),
  *   with `drawConfigured(args, {when})` for charts an app's config lists and
  *   `live`, the LiveCharts that re-runs them
  */
-export function createRenderChartTool(chartRenderer, query, { endpointArgs = false, params = null, debounceMs } = {}) {
+export function createRenderChartTool(chartRenderer, query, { endpointArgs = false, scope = null, tokens: offersTokens = Boolean(scope), debounceMs } = {}) {
     const runQuery = typeof query === 'function' ? query
         : query ? (sql) => query.callTool('query', { sql_query: sql }) : null;
 
@@ -271,10 +294,17 @@ export function createRenderChartTool(chartRenderer, query, { endpointArgs = fal
             : null;
         return runJsonArrayQuery((q) => (endpoint ? runQuery(q, endpoint) : runQuery(q)), wrappedSql);
     };
-    const live = new LiveCharts({ renderer: chartRenderer, fetchRows, params, debounceMs });
+    const live = new LiveCharts({ renderer: chartRenderer, fetchRows, scope, debounceMs });
     // The session export asks the renderer for a live chart's query at the
     // settings its figure shows (ChartRenderer#exportQuery).
     if (chartRenderer) chartRenderer.queryForExport = (id) => live.exportQuery(id);
+
+    /** Why a configured chart waits to run now: its `when`, or a token nothing binds yet; null when it runs. */
+    const waitsFor = (args, when) => {
+        if (when && scope && !scope.applies(when)) return 'when';
+        if (scope && args.sql && scope.unbound(args.sql).length) return 'tokens';
+        return null;
+    };
 
     /**
      * Draw a chart the app's config lists. Its card opens before its query
@@ -292,17 +322,17 @@ export function createRenderChartTool(chartRenderer, query, { endpointArgs = fal
             return { success: false, error: 'chart_id takes letters, digits, "_" and "-".' };
         }
         const id = String(args.chart_id);
-        const bus = params?.();
         if (!chartRenderer.has(id)) {
-            await chartRenderer.render(chartSpec(args, bus?.tokens() || null), [], { id, removable: false });
+            await chartRenderer.render(chartSpec(args, scope?.tokens() || null), [], { id, removable: false });
         }
         // Tracked before its query goes out, so a change of setting while the
         // query runs hides the card (its `when`) or runs it again (its tokens).
         // A chart hidden by its `when` waits to run until it is shown, so it
         // does not hold up the SQL engine for the charts on screen. A failed
         // query leaves the card open with its error, and the next change of a
-        // control it uses tries again.
-        const shown = !when || !bus || matchesWhen(when, bus.params, bus.values);
+        // control it uses tries again. One whose SQL needs a token nothing
+        // binds yet, such as the report's subject, waits the same way.
+        const shown = waitsFor(args, when) === null;
         live.track(id, args, { when, stale: !shown });
         if (!shown) return { success: true, chart_id: id, deferred: true };
         return { chart_id: id, ...(await live.run(id)) };
@@ -316,13 +346,12 @@ export function createRenderChartTool(chartRenderer, query, { endpointArgs = fal
      */
     const drawConfiguredAll = async (specs) => {
         const items = (specs || []).map((s) => { const { when, ...args } = s || {}; return { args, when: when || null }; });
-        const bus = params?.();
         for (const { args, when } of [...items].reverse()) {   // newest first, so the last opened goes on top
             if (!args.sql || args.chart_id == null || !CHART_ID_RE.test(String(args.chart_id))) continue;
             try {
                 validateChartSpec(args);
-                const { id } = await chartRenderer.render(chartSpec(args, bus?.tokens() || null), [], { id: String(args.chart_id), removable: false });
-                if (when && bus && !matchesWhen(when, bus.params, bus.values)) chartRenderer.setHidden?.(id, true);
+                const { id } = await chartRenderer.render(chartSpec(args, scope?.tokens() || null), [], { id: String(args.chart_id), removable: false });
+                if (waitsFor(args, when)) chartRenderer.setHidden?.(id, true);
                 else chartRenderer.setStatus?.(id, { loading: true });
             } catch { /* drawConfigured reports a bad spec */ }
         }
@@ -348,9 +377,9 @@ export function createRenderChartTool(chartRenderer, query, { endpointArgs = fal
         let rows;
         const sqlTokens = args.sql ? tokensIn(args.sql) : new Set();
         const used = new Set([...sqlTokens, ...labelTokens(args)]);
-        const bus = used.size ? params?.() : null;
+        const bus = used.size ? scope : null;
         if (sqlTokens.size && !bus) {
-            return { success: false, error: `sql uses ${[...sqlTokens].map(t => `{{${t}}}`).join(', ')}, but this app has no controls to set them.` };
+            return { success: false, error: `sql uses ${[...sqlTokens].map(t => `{{${t}}}`).join(', ')}, but this app has no controls or report to set them.` };
         }
         const tokens = bus ? bus.tokens() : null;
         if (args.sql) {
@@ -359,10 +388,11 @@ export function createRenderChartTool(chartRenderer, query, { endpointArgs = fal
             let sql = args.sql;
             if (sqlTokens.size) {
                 try {
-                    sql = expand(args.sql, tokens, 'sql');
+                    sql = scope.fill(args.sql, 'sql');
                 } catch (err) {
                     return { success: false, error: err.message };
                 }
+                if (sql == null) return { success: false, error: scope.whyUnbound(args.sql, 'sql') };
             }
             const res = await fetchRows(sql, args);
             if (!res.ok) return { success: false, error: res.error };
@@ -412,9 +442,9 @@ Provide the data ONE of two ways (if you pass both, sql wins):
 
 x / y name the columns to plot; series (optional) splits/colors by a column. Keep result sets small (≈ a few hundred rows max).
 
-Pass the chart_id of a chart already drawn to change it in place instead of opening another.${params ? `
+Pass the chart_id of a chart already drawn to change it in place instead of opening another.${offersTokens ? `
 
-sql, title and the axis labels may use the {{TOKEN}}s of the app's controls (get_map_state lists them under controls). The chart then re-runs whenever the reader changes one of those controls.` : ''}`,
+sql, title and the axis labels may use the {{TOKEN}}s of the app's controls (get_map_state lists them under controls) and, in an app with a report, the report's. The chart then re-runs whenever its sql comes out different.` : ''}`,
         inputSchema: {
             type: 'object',
             properties: {

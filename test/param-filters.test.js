@@ -4,6 +4,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { paramFilterExpr, bindParamFilters } from '../app/param-filters.js';
 import { ParamBus } from '../app/params.js';
+import { Scope } from '../app/scope.js';
 
 const manager = {
     id: 'manager', token: 'MANAGER', default: 'all',
@@ -51,7 +52,7 @@ describe('param_filters', () => {
             layers: new Map([['cpad', { paramFilters: entries }], ['other', {}]]),
             applyParamFilter: vi.fn(),
         };
-        bindParamFilters(map, bus);
+        bindParamFilters(map, new Scope({ params: bus }));
         expect(map.applyParamFilter).toHaveBeenCalledTimes(1);
         expect(map.applyParamFilter).toHaveBeenLastCalledWith('cpad', null);
         bus.set('manager', 'federal');
@@ -72,7 +73,7 @@ describe('a layer\'s default_filter with the controls\' tokens (SchmidtDSE/glen#
             applyParamFilter: vi.fn(),
         };
         const bus = new ParamBus([width, manager, agency]);
-        bindParamFilters(map, bus);
+        bindParamFilters(map, new Scope({ params: bus }));
         const last = id => map.applyParamFilter.mock.calls.filter(c => c[0] === id).at(-1)[1];
         expect(last('band')).toEqual(['<=', ['get', 'dist_max_km'], 10]);
         expect(last('cpad')).toEqual(['>=', ['get', 'acres'], 10]);

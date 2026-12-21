@@ -333,6 +333,14 @@ async function boot(extraPlugins, progress, given = {}) {
         }
     }
 
+    // Layers that follow the scope's tokens: param_filters, a default_filter's
+    // tokens and an imagery date window (app/param-filters.js, SchmidtDSE/glen#667).
+    if (ctx.scope && mapManager.applyParamFilter) {
+        Promise.resolve(mapManager.ready).then(() => import('../app/param-filters.js'))
+            .then(({ bindParamFilters }) => bindParamFilters(mapManager, ctx.scope))
+            .catch(err => console.error('[core] Layer filters failed:', err));
+    }
+
     // The tab the app opens on (sidebar.open) showed from the first frame; a
     // plugin's tab exists only now. An opening view whose content never came
     // (the report failed) is dropped.

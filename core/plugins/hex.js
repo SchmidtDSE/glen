@@ -35,7 +35,7 @@
  *         "sql": "SELECT h8, sum(loss_ha) AS loss_ha FROM … WHERE year BETWEEN {{YEAR_MIN}} AND {{YEAR_MAX}} GROUP BY h8" } ] } }
  */
 
-import { hasControlsPlugin } from './charts.js';
+import { scopeOf, offersTokens } from '../../app/scope.js';
 import { DEFAULT_GEO_QUERY_WASM, geoQueryWasmUrl } from '../geo-query-wasm.js';
 
 export { DEFAULT_GEO_QUERY_WASM };
@@ -87,8 +87,7 @@ const plugin = {
             fetchFn = hexFetch(live, (...a) => globalThis.fetch(...a));
         }
         // live layers follow the controls' tokens and the report's (SchmidtDSE/glen#626)
-        const hasReport = Boolean(ctx.config?.subject || ctx.config?.sections?.length);
-        const live = hasControlsPlugin(ctx.config) || hasReport ? await this.liveLayers(ctx, { fetchFn, waitForBuild }) : null;
+        const live = offersTokens(ctx.config) ? await this.liveLayers(ctx, { fetchFn, waitForBuild }) : null;
         for (const t of createHexTileTools(ctx.map, { ...(fetchFn ? { fetchFn } : {}), waitForBuild, live })) ctx.tools.registerLocal(t);
         if (!live) return;
         ctx.map?.addStateSection?.('live_hex_layers', () => (live.layers.size ? live.describe() : null));
@@ -119,7 +118,7 @@ const plugin = {
             return parseToolObject(r.result);
         };
         const resolve = (args) => resolveHexMetadata(args, fetchFn || ((...a) => globalThis.fetch(...a)), undefined, waitForBuild);
-        return new LiveHexLayers({ map: ctx.map, register, resolve, params: () => ctx.params || null, report: () => ctx.report || null });
+        return new LiveHexLayers({ map: ctx.map, register, resolve, scope: scopeOf(ctx) });
     },
 };
 

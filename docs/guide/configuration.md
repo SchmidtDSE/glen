@@ -469,7 +469,7 @@ When the map settles, glen searches the API for the collection's scenes over the
 
 | Key | Default | |
 |---|---|---|
-| `datetime` | none | The window, from one end to the other: `"2018-05-01/2018-06-15"`. Each end is a year, a month, a day or an RFC 3339 time, taken whole (`"2018-05/2018-06"` is 1 May to 30 June), or open (`".."`). A year or a month alone is that year or month; a day alone is the `window_days` centred on it. It may use the Settings controls' tokens, such as `"{{year}}-05-01/{{year}}-06-15"`. Without one, the layer waits for dates. |
+| `datetime` | none | The window, from one end to the other: `"2018-05-01/2018-06-15"`. Each end is a year, a month, a day or an RFC 3339 time, taken whole (`"2018-05/2018-06"` is 1 May to 30 June), or open (`".."`). A year or a month alone is that year or month; a day alone is the `window_days` centred on it. It may use the Settings controls' tokens, such as `"{{year}}-05-01/{{year}}-06-15"`, or in an app with a report, the report's. Without one, the layer waits for dates. |
 | `max_cloud` | `20` | Scenes under this cloud cover (`eo:cloud_cover`, percent). `null` for any. |
 | `min_zoom` | `8` | Scenes are searched and drawn only from this zoom; below it the row says to zoom in. |
 | `max_items` | `48` | Scenes drawn at once. |
@@ -1457,7 +1457,7 @@ Bar charts are glen-charts' horizontal bars in plain SVG: one row per category, 
 | `scatter` | relationship / trade-off (e.g. a Pareto frontier) | `x`, `y` = two numerics |
 | `histogram` | distribution of one numeric | `x` = the value (bars are counts; omit `y`) |
 
-A chart can be changed in place: pass the `chart_id` that `render_chart` returned, or choose one, and the chart with that id is redrawn instead of a new panel opening. With the [controls plugin](#controls), a chart's `sql`, `title` and axis labels may use the controls' `{{TOKEN}}`s, and the chart re-runs when the reader changes one of them.
+A chart can be changed in place: pass the `chart_id` that `render_chart` returned, or choose one, and the chart with that id is redrawn instead of a new panel opening. With the [controls plugin](#controls) or a [report](#report-and-table), a chart's `sql`, `title` and axis labels may use their `{{TOKEN}}`s: the controls', and in an app with a report, the report's, the subject's `{{ID}}`, `{{NAME}}` and `{{CELLS}}` among them ([#667](https://github.com/SchmidtDSE/glen/issues/667)). The chart re-runs whenever its SQL or labels come out different, after a control or a new subject, and its `when` may name the subject's `kind` or `tab`, as a section's does. A configured chart whose SQL needs a subject waits, hidden, until one is chosen.
 
 The plugin's `charts` option lists charts to draw when the app opens. Each is a `render_chart` call, with an optional `when` that shows the chart only at some settings of the controls:
 
@@ -1473,7 +1473,7 @@ The plugin's `charts` option lists charts to draw when the app opens. Each is a 
 
 ### Controls
 
-`plugins/controls.js` adds a Settings section to the sidebar's Explore tab, with controls whose values enter SQL as `{{TOKEN}}`s ([#426](https://github.com/SchmidtDSE/glen/issues/426)). The controls are glen-charts' settings controls: pill buttons, a menu, a slider over clickable stops, and a two-handle range. A slider or range sets its value when the handle is released. A chart whose SQL uses a token re-runs when the reader changes that control, as does a [live hex layer](#hex-tile-layers), after the controls have been still for a moment. While it re-runs the chart is dimmed and says it is updating, and a failed run is reported on the chart. A change re-runs only the charts that use a token it changed, and a chart hidden by its `when` runs only once it is shown.
+`plugins/controls.js` adds a Settings section to the sidebar's Explore tab, with controls whose values enter SQL as `{{TOKEN}}`s ([#426](https://github.com/SchmidtDSE/glen/issues/426)). The controls are glen-charts' settings controls: pill buttons, a menu, a slider over clickable stops, and a two-handle range. A slider or range sets its value when the handle is released. A chart whose SQL uses a token re-runs when the reader changes that control, as does a [live hex layer](#hex-tile-layers), after the controls have been still for a moment. While it re-runs the chart is dimmed and says it is updating, and a failed run is reported on the chart. A change re-runs only the charts whose SQL it changed, and a chart hidden by its `when` runs only once it is shown.
 
 A control is written in the form of a glen-charts param: an id, a label, a token, its options and how it is drawn. glen's controls were ported from glen-charts and now change on their own, so a param from glen-charts may need changes here:
 
@@ -1530,7 +1530,7 @@ A control is written in the form of a glen-charts param: an id, a label, a token
     { "param": "agency", "property": "MNG_AGENCY", "values": "agencies" } ] }
 ```
 
-A layer's `default_filter` may use the controls' tokens too, for a filter the entries cannot write, such as a threshold ([#604](https://github.com/SchmidtDSE/glen/issues/604)). A string that is a whole token takes the token's value, a number when it reads as one, as in a subject's [boundary filter](#report-and-table). The filled-in filter joins the entries' filter, so it changes with the controls and combines with a filter the agent or the reader sets; `reset_filter` returns to it. Until the controls fill it in, or on a page without the controls plugin, the layer shows every feature:
+A layer's `default_filter` may use the controls' tokens too, for a filter the entries cannot write, such as a threshold ([#604](https://github.com/SchmidtDSE/glen/issues/604)). A string that is a whole token takes the token's value, a number when it reads as one, as in a subject's [boundary filter](#report-and-table). The filled-in filter joins the entries' filter, so it changes with the controls and combines with a filter the agent or the reader sets; `reset_filter` returns to it. In an app with a report, the report's tokens fill it in as well, such as the chosen subject's `{{ID}}` ([#667](https://github.com/SchmidtDSE/glen/issues/667)). Until its tokens are all bound, or on a page with neither controls nor a report, the layer shows every feature:
 
 ```json
 { "id": "coastal-band-pmtiles", "default_filter": ["<=", ["get", "dist_max_km"], "{{WIDTH}}"] }
