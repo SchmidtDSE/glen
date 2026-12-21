@@ -76,9 +76,13 @@ import { PICK_LAYER_NUDGE } from '../../app/map-control-tools.js';
 import { runQuery } from '../run-query.js';
 import { createUploadTable, uploadsUrl } from '../../app/upload-table.js';
 import { harnessUrl } from '../harness.js';
+import { scopeOf, offersTokens, fillSqlArgs, takesSql } from '../../app/scope.js';
 
 // From the same glen-harness as core/main.js (core/harness.js).
 export const HARNESS_MCP_CLIENT = harnessUrl('src/mcp-client.js');
+/** What a server tool that takes SQL is told about tokens, once, in its description. */
+export const SQL_TOKENS_NOTE = 'The SQL may use the {{TOKEN}}s get_map_state lists under tokens; glen fills them in before the query runs.';
+
 const HARNESS_POST_MESSAGE = new URL('post-message-transport.js', HARNESS_MCP_CLIENT).href;
 
 /**
@@ -285,7 +289,15 @@ export default {
         // A server's own catalog tools would replace the local ones and reach
         // beyond this app's collections.
         const computeOnly = (tools) => tools.filter((t) => !MCP_CATALOG_TOOLS.includes(t.name));
-        const register = (client, tools, filters) => ctx.tools.registerRemote(computeOnly(tools), client, null, filters);
+        // In an app with controls or a report, a server tool's SQL takes the
+        // same {{TOKEN}}s as a chart's, filled in from the page's scope before
+        // it is sent (app/scope.js, SchmidtDSE/glen#668).
+        const tokens = offersTokens(ctx.config);
+        const withTokens = (tools) => (tokens
+            ? tools.map((t) => (takesSql(t) ? { ...t, description: `${t.description || ''}\n\n${SQL_TOKENS_NOTE}` } : t))
+            : tools);
+        const fillSql = tokens ? (name, args) => fillSqlArgs(scopeOf(ctx), args) : null;
+        const register = (client, tools, filters) => ctx.tools.registerRemote(withTokens(computeOnly(tools)), client, fillSql, filters);
         // Required servers connect side by side, optional ones in the
         // background; each one's prompt keeps its rank in the system prompt.
         const clients = [];

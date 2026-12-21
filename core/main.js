@@ -335,6 +335,15 @@ async function boot(extraPlugins, progress, given = {}) {
 
     // Layers that follow the scope's tokens: param_filters, a default_filter's
     // tokens and an imagery date window (app/param-filters.js, SchmidtDSE/glen#667).
+    // get_map_state names the tokens SQL may use now, without their values (SchmidtDSE/glen#668).
+    if (ctx.scope) {
+        mapManager.addStateSection?.('tokens', () => {
+            const names = ctx.scope.boundNames();
+            return names.length ? names : null;
+        });
+        const state = tools.tools?.get?.('get_map_state');
+        if (state) state.description += ' Under `tokens` it names the {{TOKEN}}s that SQL given to this app\'s tools may use now; glen fills them in.';
+    }
     if (ctx.scope && mapManager.applyParamFilter) {
         Promise.resolve(mapManager.ready).then(() => import('../app/param-filters.js'))
             .then(({ bindParamFilters }) => bindParamFilters(mapManager, ctx.scope))

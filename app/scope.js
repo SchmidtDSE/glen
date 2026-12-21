@@ -88,8 +88,14 @@ export class Scope {
     whyUnbound(template, where = '') {
         const tokens = this.tokens();
         const missing = this.unbound(template, tokens).map(t => `{{${t}}}`);
-        const bound = Object.keys(tokens).filter(t => !this.unbound(`{{${t}}}`, tokens).length);
+        const bound = this.boundNames();
         return `Unbound token${missing.length > 1 ? 's' : ''} ${missing.join(', ')}${where ? ` in ${where}` : ''}; ${bound.length ? `bound now: ${bound.map(t => `{{${t}}}`).join(', ')}` : 'nothing binds a token now'}.`;
+    }
+
+    /** The tokens bound now, by name only, for get_map_state: values may be long SQL. */
+    boundNames() {
+        const tokens = this.tokens();
+        return Object.keys(tokens).filter(t => !this.unbound(`{{${t}}}`, tokens).length).sort();
     }
 
     /** The template with the tokens put in, or null while one it needs is unbound. */
@@ -111,6 +117,34 @@ export class Scope {
             try { fn(); } catch (err) { console.error('[scope] listener failed:', err); }
         }
     }
+}
+
+/** The SQL arguments a server's tool may take, by the names glen-harness reads. */
+const SQL_ARGS = ['sql_query', 'sql'];
+
+/**
+ * A tool call's arguments with the scope's tokens filled into its SQL
+ * (SchmidtDSE/glen#668), so the agent's `query` and `register_hex_tiles` may
+ * say `{{CELLS}}` as a chart or a live hex layer may. SQL with no token
+ * passes unchanged. Throws, naming the tokens, while one it uses is unbound.
+ */
+export function fillSqlArgs(scope, args) {
+    if (!args || typeof args !== 'object') return args;
+    let out = args;
+    for (const key of SQL_ARGS) {
+        const sql = args[key];
+        if (typeof sql !== 'string' || !tokensIn(sql).size) continue;
+        const filled = scope.fill(sql, key);
+        if (filled == null) throw new Error(scope.whyUnbound(sql, key));
+        out = { ...out, [key]: filled };
+    }
+    return out;
+}
+
+/** Whether a tool's schema takes SQL. */
+export function takesSql(tool) {
+    const props = tool?.inputSchema?.properties || {};
+    return SQL_ARGS.some(k => k in props);
 }
 
 /** The page's scope, made on first use, with the controls and report already on ctx. */
