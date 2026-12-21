@@ -351,3 +351,92 @@ describe('a layer kind in the report', () => {
         expect(shown()).toBe('visible');
     });
 });
+
+// SchmidtDSE/glen#678: the agent gave "Seychelles" as an EEZ's id, and the report came back empty
+describe("a layer kind found by name in its collection's table", () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="pane"></div>'; history.replaceState(null, '', '/'); });
+
+    const eezCatalog = (withTable = true) => {
+        const cols = [{ name: 'MRGID_EEZ', type: 'int64' }, { name: 'GEONAME', type: 'string' }, { name: 'TERRITORY1', type: 'string' }, { name: 'AREA_KM2', type: 'int64' }];
+        const stac = { assets: {
+            'eez-pmtiles': { href: 'eez.pmtiles', type: 'application/vnd.pmtiles', roles: ['visual'], 'table:primary_key': 'MRGID_EEZ', 'glen:hex': { asset: 'eez-hex', key: 'MRGID_EEZ' } },
+            'eez-hex': { href: 'hex/h0=*/data_0.parquet', type: 'application/x-parquet', roles: ['data'], 'h3:native_resolution': 8, 'table:columns': [...cols, { name: 'h8', type: 'uint64' }, { name: 'h0', type: 'uint64' }] },
+            ...(withTable && { 'eez-parquet': { href: 'eez.parquet', type: 'application/x-parquet', roles: ['data'], 'table:primary_key': 'MRGID_EEZ', 'table:columns': [...cols, { name: 'geom', type: 'geometry' }] } }),
+        } };
+        return {
+            layers: new Map([['high-seas/iho/eez-pmtiles', { kind: 'vector', datasetId: 'iho', assetKey: 'eez-pmtiles', url: 'https://x/eez.pmtiles', sourceLayer: 'eez', fields: { MRGID_EEZ: 'Number', GEONAME: 'String' } }]]),
+            datasets: new Map([['iho', { id: 'iho', url: 'https://s3-west.nrp-nautilus.io/public-high-seas/iho/collection.json', stac }]]),
+        };
+    };
+    const eezConfig = {
+        subject: {
+            layer_cells: LAYER_CELLS,
+            kinds: [
+                { id: 'country', singular: 'Country', plural: 'Countries', list: 'COUNTRIES', cells: 'COUNTRY {{ID}}' },
+                { id: 'eez', singular: 'Exclusive economic zone', plural: 'Exclusive economic zones', layer: 'high-seas/iho/eez-pmtiles', name: '{GEONAME}' },
+            ],
+        },
+        sections: [{ id: 's', queries: { a: 'AREA {{CELLS}}' }, cards: [{ type: 'number', query: 'a', field: 'n' }] }],
+    };
+    const SEY = { id: '8337', GEONAME: 'Seychellois Exclusive Economic Zone' };
+
+    it("builds the lookup and search from the table: the id as text, the template's columns, every text column searched", async () => {
+        const spec = await load(eezConfig);
+        const k = spec.subject.kinds[1];
+        expect(resolveLayerKind(k, eezCatalog(), { layerCells: LAYER_CELLS })).toBeNull();
+        expect(k.find.lookup).toBe(`SELECT CAST("MRGID_EEZ" AS VARCHAR) AS id, "GEONAME" FROM read_parquet('s3://public-high-seas/iho/eez.parquet') WHERE CAST("MRGID_EEZ" AS VARCHAR) = '{{ID}}' LIMIT 1`);
+        expect(k.find.search).toContain(`lower("TERRITORY1") LIKE '%' || lower('{{QUERY}}') || '%'`);
+        expect(k.find.search).toContain('AS _exact');
+        expect(k.find.search).not.toContain('AREA_KM2');
+        // not the hex asset, and none without a table
+        const bare = (await load(eezConfig)).subject.kinds[1];
+        resolveLayerKind(bare, eezCatalog(false), { layerCells: LAYER_CELLS });
+        expect(bare.find).toBeNull();
+    });
+
+    it('chooses a feature by a name in any text column, by its id, and lists several', async () => {
+        const spec = await load(eezConfig);
+        resolveLayerKind(spec.subject.kinds[1], eezCatalog(), { layerCells: LAYER_CELLS });
+        const query = vi.fn(async (sql) => {
+            if (sql === 'COUNTRIES') return [{ id: 'SC', name: 'Seychelles' }];
+            if (/WHERE CAST.*= '8337'/.test(sql)) return [SEY];
+            if (/lower\('Seychelles'\)/.test(sql)) return [{ ...SEY, _exact: true }];
+            if (/lower\('Islands'\)/.test(sql)) return [{ id: '1', GEONAME: 'A Islands EEZ', _exact: false }, { id: '2', GEONAME: 'B Islands EEZ', _exact: false }];
+            if (/lower\(/.test(sql) || /WHERE CAST/.test(sql)) return [];
+            return [{ n: 1 }];
+        });
+        const report = new Report({ spec, query, pane: document.getElementById('pane') });
+        await report.start();
+        let found = report.choose('Seychelles', { kind: 'eez', source: 'agent' });
+        expect(found.pending).toBe(true);
+        found = await found.promise;
+        expect(found.row).toMatchObject({ id: '8337', name: 'Seychellois Exclusive Economic Zone', kind: 'eez' });
+        expect(report.current).toMatchObject({ id: '8337', kind: 'eez' });
+        found = await report.choose('8337', { kind: 'eez' }).promise;
+        expect(found.row.name).toBe('Seychellois Exclusive Economic Zone');
+        found = await report.choose('Islands', { kind: 'eez' }).promise;
+        expect(found.row).toBeNull();
+        expect(found.matches.map(m => m.name)).toEqual(['A Islands EEZ', 'B Islands EEZ']);
+        found = await report.choose('Atlantis', { kind: 'eez' }).promise;
+        expect(found).toMatchObject({ row: null, matches: [] });
+        expect(report.current.id).toBe('8337');
+        // a click gives the feature, so no query is needed
+        query.mockClear();
+        found = report.choose('9000', { kind: 'eez', properties: { GEONAME: 'Clicked EEZ' } });
+        expect(found.row).toEqual({ id: '9000', name: 'Clicked EEZ', kind: 'eez' });
+        expect(query.mock.calls.some(c => /eez\.parquet/.test(c[0]))).toBe(false);
+    });
+
+    it('refuses a name for a numeric id when there is no table, and says how to find one', async () => {
+        const spec = await load(eezConfig);
+        resolveLayerKind(spec.subject.kinds[1], eezCatalog(false), { layerCells: LAYER_CELLS });
+        const query = vi.fn(async (sql) => (sql === 'COUNTRIES' ? [] : [{ n: 1 }]));
+        const report = new Report({ spec, query, pane: document.getElementById('pane') });
+        await report.start();
+        const found = report.choose('Seychelles', { kind: 'eez' });
+        expect(found.row).toBeNull();
+        expect(found.error).toMatch(/chosen by its MRGID_EEZ, a number, and "Seychelles" is not one/);
+        expect(report.current).toBeFalsy();
+        expect(report.choose('8337', { kind: 'eez' }).row).toMatchObject({ id: '8337' });
+    });
+});

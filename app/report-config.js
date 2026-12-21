@@ -473,6 +473,37 @@ export function idFilter(id, { column, type = null }) {
 }
 
 /** A subject's id as `{{ID}}` in a kind's lookup query, quotes doubled. */
+const STRING_TYPES = /^(string|varchar|text|utf8|large_string)$/i;
+const ident = (c) => `"${String(c).replace(/"/g, '""')}"`;
+
+/**
+ * A layer kind's lookup and search queries, from its collection's table of
+ * features (SchmidtDSE/glen#678): the id column cast to text as `id`, the
+ * columns the kind's `name` template uses, and for a search every text
+ * column matched, case ignored, with `_exact` true where one equals what was
+ * typed. Null when the table has no text column and nothing to name from.
+ *
+ * @param {{name?: string, id_prop: string}} kind
+ * @param {{path: string, columns: {name: string, type?: string}[]}} table
+ * @returns {{lookup: string, search: string|null}|null}
+ */
+export function layerFindQueries(kind, table) {
+    const cols = (table?.columns || []).filter(c => c?.name && c.type !== 'geometry');
+    const names = new Set(cols.map(c => c.name));
+    if (!table?.path || !names.has(kind.id_prop)) return null;
+    const used = [...String(kind.name || '').matchAll(/\{([^{}]+)\}/g)].map(m => m[1]).filter(c => c !== kind.id_prop && names.has(c));
+    const text = cols.filter(c => STRING_TYPES.test(String(c.type || '')) && c.name !== kind.id_prop).map(c => c.name).slice(0, 16);
+    const from = `FROM read_parquet('${table.path.replace(/'/g, "''")}')`;
+    const id = `CAST(${ident(kind.id_prop)} AS VARCHAR)`;
+    const select = [`${id} AS id`, ...[...new Set(used)].map(ident)].join(', ');
+    const lookup = `SELECT ${select} ${from} WHERE ${id} = '{{ID}}' LIMIT 1`;
+    if (!text.length) return { lookup, search: null };
+    const like = text.map(c => `lower(${ident(c)}) LIKE '%' || lower('{{QUERY}}') || '%'`).join(' OR ');
+    const exact = text.map(c => `lower(${ident(c)}) = lower('{{QUERY}}')`).join(' OR ');
+    const search = `SELECT ${select}, (${exact}) AS _exact ${from} WHERE ${like} ORDER BY _exact DESC LIMIT 12`;
+    return { lookup, search };
+}
+
 export function lookupId(id) {
     return String(id ?? '').trim().slice(0, 120).replace(/'/g, "''");
 }
