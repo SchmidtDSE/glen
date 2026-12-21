@@ -1537,6 +1537,34 @@ describe('sections that load when they come into view', () => {
         await vi.waitFor(() => expect(sent()).toContain('DEEP b'));
     });
 
+    it('runs the sections for the agent whether or not they are in view, and returns their numbers (SchmidtDSE/glen#675)', async () => {
+        const { report, sent } = await make();
+        const tool = createChooseSubjectTool(report, { settle: { pollMs: 5 } });
+        const res = await tool.execute({ subject: 'Beta' });
+        expect(res.success).toBe(true);
+        expect(sent()).toContain('DEEP b');
+        expect(res.sections.find(s => s.id === 'deep')).toMatchObject({ id: 'deep', values: [{ label: 'Deep', value: 1 }] });
+        expect(res.note).toBeUndefined();
+    });
+
+    it('waits for a list still loading rather than refusing, and says when sections still run (SchmidtDSE/glen#675)', async () => {
+        const spec = await loadReport(config(true), { base: 'https://app.test/', fetchText });
+        let release;
+        const list = new Promise(r => { release = r; });
+        const query = vi.fn(async (sql) => (sql === 'LIST' ? list : sql === 'DEEP b' ? new Promise(() => {}) : [{ n: 1 }]));
+        const report = new Report({ spec, query, pane });
+        const started = report.start();
+        await vi.waitFor(() => expect(query).toHaveBeenCalledWith('LIST'));
+        const tool = createChooseSubjectTool(report, { settle: { pollMs: 5, timeoutMs: 50 } });
+        const pending = tool.execute({ subject: 'Beta' });
+        release([{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }]);
+        const res = await pending;
+        await started;
+        expect(res).toMatchObject({ success: true, id: 'b' });
+        expect(res.sections.find(s => s.id === 'deep')).toMatchObject({ loading: true });
+        expect(res.note).toMatch(/still running.*does not start them again/);
+    });
+
     it('runs every section at once without report.lazy, or with no IntersectionObserver', async () => {
         const off = await make(false);
         off.report.choose('a');

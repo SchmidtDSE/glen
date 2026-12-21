@@ -1227,6 +1227,28 @@ export class Report {
         return Boolean(this._io) && this.isLazy(section) && !this._seen.has(section.id);
     }
 
+    /** Resolves once the lists a choice among these kinds needs are in. */
+    whenListed(kind = null) {
+        return Promise.all(this._listsFor(kind).map(k => this._loadList(k.id)));
+    }
+
+    /**
+     * For the agent (SchmidtDSE/glen#675): run the subject's sections whether
+     * or not they are in view, since \`lazy\` saves the reader's scrolling and
+     * the agent reads every number, and resolve once none is still loading:
+     * true, or false if some still run after \`timeoutMs\`.
+     */
+    async settled({ timeoutMs = 60000, pollMs = 250 } = {}) {
+        this.loadSections();
+        const t0 = Date.now();
+        for (;;) {
+            const d = this.describe();
+            if (!d || !d.sections.some(s => s.loading || s.not_loaded)) return true;
+            if (Date.now() - t0 >= timeoutMs) return false;
+            await new Promise(r => setTimeout(r, pollMs));
+        }
+    }
+
     /** Run lazy sections now, seen or not: for the saved report, say. */
     loadSections(ids = this.spec.sections.map(s => s.id)) {
         for (const id of [].concat(ids)) this._seen.add(String(id));
