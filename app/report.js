@@ -256,8 +256,16 @@ export class Report {
 
     /** Controls with a `when.kind` or `when.tab` show only for that subject, and none in a tab with no subject of its own. */
     _syncContext() {
+        this.params?.setContext?.(this.context());
+    }
+
+    /**
+     * What a `when` may name besides the controls (app/scope.js): the
+     * subject's kind and tab, both null in a tab with no subject of its own.
+     */
+    context() {
         const kind = this.current && this.subjectInTab() ? this.current.kind : null;
-        this.params?.setContext?.({ kind, tab: kind == null ? null : this.tabOf(kind) });
+        return { kind, tab: kind == null ? null : this.tabOf(kind) };
     }
 
     /** The rows of a kind's list, each with its kind; empty until it loads. */

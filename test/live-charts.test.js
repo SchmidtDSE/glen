@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ChartRenderer } from '../app/chart-renderer.js';
 import { createRenderChartTool } from '../app/chart-tool.js';
 import { ParamBus } from '../app/params.js';
+import { Scope } from '../app/scope.js';
 import { panelSection, SECTION } from '../app/panel-sections.js';
 
 const fakePlot = {
@@ -133,7 +134,7 @@ describe('render_chart with controls (#426)', () => {
         bus = new ParamBus([years, land, unit]);
         renderer = new ChartRenderer();
         query = fakeQuery();
-        tool = createRenderChartTool(renderer, query, { params: () => bus, debounceMs: 50 });
+        tool = createRenderChartTool(renderer, query, { scope: new Scope({ params: bus }), debounceMs: 50 });
     });
     afterEach(() => { vi.useRealTimers(); delete globalThis.Plot; });
 
@@ -285,7 +286,7 @@ describe('labels with tokens', () => {
         const bus = new ParamBus([{ id: 'unit', token: 'U', options: [{ value: 'km2', tokens: { UNIT_LABEL: 'km²' } }, { value: 'ha', tokens: { UNIT_LABEL: 'ha' } }] }]);
         const renderer = new ChartRenderer();
         const query = fakeQuery();
-        const tool = createRenderChartTool(renderer, query, { params: () => bus, debounceMs: 10 });
+        const tool = createRenderChartTool(renderer, query, { scope: new Scope({ params: bus }), debounceMs: 10 });
         const res = JSON.parse(await tool.execute({ chart_type: 'bar', x: 'y', y: 'v', data: [{ y: 1, v: 2 }], title: 'Loss ({{UNIT_LABEL}}) {{OTHER}}', chart_id: 'c' }));
         expect(res.live).toBe(true);
         expect(document.querySelector('.chart-card-title').textContent).toBe('Loss (km²) {{OTHER}}');
@@ -306,7 +307,7 @@ describe('the configured charts (#508)', () => {
         const bus = new ParamBus([{ id: 'module', token: 'MODULE', options: ['loss', 'attribution'] }]);
         const renderer = new ChartRenderer();
         const query = vi.fn((sql) => (sql.includes("'stuck'") ? new Promise(() => {}) : Promise.resolve('rows\n[{"y":1,"v":2}]')));
-        const tool = createRenderChartTool(renderer, query, { params: () => bus, debounceMs: 10 });
+        const tool = createRenderChartTool(renderer, query, { scope: new Scope({ params: bus }), debounceMs: 10 });
         const chart = (id, s, when) => ({ chart_id: id, chart_type: 'bar', x: 'y', y: 'v', sql: s, when });
         const done = tool.drawConfiguredAll([
             chart('first', "SELECT 'stuck' AS y, 1 AS v", { module: 'loss' }),
@@ -331,7 +332,7 @@ describe('redrawing a configured chart by id (#508)', () => {
     it('keeps its `when`, so it stays hidden where the config hides it', async () => {
         const bus = new ParamBus([{ id: 'module', token: 'MODULE', options: ['loss', 'attribution'] }]);
         const renderer = new ChartRenderer();
-        const tool = createRenderChartTool(renderer, fakeQuery([{ y: 1, v: 2 }]), { params: () => bus, debounceMs: 10 });
+        const tool = createRenderChartTool(renderer, fakeQuery([{ y: 1, v: 2 }]), { scope: new Scope({ params: bus }), debounceMs: 10 });
         const args = { chart_id: 'loss', chart_type: 'bar', x: 'y', y: 'v', sql: 'SELECT 1 AS y, 2 AS v' };
         await tool.drawConfigured(args, { when: { module: 'loss' } });
         bus.set('module', 'attribution');
@@ -353,7 +354,7 @@ describe('a chart hidden while its re-run waits (#508)', () => {
         const bus = new ParamBus([{ id: 'module', token: 'MODULE', options: ['loss', 'attribution'] }, { id: 'area', token: 'AREA', options: ['a', 'b'] }]);
         const renderer = new ChartRenderer();
         const query = fakeQuery([{ y: 1, v: 2 }]);
-        const tool = createRenderChartTool(renderer, query, { params: () => bus, debounceMs: 50 });
+        const tool = createRenderChartTool(renderer, query, { scope: new Scope({ params: bus }), debounceMs: 50 });
         await tool.drawConfigured({ chart_id: 'loss', chart_type: 'bar', x: 'y', y: 'v', sql: "SELECT '{{AREA}}' AS y, 2 AS v" }, { when: { module: 'loss' } });
         expect(query).toHaveBeenCalledTimes(1);
         bus.set('area', 'b');
@@ -378,7 +379,7 @@ describe('a configured chart whose query is still running (#508)', () => {
         const renderer = new ChartRenderer();
         let finish;
         const query = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
-        const tool = createRenderChartTool(renderer, query, { params: () => bus, debounceMs: 10 });
+        const tool = createRenderChartTool(renderer, query, { scope: new Scope({ params: bus }), debounceMs: 10 });
         const done = tool.drawConfigured({ chart_id: 'ranked', chart_type: 'bar', x: 'y', y: 'v', sql: 'SELECT 1 AS y, 2 AS v' }, { when: { module: 'loss' } });
         await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1));
         const card = () => document.querySelector('[data-chart-id="ranked"]');

@@ -11,9 +11,10 @@
  * Observable Plot loads from jsDelivr the first time a chart is drawn, so an
  * app pays nothing until then.
  *
- * With the controls plugin (plugins/controls.js), a chart's `sql` may use the
- * controls' {{TOKEN}}s, and the chart re-runs when the reader changes one
- * (SchmidtDSE/glen#426). The app's config may list charts to draw at start,
+ * With the controls plugin (plugins/controls.js) or a report, a chart's `sql`
+ * may use their {{TOKEN}}s, read from the page's scope (app/scope.js), and the
+ * chart re-runs when its SQL comes out different (SchmidtDSE/glen#426,
+ * SchmidtDSE/glen#667). The app's config may list charts to draw at start,
  * each a render_chart call with an optional `chart_id` and `when`:
  *
  *   "plugins": [
@@ -25,11 +26,6 @@
  *           "x": "year", "y": "loss_ha" } ] } }
  *   ]
  */
-
-/** Whether the app's config loads the controls plugin. */
-export function hasControlsPlugin(config) {
-    return (config?.plugins || []).some((p) => /(^|\/)controls\.js(\?|$)/.test(typeof p === 'string' ? p : p?.url || ''));
-}
 
 const plugin = {
     name: 'charts',
@@ -45,10 +41,10 @@ const plugin = {
         const renderer = new ChartRenderer({ mount });
         // Exposed for other plugins, such as a session export that redraws charts.
         ctx.charts = renderer;
-        // The controls plugin's ParamBus, read when a chart is drawn, so the
-        // order of the two plugins in the config does not matter.
-        const params = hasControlsPlugin(ctx.config) ? () => ctx.params || null : null;
-        const tool = createRenderChartTool(renderer, (sql, extra) => runQuery(ctx.tools, sql, extra), { endpointArgs: true, params });
+        // The page's scope (app/scope.js): the controls' tokens and the
+        // report's, whichever plugin or report attaches first.
+        const { scopeOf, offersTokens } = await import('../../app/scope.js');
+        const tool = createRenderChartTool(renderer, (sql, extra) => runQuery(ctx.tools, sql, extra), { endpointArgs: true, scope: scopeOf(ctx), tokens: offersTokens(ctx.config) });
         ctx.tools.registerLocal(tool);
         // get_map_state lists the open charts, and which re-run with the controls.
         ctx.map?.addStateSection?.('charts', () => {

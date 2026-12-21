@@ -936,6 +936,24 @@
       }
     },
     {
+      "url": "core/plugins/charts.js",
+      "options": {
+        "charts": [
+          {
+            "chart_id": "species-records",
+            "chart_type": "line",
+            "title": "GBIF records by year: {{NAME}}",
+            "sql": "SELECT \"year\", count(*) AS records FROM ({{GBIF_RECORDS}}) WHERE \"year\" >= 1970 GROUP BY \"year\" ORDER BY \"year\"",
+            "x": "year",
+            "y": "records",
+            "when": {
+              "kind": "species"
+            }
+          }
+        ]
+      }
+    },
+    {
       "url": "iucn.js",
       "options": {
         "paths": {

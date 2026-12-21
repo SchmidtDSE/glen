@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { LiveHexLayers } from '../app/live-hex.js';
 import { ParamBus } from '../app/params.js';
+import { Scope } from '../app/scope.js';
 import { loadReport } from '../app/report-config.js';
 import { Report } from '../app/report.js';
 
@@ -50,7 +51,7 @@ describe('live hex layers over the report (SchmidtDSE/glen#626)', () => {
         await report.start();
         map = fakeMap();
         register = vi.fn(async (sql) => ({ status: 'done', tile_url_template: `https://x/${register.mock.calls.length}/{z}/{x}/{y}.pbf`, sql }));
-        live = new LiveHexLayers({ map, register, resolve, params: () => bus, report: () => report, debounceMs: 50 });
+        live = new LiveHexLayers({ map, register, resolve, scope: new Scope({ params: bus, report }), debounceMs: 50 });
     });
     afterEach(() => vi.useRealTimers());
 
@@ -102,7 +103,7 @@ describe('live hex layers over the report (SchmidtDSE/glen#626)', () => {
     });
 
     it('refuses a token nothing can bind in an app with no report', async () => {
-        const solo = new LiveHexLayers({ map, register, resolve, params: () => bus, debounceMs: 50 });
+        const solo = new LiveHexLayers({ map, register, resolve, scope: new Scope({ params: bus }), debounceMs: 50 });
         expect(await solo.add({ ...plan, layer_id: 'x' })).toMatchObject({ success: false, error: expect.stringContaining('{{UNITS}}') });
         expect(solo.has('x')).toBe(false);
     });

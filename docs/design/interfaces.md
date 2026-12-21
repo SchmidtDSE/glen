@@ -31,9 +31,17 @@ are fixed before another app finds them.
 **One resolver:** `report.tokens()` joins them all and resolves nesting. With
 no report, the controls' tokens are all there is.
 
+**One source for every part:** the page's scope (`app/scope.js`, `ctx.scope`,
+SchmidtDSE/glen#667). The controls plugin and the report attach to it, in
+either order. `scope.tokens()` is the report's tokens, else the controls'.
+`scope.fill(template)` gives the text with them put in, or null while a token
+it needs is unbound, inside a token's value too. `scope.subscribe(fn)` hears
+every change a token or a `when` reads: a control, the subject, its kind, its
+tab.
+
 **The rule for rerunning:** expand the template again and rerun when the
-result differs (`Report._run`, live hex layers). Checking which token names
-changed misses a token nested inside a config token.
+result differs (`Report._run`, live hex layers, charts). Checking which token
+names changed misses a token nested inside a config token.
 
 ### 2. `when`
 
@@ -45,8 +53,10 @@ When a part applies.
 rules on top, such as a subject tab without its own subject and uploaded
 groups.
 
-**The rule:** a part either calls `report.applies` or passes the bus's
-context. Leaving the context out makes `kind` and `tab` always hold.
+**The rule:** a part calls `scope.applies(when)`, which passes the subject's
+kind and tab (`report.context()`) by the rule the controls use. The report's
+own sections and cards call `report.applies`, which adds its rules. Leaving
+the context out makes `kind` and `tab` always hold.
 
 ### 3. Showing and hiding layers
 
@@ -87,14 +97,14 @@ already has. Examples:
 |---|---|---|---|---|
 | Report sections, cards, references | report's | `report.applies` | — | follows |
 | Controls | — | matcher with context | — | via context |
-| Live hex layers (`app/live-hex.js`) | report's (#664) | `report.applies` (#664) | one path | rebuilt when its SQL changes |
+| Live hex layers (`app/live-hex.js`) | scope's | scope's | one path | rebuilt when its SQL changes |
 | Subject outlines and their filters | report's | — | one path (layer kinds) | follows |
 | Layer kinds (`wireLayerKinds`) | — | — | one path | follows |
-| **Charts** (`render_chart`, configured `charts`) | **controls only** | **no context** | — | **no** |
-| **Layer filters** (`param_filters`, `default_filter` tokens) | **controls only** | controls only | — | **no** |
-| **Imagery date window** | **controls only** | — | one path | **no** |
-| Agent: `add_hex_tile_layer` with `sql` | report's | — | one path | follows |
-| **Agent: `render_chart` with `sql`** | **controls only** | — | — | **no** |
+| Charts (`render_chart`, configured `charts`) | scope's (#667) | scope's (#667) | — | rerun when their SQL changes |
+| Layer filters (`param_filters`, `default_filter` tokens) | scope's (#667) | with context (#667) | — | refiltered when the filter changes |
+| Imagery date window | scope's (#667) | — | one path | follows |
+| Agent: `add_hex_tile_layer` with `sql` | scope's | — | one path | follows |
+| Agent: `render_chart` with `sql` | scope's (#667) | — | — | follows |
 | **Agent: `query`** | **none** | — | — | **no** |
 | Agent: `choose_subject`, `show_layer` | — | — | one path | `report.choose` |
 | Plugins (`ctx.query`, `ctx.callTool`) | code calls `report.tokens()` itself | — | one path | `report.subscribe` |
@@ -104,16 +114,13 @@ The parts in bold are the seams that remain.
 ## The seams, and what fixes them
 
 1. **One token source and one `when` for every part that runs SQL**
-   (SchmidtDSE/glen#667). Charts, layer filters and imagery read the
-   controls' tokens alone. Charts match `when` without the subject's kind
-   and tab. The fix is `ctx.tokens()` and `ctx.applies(when)`, given to every
-   part, and the rerun rule above. `live-hex.js` then drops its own copy of
-   that logic.
+   (SchmidtDSE/glen#667), done: charts, layer filters, imagery and live hex
+   layers read the page's scope, and rerun by the rule above.
 2. **The agent's SQL tools take the same tokens** (SchmidtDSE/glen#668).
    Today `add_hex_tile_layer` expands the report's tokens, `render_chart` the
    controls' and `query` none. The agent can't say `{{CELLS}}` for the chosen
    subject, though the report holds it. The fix: every glen tool that takes
-   SQL expands `ctx.tokens()`, and `get_map_state` names the tokens bound,
+   SQL fills it from `ctx.scope`, and `get_map_state` names the tokens bound,
    without their values.
 3. **One set of figure types and one runner** (SchmidtDSE/glen#669). Report
    cards and charts are two implementations of "SQL, tokens and `when` make a

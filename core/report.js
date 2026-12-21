@@ -38,6 +38,7 @@
 
 import { loadReport, subjectBounds, isShapePick, checkWhen, REGION } from '../app/report-config.js';
 import { Report } from '../app/report.js';
+import { scopeOf } from '../app/scope.js';
 import { updateLink, linkParams } from '../app/link-state.js';
 import { glenStylesheets } from './boot.js';
 import { sidebarHooks } from '../app/layout-manager.js';
@@ -291,6 +292,7 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     }
     const report = new Report({ spec, query: ctx.query, params: ctx.params || null, pane, extensions: ctx.reportExtensions || null, uploadTable });
     ctx.report = report;
+    scopeOf(ctx).setReport(report);
     // Shows the kind on show's outlines and hides the others' (set below)
     let showOutlines = () => {};
 

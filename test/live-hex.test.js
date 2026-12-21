@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { LiveHexLayers, liveHexId, parseToolObject } from '../app/live-hex.js';
 import { createHexTileTools } from '../app/hex-tools.js';
 import { ParamBus } from '../app/params.js';
+import { Scope } from '../app/scope.js';
 import { MapManager } from '../app/map-manager.js';
 
 const stats = (max) => ({ by_res: { 8: { min: 0, max } } });
@@ -39,7 +40,7 @@ describe('live hex layers (SchmidtDSE/glen#426)', () => {
         bus = new ParamBus([{ id: 'years', token: 'YEAR', options: [2001, 2010, 2020] }]);
         map = fakeMap();
         register = fakeRegister();
-        live = new LiveHexLayers({ map, register, resolve, params: () => bus, debounceMs: 50 });
+        live = new LiveHexLayers({ map, register, resolve, scope: new Scope({ params: bus }), debounceMs: 50 });
     });
     afterEach(() => vi.useRealTimers());
 
@@ -129,7 +130,7 @@ describe('live hex layers (SchmidtDSE/glen#426)', () => {
 
     it('colours an AVG layer over its finest level, and takes a range across rebuilds (SchmidtDSE/glen#520, #521)', async () => {
         const levels = { by_res: { 6: { min: 0.4, max: 0.6 }, 8: { min: 0.2, max: 0.9 } } };
-        const avg = new LiveHexLayers({ map, register, resolve: async (a) => ({ ...(await resolve(a)), valueStats: levels }), params: () => bus, debounceMs: 50 });
+        const avg = new LiveHexLayers({ map, register, resolve: async (a) => ({ ...(await resolve(a)), valueStats: levels }), scope: new Scope({ params: bus }), debounceMs: 50 });
         await avg.add({ ...spec, layer_id: 'mean', agg: 'AVG' });
         expect(map.added[0].valueStats.by_res).toEqual({ 6: { min: 0.2, max: 0.9 }, 8: { min: 0.2, max: 0.9 } });
 
@@ -154,7 +155,7 @@ describe('a live hex layer with `when`', () => {
         ]);
         map = fakeMap();
         register = fakeRegister();
-        live = new LiveHexLayers({ map, register, resolve, params: () => bus, debounceMs: 50 });
+        live = new LiveHexLayers({ map, register, resolve, scope: new Scope({ params: bus }), debounceMs: 50 });
     });
     afterEach(() => vi.useRealTimers());
     const spec = { layer_id: 'loss', sql: 'SELECT h8 FROM t WHERE year = {{YEAR}}', when: { compare: 'one' } };

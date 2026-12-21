@@ -7,6 +7,7 @@ import { describeLayer, createCoreMapTools } from '../core/map-tools.js';
 import { MapManager } from '../app/map-manager.js';
 import { bindParamFilters } from '../app/param-filters.js';
 import { ParamBus } from '../app/params.js';
+import { Scope } from '../app/scope.js';
 
 // SchmidtDSE/glen#641: true-colour scenes from a STAC API search.
 
@@ -408,7 +409,7 @@ describe('an imagery layer on the map', () => {
                 { id: 'other', options: ['a', 'b'] },
             ]);
             const mm = { layers: new Map([['s2', { imagery: img }]]), applyParamFilter: () => {} };
-            bindParamFilters(mm, bus);
+            bindParamFilters(mm, new Scope({ params: bus }));
             img.setVisible(true);
             return { map, fetch, img, status, bus };
         };
@@ -608,7 +609,7 @@ describe('an imagery layer in MapManager', () => {
         const mm = Object.create(MapManager.prototype);
         Object.assign(mm, { map, layers: new Map(), _controlsContainerEl: null, applyParamFilter: () => {} });
         const bus = new ParamBus([{ id: 'year', control: 'slider', options: [2018, 2019, 2020], default: 2019 }]);
-        bindParamFilters(mm, bus);
+        bindParamFilters(mm, new Scope({ params: bus }));
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(fakeApi(pinedale));
         mm.registerLayer({
             layerId: 's2', datasetId: 's2', displayName: 'Sentinel-2', type: 'imagery', defaultVisible: true,
