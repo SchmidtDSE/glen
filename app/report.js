@@ -1170,6 +1170,7 @@ export class Report {
         };
         for (const section of this.spec.sections) {
             const values = [];
+            const errors = new Set();
             let loading = false;
             if (!this.applies(section)) continue;
             for (const card of this.cardsOf(section)) {
@@ -1188,6 +1189,8 @@ export class Report {
                 if (!q) continue;
                 const data = this._cardData(section, q);
                 if (data.state === 'loading') { loading = true; continue; }
+                // a failed query is named, so the agent knows why a number is missing
+                if (data.state === 'error') { if (data.error) errors.add(String(data.error)); continue; }
                 if (data.state !== 'ready') continue;
                 if (card.type === 'number') {
                     const row = data.rows.find(r => !card.row || Object.entries(card.row).every(([k, v]) => String(r[k]) === String(v)));
@@ -1196,6 +1199,14 @@ export class Report {
                         .map(r => ({ label: r.label, value: r.value ?? pickRow(r.rows || [], card.row)?.[card.field] ?? null }))
                         .filter(r => r.value !== null);
                     values.push({ label: card.label || card.field, value: row[card.field] ?? null, ...(refs.length && { references: refs }) });
+                } else if (card.type === 'bar' && card.category !== '__label') {
+                    // each bar's value, by its series and category (SchmidtDSE/glen#675)
+                    for (const r of data.rows) {
+                        for (const sr of card.series || []) {
+                            const cat = card.category && data.rows.length > 1 ? `${r[card.category]}: ` : '';
+                            values.push({ label: `${cat}${sr.label || sr.field}`, value: r[sr.field] ?? null });
+                        }
+                    }
                 } else if (card.type === 'strip') {
                     for (const r of data.rows) {
                         values.push({
@@ -1210,7 +1221,7 @@ export class Report {
                 out.sections.push({ id: section.id, label: section.label, not_loaded: true, values: [] });
                 continue;
             }
-            out.sections.push({ id: section.id, label: section.label, ...(loading && { loading: true }), values });
+            out.sections.push({ id: section.id, label: section.label, ...(loading && { loading: true }), ...(errors.size && { error: [...errors].join('; ') }), values });
         }
         return out;
     }
@@ -1225,6 +1236,28 @@ export class Report {
     /** Whether a lazy section has not come into view yet, so its queries have not run. */
     waiting(section) {
         return Boolean(this._io) && this.isLazy(section) && !this._seen.has(section.id);
+    }
+
+    /** Resolves once the lists a choice among these kinds needs are in. */
+    whenListed(kind = null) {
+        return Promise.all(this._listsFor(kind).map(k => this._loadList(k.id)));
+    }
+
+    /**
+     * For the agent (SchmidtDSE/glen#675): run the subject's sections whether
+     * or not they are in view, since \`lazy\` saves the reader's scrolling and
+     * the agent reads every number, and resolve once none is still loading:
+     * true, or false if some still run after \`timeoutMs\`.
+     */
+    async settled({ timeoutMs = 60000, pollMs = 250 } = {}) {
+        this.loadSections();
+        const t0 = Date.now();
+        for (;;) {
+            const d = this.describe();
+            if (!d || !d.sections.some(s => s.loading || s.not_loaded)) return true;
+            if (Date.now() - t0 >= timeoutMs) return false;
+            await new Promise(r => setTimeout(r, pollMs));
+        }
     }
 
     /** Run lazy sections now, seen or not: for the saved report, say. */

@@ -183,7 +183,7 @@ export function subjectLinkValue(report, row) {
 }
 
 /** The `choose_subject` tool. */
-export function createChooseSubjectTool(report) {
+export function createChooseSubjectTool(report, { settle = {} } = {}) {
     const s = report.spec.subject;
     const label = s.label;
     const kinds = report.kinds;
@@ -195,7 +195,7 @@ export function createChooseSubjectTool(report) {
         description: `Choose the ${label} the page reports on, by its name or id. ` +
             (several ? `The kinds are ${kindWords}; without a kind every kind's list is searched. ` : '') +
             (s.region ? `With no area chosen the page reports on ${s.region.name}. ` : '') +
-            `Returns the ${label} and its numbers in each section, with percentiles among all ${s.plural} where the page ranks them. ` +
+            `Returns the ${label} and its numbers in each section, with percentiles among all ${s.plural} where the page ranks them, once the sections have run, which may take a minute. ` +
             `A name that matches several returns the candidates instead.`,
         inputSchema: {
             type: 'object',
@@ -212,13 +212,26 @@ export function createChooseSubjectTool(report) {
             if (found.promise) found = await found.promise;
             if (found.superseded) return { success: false, error: 'The reader chose another subject while this one was being found; it was not changed.' };
             const words = kind && kind !== REGION ? report.kindOf(kind).plural : s.plural;
-            if (found.pending) return { success: false, error: `The list of ${words} is still loading. Try again in a moment.` };
+            if (found.pending) {
+                // the list is still loading: wait for it, then choose (SchmidtDSE/glen#675)
+                await report.whenListed(kind && kind !== REGION ? kind : null);
+                found = report.choose(subject, { source: 'agent', kind: kind || null });
+                if (found.promise) found = await found.promise;
+                if (found.superseded) return { success: false, error: 'The reader chose another subject while this one was being found; it was not changed.' };
+            }
+            if (found.pending) return { success: false, error: `The list of ${words} could not be loaded.` };
             if (!found.row) {
                 if (!found.matches.length) return { success: false, error: `No ${label} matches "${subject}".` };
                 const kindOf = (m) => (several ? `, ${report.kindOf(m.kind)?.singular || m.kind}` : '');
                 return { success: false, error: `"${subject}" matches several: ${found.matches.map(m => `${m.name} (${m.id}${kindOf(m)})`).join('; ')}. Give one of these.` };
             }
-            return { success: true, ...report.describe() };
+            // the sections run for the agent whether or not the reader can see them
+            const done = await report.settled(settle);
+            return {
+                success: true,
+                ...report.describe(),
+                ...(!done && { note: `Some sections are still running. Call choose_subject again with the same ${label} to read them; it does not start them again.` }),
+            };
         },
     };
 }
