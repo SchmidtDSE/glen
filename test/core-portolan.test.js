@@ -849,6 +849,26 @@ describe('the full app\'s legend, control and GeoJSON settings in glen core', ()
         expect(byId(d)['c/lc'].legendClasses).toHaveLength(2);
     });
 
+    it('asks TiTiler for a categorical render\'s named colormap, so every class paints whatever the legend lists (SchmidtDSE/glen#630)', async () => {
+        const many = structuredClone(col);
+        many.assets.lc.bands[0]['classification:classes'] = Array.from({ length: 856 }, (_, i) =>
+            ({ value: 3000 + i, name: `Vegetation type ${i}`, color_hint: (i * 4999).toString(16).padStart(6, '0').slice(-6) }));
+        many.renders = { evt: { assets: ['lc'], colormap_name: 'landfire-2016-evt--evt', colormap: { 3000: '#cbffab' } } };
+        const c = new PortolanCatalog({ fetchJson: async (u) => structuredClone(u === U ? many : docs[u]), pmtilesMetadata: async () => null });
+        // an app's trimmed legend_classes shorten the legend only
+        await c.load({ collections: [{ url: U, assets: [{ id: 'lc', legend_type: 'categorical', legend_classes: [{ value: 3000, label: 'First', color: '#cbffab' }] }] }] });
+        const cfg = byId(c)['c/lc'];
+        expect(cfg.source.tiles[0]).toContain('&colormap_name=landfire-2016-evt--evt');
+        expect(cfg.source.tiles[0]).not.toContain('colormap=%7B');
+        expect(cfg.source.tiles[0].length).toBeLessThan(400);
+        expect(cfg.tileError).toBeUndefined();
+        expect(cfg.legendClasses).toHaveLength(1);
+        // with no named colormap the classes' colours go in the URL, as before
+        const d = make();
+        await d.load({ collections: [{ url: U, assets: [{ id: 'lc', legend_type: 'categorical' }] }] });
+        expect(byId(d)['c/lc'].source.tiles[0]).toContain('&colormap=%7B');
+    });
+
     it('gives paint set in config a legend only when config asks for one', async () => {
         const c = make();
         await c.load({ collections: [{ url: U, assets: [{ id: 'a', default_style: { 'fill-color': ['interpolate', ['linear'], ['get', 'n'], 0, '#fff', 5, '#00f'] } }] }] });

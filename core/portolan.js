@@ -210,6 +210,10 @@ export function rasterBand(asset, render = null, opts = null) {
         dataType: band.data_type || null,
         classes: Array.isArray(classes) && classes.length ? classes : null,
         dataClasses: Array.isArray(dataClasses) && dataClasses.length ? dataClasses : null,
+        // A categorical render's named colormap, registered with TiTiler, which
+        // the tiles ask for by name in place of every class's colour
+        // (SchmidtDSE/glen#630): all classes paint, whatever the legend lists.
+        classColormap: Array.isArray(classes) && classes.length && render?.colormap ? render.colormap : null,
     };
 }
 
