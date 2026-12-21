@@ -23,6 +23,7 @@ import { orderGroups, panelSection, panelViews, revealInPanel, SECTION } from '.
 import { settingsList, refreshSettings, setLayerSlotResolver } from './settings-section.js';
 import { buildLayerInfo } from './layer-info.js';
 import { infoIcon } from './icons.js';
+import { addHillshade, hillshadeOptions, DEM_SOURCE } from './hillshade.js';
 
 const BASEMAPS = {
     natgeo: {
@@ -108,6 +109,9 @@ export class MapManager {
         this._maptilerKey = options.maptilerKey || '';
         this._currentBasemap = 'natgeo';
         this._globeEnabled = options.globe ?? false;
+        // hill shading above raster layers, when the app offers it (SchmidtDSE/glen#660)
+        this._hillshadeOpts = hillshadeOptions(options.hillshade);
+        this._hillshade = null;
         // The panel's group order, apart from draw order (SchmidtDSE/glen#606)
         this._groupOrder = Array.isArray(options.groupOrder) ? options.groupOrder : [];
 
@@ -181,6 +185,11 @@ export class MapManager {
                 }
                 if (defaultBasemap !== 'natgeo') {
                     this.setBasemap(defaultBasemap);
+                }
+                try {
+                    this._hillshade = addHillshade(this.map, this._hillshadeOpts);
+                } catch (e) {
+                    console.warn('[MapManager] hill shading failed:', e);
                 }
                 if (this._globeEnabled) {
                     this.map.setProjection({ type: 'globe' });
@@ -2569,7 +2578,18 @@ export class MapManager {
             key,
             label: key === 'natgeo' && this._customBasemapLabel ? this._customBasemapLabel : BASEMAP_LABELS[key] || key,
             credit: creditText(b.source?.attribution),
-        }));
+        })).concat(this._hillshadeOpts ? [{ key: 'hillshade', label: 'Shading', credit: DEM_SOURCE.attribution }] : []);
+    }
+
+    /** Turn the hill shading on or off; it shows only above a raster layer on show. */
+    setHillshade(on) {
+        if (!this._hillshade) return;
+        this._hillshade.set(on);
+        const btn = document.getElementById('hillshade-btn');
+        if (btn) {
+            btn.classList.toggle('active', !!on);
+            btn.setAttribute('aria-pressed', String(!!on));
+        }
     }
 
     /**
@@ -2641,7 +2661,21 @@ export class MapManager {
         // The actions row is in the Basemap section, above the layer list. Globe
         // and send-back go in first so they precede the data actions
         // (upload, export) that mount into the same row later.
-        ensurePanelActions(layerControls).append(globeBtn, cycleBtn);
+        const actions = ensurePanelActions(layerControls);
+        actions.append(globeBtn);
+        if (this._hillshadeOpts) {
+            const on = this._hillshade ? this._hillshade.on() : this._hillshadeOpts.visible;
+            const shadeBtn = document.createElement('button');
+            shadeBtn.id = 'hillshade-btn';
+            shadeBtn.className = 'panel-btn' + (on ? ' active' : '');
+            shadeBtn.title = 'Shade the terrain\'s relief over raster layers';
+            shadeBtn.setAttribute('aria-pressed', String(on));
+            shadeBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></svg>';
+            shadeBtn.append(' Shading');
+            shadeBtn.addEventListener('click', () => this.setHillshade(!this._hillshade?.on()));
+            actions.append(shadeBtn);
+        }
+        actions.append(cycleBtn);
 
         // The Layers and Report views, which the sidebar's tabs show (#572)
         panelViews(container);
