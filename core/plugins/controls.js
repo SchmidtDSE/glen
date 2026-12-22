@@ -199,7 +199,7 @@ const plugin = {
 
         ctx.map?.addStateSection?.('controls', () => (bus.params.length ? bus.describe() : null));
         const state = ctx.tools.tools?.get?.('get_map_state');
-        if (state) state.description += ' It also lists the Settings section\'s controls, with their tokens and the values the reader chose.';
+        if (state) state.description += ' It lists the Settings section\'s controls first, each with its current value and value_label: call it to say what a report, chart or plan was run with, rather than reading tokens back in SQL.';
         ctx.addPrompt?.(controlsPrompt(bus));
     },
 };

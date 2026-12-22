@@ -393,13 +393,18 @@ ${h.styleNotes}${pickLayerNudge}`,
 
         {
             name: 'get_map_state',
-            description: 'Get the current state of all map layers: which are visible, which have filters applied, etc. Use only when the user asks about current map state.',
+            description: 'Get what the page shows now: each map layer with whether it is visible, its filter and its legend, after any sections the app adds. The legend of a hidden layer, or one with many classes, is given as its class count; pass layer_id for that one layer with every class and its label.',
             inputSchema: {
                 type: 'object',
-                properties: {},
+                properties: {
+                    layer_id: { type: 'string', description: 'Only this layer, with its legend\'s classes in full' },
+                },
                 required: []
             },
-            execute: () => JSON.stringify(reportView ? withView(mapManager) : mapManager.getMapState()),
+            execute: (args = {}) => {
+                const opts = args?.layer_id ? { layerId: args.layer_id } : {};
+                return JSON.stringify(reportView ? withView(mapManager, opts) : mapManager.getMapState(opts));
+            },
         },
 
         {
@@ -557,11 +562,13 @@ The layer is shown if it is hidden. The result gives the date on screen and the 
 }
 
 /** getMapState plus the camera position. */
-function withView(mapManager) {
-    const state = mapManager.getMapState();
+function withView(mapManager, opts = {}) {
+    const state = mapManager.getMapState(opts);
+    if (state.success === false) return state;
     const m = mapManager.map;
     const c = m.getCenter();
-    return { ...state, view: { center: [round(c.lng, 4), round(c.lat, 4)], zoom: round(m.getZoom(), 2) } };
+    // The view before the layers, which may be long (SchmidtDSE/glen#695).
+    return { success: state.success ?? true, view: { center: [round(c.lng, 4), round(c.lat, 4)], zoom: round(m.getZoom(), 2) }, ...state };
 }
 
 function round(v, d) {

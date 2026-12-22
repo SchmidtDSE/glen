@@ -59,6 +59,18 @@ describe('createMapControlTools', () => {
         expect(JSON.parse(state.execute({})).view).toEqual({ center: [-77.1235, 18.5], zoom: 8.12 });
     });
 
+    it('puts the view before the layers and passes layer_id on (SchmidtDSE/glen#695)', () => {
+        const mm = stubMap();
+        const calls = [];
+        const inner = mm.getMapState;
+        mm.getMapState = (opts) => { calls.push(opts); return inner.call(mm, opts); };
+        const state = createMapControlTools(mm, { reportView: true }).find(t => t.name === 'get_map_state');
+        const keys = Object.keys(JSON.parse(state.execute({})));
+        expect(keys.indexOf('view')).toBeLessThan(keys.indexOf('layers'));
+        state.execute({ layer_id: 'v' });
+        expect(calls.at(-1)).toEqual({ layerId: 'v' });
+    });
+
     it('offers geolocation only on opt-in, and the projection tool alone', () => {
         expect(createMapControlTools(stubMap()).map(t => t.name)).not.toContain('get_user_location');
         expect(createMapControlTools(stubMap(), { geolocateTool: true }).map(t => t.name)).toContain('get_user_location');
