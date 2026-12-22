@@ -5,7 +5,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { loadReport } from '../app/report-config.js';
 import { Report } from '../app/report.js';
-import { matchesWhen, ParamBus } from '../app/params.js';
+import { matchesWhen, unmetWhen, ParamBus } from '../app/params.js';
+import { createChooseSubjectTool } from '../core/report.js';
 
 const fetchText = async (url) => { throw new Error(`no file ${url}`); };
 const load = (cfg) => loadReport(cfg, { base: 'https://app.test/', fetchText });
@@ -31,6 +32,15 @@ describe('matching a tab and a not', () => {
         expect(matchesWhen({ not: { kind: 'pa', counted: 'oecm' } }, params, { counted: 'oecm' }, { kind: 'pa' })).toBe(false);
         // the caller does not know the kind: only the control decides
         expect(matchesWhen({ not: { kind: 'pa', counted: 'oecm' } }, params, { counted: 'oecm' })).toBe(false);
+    });
+    it('says which clause of a when fails, what it wants and what it found (SchmidtDSE/glen#683)', () => {
+        const when = { kind: ['forest', 'huc12', 'plan_area'] };
+        expect(unmetWhen(when, params, {}, { kind: 'forest' })).toBeNull();
+        expect(unmetWhen(when, params, {}, { kind: 'nf' })).toBe("the subject's kind is forest, huc12 or plan_area; it is nf");
+        expect(unmetWhen(when, params, {}, { kind: null })).toBe("the subject's kind is forest, huc12 or plan_area; it is none, no subject is chosen");
+        expect(unmetWhen({ tab: 'region' }, params, {}, { tab: 'species' })).toBe("the subject's tab is region; it is species");
+        expect(unmetWhen({ tab: 'region', not: { kind: 'region' } }, params, {}, { kind: 'region', tab: 'region' })).toBe("the subject's kind is not region");
+        expect(unmetWhen({ counted: 'oecm' }, params, {})).toBe('"counted" is oecm; it is "pa"');
     });
 });
 
@@ -109,6 +119,12 @@ describe('sections, cards and controls kept to a tab', () => {
         await vi.waitFor(() => expect(report.current?.id).toBe('12520'));
         expect(applying(report)).toEqual(['range']);
         expect(params.active(params.get('scope'))).toBe(false);
+        expect(params.set('scope', 'all')).toMatchObject({ success: false, error: `Control "scope" applies only while the subject's tab is region; it is species.` });
+    });
+
+    it('names each kind\'s tab in choose_subject, so kinds of one plural are told apart (SchmidtDSE/glen#683)', async () => {
+        const { report } = await make();
+        expect(createChooseSubjectTool(report).description).toContain('The kinds are region (World, Region tab), species (Species, Species tab), country (Countries, Region tab), pa (Protected areas, Region tab);');
     });
 
     it('takes a new kind in the tab with no other edit', async () => {

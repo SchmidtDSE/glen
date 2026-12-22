@@ -1211,7 +1211,7 @@ describe('a kind found by search, too large to list (SchmidtDSE/glen#585)', () =
         await report.start();
         await vi.waitFor(() => expect(report.current?.name).toBe('Lynx pardinus'));
         const tool = createChooseSubjectTool(report);
-        expect(await tool.execute({ subject: 'lynx' })).toMatchObject({ success: false, error: expect.stringMatching(/matches several: Lynx pardinus \(12520\)/) });
+        expect(await tool.execute({ subject: 'lynx' })).toMatchObject({ success: false, error: expect.stringMatching(/matches several: Lynx pardinus \(12520: Iberian Lynx · VU\)/) });
         expect(await tool.execute({ subject: 'bobcat' })).toMatchObject({ success: false, error: expect.stringMatching(/No .* matches "bobcat"/) });
         expect(await tool.execute({ subject: 'Lynx lynx' })).toMatchObject({ success: true });
         expect(report.current.id).toBe('12519');

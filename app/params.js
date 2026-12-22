@@ -131,6 +131,32 @@ export function matchesWhen(when, params, values = {}, context = null) {
     });
 }
 
+/**
+ * Why a `when` does not match, in words, or null when it does: its first
+ * clause that fails, with what it wants and what it found, so whoever was
+ * refused knows what to change (SchmidtDSE/glen#683).
+ */
+export function unmetWhen(when, params, values = {}, context = null) {
+    if (!when || matchesWhen(when, params, values, context)) return null;
+    const or = (xs) => xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}` : String(xs[0]);
+    for (const [id, want] of Object.entries(when)) {
+        if (matchesWhen({ [id]: want }, params, values, context)) continue;
+        const wants = [].concat(want).map(String);
+        if (SUBJECT_KEYS.includes(id) && !params.some(x => x.id === id)) {
+            const what = id === 'kind' ? "the subject's kind" : "the subject's tab";
+            return `${what} is ${or(wants)}; it is ${context?.[id] ?? 'none, no subject is chosen'}`;
+        }
+        if (id === 'not' && !params.some(x => x.id === 'not')) {
+            const parts = Object.entries(want).map(([k, v]) => [SUBJECT_KEYS.includes(k) ? `the subject's ${k}` : `"${k}"`, or([].concat(v).map(String))]);
+            return parts.length === 1 ? `${parts[0][0]} is not ${parts[0][1]}` : `it is not so that ${parts.map(([k, v]) => `${k} is ${v}`).join(' and ')}`;
+        }
+        const p = params.find(x => x.id === id);
+        const v = values[id] ?? (p ? paramDefault(p) : undefined);
+        return `"${id}" is ${or(wants)}; it is ${v === undefined ? 'not set' : JSON.stringify(v)}`;
+    }
+    return null;
+}
+
 /** What a `when` may name about the report's subject, besides the controls. */
 export const SUBJECT_KEYS = ['kind', 'tab'];
 
@@ -482,7 +508,7 @@ export class ParamBus {
     set(id, value) {
         const p = this.get(id);
         if (!p) return { success: false, error: `No control "${id}".` };
-        if (!this.active(p)) return { success: false, error: `Control "${id}" does not apply at the current settings (its "when").` };
+        if (!this.active(p)) return { success: false, error: `Control "${id}" applies only while ${unmetWhen(p.when, this.params, this.values, this.context)}.` };
         const ok = p.multiple ? multiValue(p, value) : p.control === 'range' ? rangeValue(p, value) : p.options.some(o => sameValue(optionValue(o), value));
         if (!ok) {
             const opts = p.options.map(optionValue).join(', ');

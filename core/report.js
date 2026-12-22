@@ -235,7 +235,12 @@ export function createChooseSubjectTool(report, { settle = {} } = {}) {
     const kinds = report.kinds;
     const several = kinds.length > 1 || Boolean(s.region);
     const kindIds = [...(s.region ? [REGION] : []), ...kinds.map(k => k.id)];
-    const kindWords = [...(s.region ? [`${REGION} (${s.region.name})`] : []), ...kinds.map(k => `${k.id} (${k.plural})`)].join(', ');
+    // with subject tabs, two kinds of one plural are told apart by their tab (SchmidtDSE/glen#683)
+    const tabWords = (kind) => {
+        const t = report.tabs?.find(x => x.id === report.tabOf(kind));
+        return t ? `, ${t.label || t.id} tab` : '';
+    };
+    const kindWords = [...(s.region ? [`${REGION} (${s.region.name}${tabWords(REGION)})`] : []), ...kinds.map(k => `${k.id} (${k.plural}${tabWords(k.id)})`)].join(', ');
     return {
         name: 'choose_subject',
         description: `Choose the ${label} the page reports on, by its name or id. ` +
@@ -271,7 +276,7 @@ export function createChooseSubjectTool(report, { settle = {} } = {}) {
             if (!found.row) {
                 if (!found.matches.length) return { success: false, error: `No ${label} matches "${subject}".` };
                 const kindOf = (m) => (several ? `, ${report.kindOf(m.kind)?.singular || m.kind}` : '');
-                return { success: false, error: `"${subject}" matches several: ${found.matches.map(m => `${m.name} (${m.id}${kindOf(m)})`).join('; ')}. Give one of these.` };
+                return { success: false, error: `"${subject}" matches several: ${found.matches.map(m => `${m.name} (${m.id}${kindOf(m)}${m.label ? `: ${m.label}` : ''})`).join('; ')}. Give one of these.` };
             }
             // the sections run for the agent whether or not the reader can see them
             const done = await report.settled(settle);
