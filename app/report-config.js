@@ -472,7 +472,6 @@ export function idFilter(id, { column, type = null }) {
     return `${name} = ${lit}`;
 }
 
-/** A subject's id as `{{ID}}` in a kind's lookup query, quotes doubled. */
 const STRING_TYPES = /^(string|varchar|text|utf8|large_string)$/i;
 const ident = (c) => `"${String(c).replace(/"/g, '""')}"`;
 
@@ -508,6 +507,7 @@ export function layerFindQueries(kind, table) {
     return { lookup, search };
 }
 
+/** A subject's id as `{{ID}}` in a kind's lookup query, quotes doubled. */
 export function lookupId(id) {
     return String(id ?? '').trim().slice(0, 120).replace(/'/g, "''");
 }

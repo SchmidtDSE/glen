@@ -108,22 +108,6 @@ export function pickOutline(features, { rows = [], areaProp = null } = {}) {
 }
 
 /**
- * A layer kind's outlines, cells and resolution, from the View layer it
- * names and its collection's hex asset (SchmidtDSE/glen#648). The layer's
- * tiles are the outlines, drawn by the View layer itself, so the report adds
- * only the chosen feature's line and the click. With `cells: { asset,
- * column }`, the subject's cells are `subject.layer_cells` with `{{HEX}}`
- * (the asset's path) and `{{H3_COLUMN}}` (its native resolution's column)
- * filled in, and `{{ID_FILTER}}` left for the subject; the resolution is
- * also `{{RES}}`.
- * @param {Object} kind - a kind from loadReport, changed in place
- * @param {Object} catalog - glen core's PortolanCatalog
- * @param {Object} [opts]
- * @param {string|null} [opts.layerCells] - subject.layer_cells
- * @param {Object[]} [opts.s3Sources] - the app's https → s3 path rules
- * @returns {string|null} what is wrong, or null
- */
-/**
  * The collection's table of a layer's features: a Parquet asset with the
  * `data` role, not a hex asset, whose `table:primary_key` is the layer's id
  * property, or which has that column. Its path as the query server reads it.
@@ -144,6 +128,22 @@ export function featureTable(dataset, layerKey, idProp, s3Sources = []) {
     return { path: href, columns: asset['table:columns'] || [] };
 }
 
+/**
+ * A layer kind's outlines, cells and resolution, from the View layer it
+ * names and its collection's hex asset (SchmidtDSE/glen#648). The layer's
+ * tiles are the outlines, drawn by the View layer itself, so the report adds
+ * only the chosen feature's line and the click. With `cells: { asset,
+ * column }`, the subject's cells are `subject.layer_cells` with `{{HEX}}`
+ * (the asset's path) and `{{H3_COLUMN}}` (its native resolution's column)
+ * filled in, and `{{ID_FILTER}}` left for the subject; the resolution is
+ * also `{{RES}}`.
+ * @param {Object} kind - a kind from loadReport, changed in place
+ * @param {Object} catalog - glen core's PortolanCatalog
+ * @param {Object} [opts]
+ * @param {string|null} [opts.layerCells] - subject.layer_cells
+ * @param {Object[]} [opts.s3Sources] - the app's https → s3 path rules
+ * @returns {string|null} what is wrong, or null
+ */
 export function resolveLayerKind(kind, catalog, { layerCells = null, s3Sources = [] } = {}) {
     const layer = catalog?.layers?.get(kind.layer);
     if (!layer || layer.kind !== 'vector' || layer.geojson || !layer.url) {
