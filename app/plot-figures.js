@@ -29,7 +29,9 @@ export const PLOT_TYPES = ['line', 'scatter', 'histogram'];
 // default. Text stays ink; only marks carry the data color.
 const CATEGORICAL = ['#2a78d6', '#1baf7a', '#eda100', '#008300', '#4a3aa7', '#e34948', '#e87ba4', '#eb6834'];
 const SERIES_1 = '#2a78d6';   // default single-series color (bold blue)
-const INK = '#1a1a1a';        // axis / label text
+// axis and label text: the panel's own text colour, so a chart reads on the
+// dark theme as on the light one; dark ink where the page sets none
+const INK = 'var(--text, #1a1a1a)';
 const CHART_FONT = "'Open Sans', system-ui, -apple-system, sans-serif";
 
 
