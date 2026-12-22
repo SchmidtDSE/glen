@@ -7,7 +7,8 @@
  *             area_template?: "of {}" (the subject's name under the label),
  *             detail_field?, detail_format?, detail_template?: "{} in GAP 1–2" }
  *   bar     a horizontal bar chart (svg-bar-chart.js)
- *           { query, category, series: [{ field, label?, color? }], format?, domain_max?, sort?, limit? }
+ *           { query, category, series: [{ field, label?, color? }], group?, format?, domain_max?, sort?, limit? }
+ *           `group` names a column of long rows: a series per value, of the one series field
  *   strip   where the subject sits among all subjects, one row per variable;
  *           its query must be a peers query, one row per subject and variable
  *           { query, key, label?, value, format?|format_field?, rank?, scale?|scale_field? }
@@ -28,40 +29,28 @@
  */
 
 import { fmt, escapeHtml, isMissing, ordinal } from './chart-format.js';
-import { renderBarChart } from './svg-bar-chart.js';
+import { renderBarChart, wideRows } from './svg-bar-chart.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** The card types this module draws. */
-export const CARD_TYPES = ['number', 'bar', 'strip', 'table', 'text'];
-
 /**
- * Draw a card's body.
- * @param {Element} body - the card's body, emptied first
- * @param {Object} card - the card's config
- * @param {Object} data
- * @param {Object[]} data.rows - the query's rows for the subject
- * @param {Object[]} [data.all] - a peers query's rows for every subject
- * @param {string} [data.idField] - the peers query's id column
- * @param {string} [data.subjectName] - the subject's name, for the strip
- * @param {string} [data.plural] - what the subjects are called, for the strip
- * @param {Object[]} [data.references] - [{ label, chart_label, title, rows | value }]
+ * The card types this module draws, each `draw(body, card, data)`; the figure
+ * registry (figures.js) holds them beside the Plot types and an app's own.
+ * `data` is { rows, all?, idField?, subjectName?, plural?, references? }:
+ * the query's rows for the subject, a peers query's rows for every subject
+ * and its id column, what the subjects are called (for the strip), and the
+ * references ([{ label, chart_label, title, rows | value }]).
  */
-export function renderCard(body, card, data) {
-    body.replaceChildren();
-    const draw = { number: drawNumber, bar: drawBar, strip: drawStrip, table: drawTable, text: drawText }[card.type];
-    if (!draw) {
-        note(body, `No card type "${card.type}". Use one of ${CARD_TYPES.join(', ')}.`);
-        return;
-    }
-    if (card.type !== 'text' && !(data.rows || []).length) {
-        note(body, 'No data for this one.');
-        return;
-    }
-    draw(body, card, data);
-}
+export const CARD_DRAWERS = {
+    number: (body, card, data) => drawNumber(body, card, data),
+    bar: (body, card, data, opts) => drawBar(body, card, data, opts),
+    strip: (body, card, data) => drawStrip(body, card, data),
+    table: (body, card, data) => drawTable(body, card, data),
+    text: (body, card, data) => drawText(body, card, data),
+};
 
-function note(body, text) {
+/** A card's one-line message in place of a figure. */
+export function noteCard(body, text) {
     const p = body.ownerDocument.createElement('p');
     p.className = 'report-card-empty';
     p.textContent = text;
@@ -119,7 +108,7 @@ function drawNumber(body, card, { rows, references = [], subjectName = '' }) {
     }
 }
 
-function drawBar(body, card, { rows, references = [], subjectName = '' }) {
+function drawBar(body, card, { rows, references = [], subjectName = '' }, { width } = {}) {
     // "__label": one row for the subject and one per reference, each named
     if (card.category === '__label') {
         rows = [
@@ -127,7 +116,9 @@ function drawBar(body, card, { rows, references = [], subjectName = '' }) {
             ...references.filter(ref => ref.rows?.length).map(ref => ({ ...pickRow(ref.rows, card.row), __label: ref.chart_label || ref.label })),
         ];
     }
-    const series = (card.series || []).map(s => ({ field: s.field, label: s.label || s.field, ...(s.color && { color: s.color }) }));
+    let series = (card.series || []).map(s => ({ field: s.field, label: s.label || s.field, ...(s.color && { color: s.color }) }));
+    // `group`: long rows, a series per value of that column (SchmidtDSE/glen#669)
+    if (card.group && series[0]) ({ rows, series } = wideRows(rows, card.category, card.group, series[0].field));
     renderBarChart(body, {
         category: card.category,
         series,
@@ -140,7 +131,7 @@ function drawBar(body, card, { rows, references = [], subjectName = '' }) {
         ...(card.label_width && { label_width: card.label_width }),
         ...(card.sort && { sort: card.sort }),
         ...(card.limit && { limit: card.limit }),
-    }, rows, { width: body.clientWidth || undefined });
+    }, rows, { width: width || body.clientWidth || undefined });
 }
 
 function drawText(body, card, { rows }) {

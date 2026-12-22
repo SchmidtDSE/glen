@@ -50,19 +50,26 @@ export function barSpecFromChart(args, rows) {
     if (!args.series) {
         return { spec: { ...base, series: [{ field: args.y, label: args.y_label || args.y }] }, rows };
     }
+    const wide = wideRows(rows, args.x, args.series, args.y);
+    return { spec: { ...base, series: wide.series }, rows: wide.rows };
+}
+
+/**
+ * Long rows (a category, a group column and a value) as wide ones: one row per
+ * category, in the order categories first appear, with a field per group.
+ * @returns {{rows: Array<Object>, series: Array<{field: string, label: string}>}}
+ */
+export function wideRows(rows, category, group, value) {
     const cats = new Map();
     const names = [];
     for (const r of rows) {
-        const c = String(r[args.x]);
-        const s = String(r[args.series]);
+        const c = String(r[category]);
+        const s = String(r[group]);
         if (!names.includes(s)) names.push(s);
-        if (!cats.has(c)) cats.set(c, { [args.x]: r[args.x] });
-        cats.get(c)[`__s${names.indexOf(s)}`] = r[args.y];
+        if (!cats.has(c)) cats.set(c, { [category]: r[category] });
+        cats.get(c)[`__s${names.indexOf(s)}`] = r[value];
     }
-    return {
-        spec: { ...base, series: names.map((n, i) => ({ field: `__s${i}`, label: n })) },
-        rows: [...cats.values()],
-    };
+    return { rows: [...cats.values()], series: names.map((n, i) => ({ field: `__s${i}`, label: n })) };
 }
 
 /**

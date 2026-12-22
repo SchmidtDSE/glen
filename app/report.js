@@ -28,7 +28,8 @@ import { panelSection, noteViewNews, SECTION } from './panel-sections.js';
 import { expand, matchesWhen, SUBJECT_KEYS } from './params.js';
 import { resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, lookupId, layerRow, idFilter, regionRow, parseSubjectRef, valueAt, isShapePick, REGION } from './report-config.js';
 import { shapeAoi, storedAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, filterExpression, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
-import { renderCard, pickRow } from './report-cards.js';
+import { pickRow } from './report-cards.js';
+import { drawFigure, figureReady } from './figures.js';
 import { escapeHtml, fmt } from './chart-format.js';
 
 const RESIZE_MS = 150;
@@ -1785,13 +1786,22 @@ export class Report {
             const q = card.query ? section.queries[card.query] : null;
             if (!q) {
                 fig.setAttribute('aria-busy', 'false');
-                renderCard(body, card, { rows: [] });
+                drawFigure(body, card, { rows: [] });
                 continue;
             }
             const data = this._cardData(section, q);
             fig.setAttribute('aria-busy', String(data.state === 'loading'));
+            // a Plot type (line, scatter, histogram) draws once Plot has loaded (SchmidtDSE/glen#669)
+            const ready = data.state === 'ready' && figureReady(card.type);
+            if (ready && ready !== true) {
+                body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage({ state: 'loading' }, s))}</p>`;
+                ready.then(() => this._renderSection(section), (err) => {
+                    body.innerHTML = `<p class="report-card-empty">${escapeHtml(`This did not draw: ${err.message}`)}</p>`;
+                });
+                continue;
+            }
             if (data.state === 'ready') {
-                renderCard(body, card, {
+                drawFigure(body, card, {
                     rows: data.rows,
                     all: data.all,
                     idField: q.id,

@@ -7,7 +7,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
     loadReport, resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, lookupId, subjectBounds, parseSubjectRef, valueAt,
 } from '../app/report-config.js';
-import { renderCard, pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
+import { pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
+import { drawFigure as renderCard } from '../app/figures.js';
 import { Report, article } from '../app/report.js';
 import { createChooseSubjectTool, pickOutline, outlinesShown, startReport, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes, wireSubjectTabs, reportReady, openLinkedSubject } from '../core/report.js';
 import { boundaryLayers, selectedFilter, boundaryIds, expandFilter, filterUsesTokens, addSubjectBoundary } from '../app/subject-map.js';
