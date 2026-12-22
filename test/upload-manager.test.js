@@ -366,6 +366,39 @@ describe('UploadManager.handleFile', () => {
         vi.unstubAllGlobals();
     });
 
+    it('reads and draws a file for the page alone, storing it nowhere, when opened with store: false (SchmidtDSE/glen#687)', async () => {
+        const target = new EventTarget();
+        vi.stubGlobal('window', target);
+        const read = [], uploaded = [];
+        target.addEventListener('geojson-read', (e) => read.push(e.detail));
+        target.addEventListener('geojson-uploaded', (e) => uploaded.push(e.detail));
+        const add = vi.fn(() => ({ success: true, layer_id: 'up-1' }));
+        const { m, puts } = manager(add);
+        const r = await m.handleFile(file({ type: 'FeatureCollection', features: [poly(SQUARE)] }), { store: false });
+        vi.unstubAllGlobals();
+        expect(r).toMatchObject({ success: true, local: true, layerId: 'up-1' });
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(read).toHaveLength(1);
+        expect(puts).toEqual([]);
+        expect(uploaded).toEqual([]);
+        expect(m.getUploads()).toEqual([]);
+    });
+
+    it('stores the next file as usual after open({ store: false }) whose picker was closed without one', () => {
+        const { m } = manager(vi.fn());
+        m._input = { click: () => {} };
+        const calls = [];
+        m.handleFile = (f, opts) => { calls.push(opts); };
+        m.open({ store: false });
+        m._picked({ name: 'a.geojson' });
+        m.open({ store: false });
+        m._picked(null);
+        m._picked({ name: 'b.geojson' });
+        m.open();
+        m._picked({ name: 'c.geojson' });
+        expect(calls).toEqual([{ store: false }, { store: true }, { store: true }]);
+    });
+
     it('reports an error the map throws instead of leaving the upload hanging', async () => {
         const { m } = manager(() => { throw new Error('Invalid LngLat latitude value'); });
         const errors = [];

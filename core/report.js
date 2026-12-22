@@ -682,7 +682,8 @@ async function startTable(ctx, report, tableSpec, pane) {
         // Limit to an area (SchmidtDSE/glen#687): the draw and uploads plugins' own drawing and file
         areaSources: {
             ...(ctx.draw?.startDrawing && { draw: () => ctx.draw.startDrawing(), clearDraw: () => ctx.draw.clear?.() }),
-            ...(ctx.uploads?.open && { upload: () => ctx.uploads.open() }),
+            // the Table's file only limits the ranking, so it is never stored: it stays in the browser
+            ...(ctx.uploads?.open && { upload: () => ctx.uploads.open({ store: false }) }),
         },
     });
     ctx.table = table;

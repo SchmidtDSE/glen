@@ -267,6 +267,7 @@ export class UploadManager {
         /** @type {Array<{url,layerId,displayName,kind,geometryType,propertyKeys,featureCount,sqlSource?,columns?}>} */
         this.uploads = [];
         this._input = null;
+        this._storeNext = true;
     }
 
     /** Inject the upload button + hidden file input, and wire map drag-drop. */
@@ -282,9 +283,10 @@ export class UploadManager {
         input.accept = '.geojson,.json,.csv,.tsv,application/geo+json,application/json,text/csv,text/tab-separated-values';
         input.style.display = 'none';
         input.addEventListener('change', () => {
-            if (input.files && input.files[0]) this.handleFile(input.files[0]);
+            this._picked(input.files?.[0] || null);
             input.value = ''; // allow re-selecting the same file
         });
+        input.addEventListener('cancel', () => this._picked(null));
         this._input = input;
 
         const btn = document.createElement('button');
@@ -341,10 +343,12 @@ export class UploadManager {
     /**
      * Parse → validate → hash → store (S3 or the SQL worker) → draw → announce.
      * @param {File} file
+     * @param {{store?: boolean}} [opts] - store: false reads and draws the
+     *   file for the page and stores it nowhere, so the chat does not get it
      */
-    async handleFile(file) {
+    async handleFile(file, { store = true } = {}) {
         try {
-            return await this._handleFile(file);
+            return await this._handleFile(file, { store });
         } catch (err) {
             // Anything unforeseen (the map refusing the data, say) still
             // reaches the visitor rather than only the console.
@@ -352,7 +356,7 @@ export class UploadManager {
         }
     }
 
-    async _handleFile(file) {
+    async _handleFile(file, { store: keep = true } = {}) {
         const r = await readUploadFile(file, {
             maxBytes: this.cfg.maxBytes, ingestUrl: this.cfg.ingestUrl,
             maxFeatures: this.cfg.maxFeatures, maxPointFeatures: this.cfg.maxPointFeatures,
@@ -380,6 +384,11 @@ export class UploadManager {
         window.dispatchEvent(new CustomEvent('geojson-read', {
             detail: { id: hash, displayName, kind: v.kind, geojson: parsed, text, attributes: r.attributes, layerId: added.layer_id },
         }));
+        if (!keep) {
+            // for the page alone (the Table's area, SchmidtDSE/glen#687): it never leaves the browser
+            this._setStatus(`Added "${displayName}" to the map. It stays in this browser.`);
+            return { success: true, local: true, layerId: added.layer_id, displayName, kind: v.kind };
+        }
 
         this._setStatus(`${this.store.verb} "${file.name}"…`);
         let stored;
@@ -417,9 +426,21 @@ export class UploadManager {
         return { success: true, ...record };
     }
 
-    /** Open the file chooser, as the upload button does (the report's Upload button). */
-    open() {
+    /**
+     * Open the file chooser, as the upload button does (the report's Upload
+     * button). With `store: false` the file chosen is read and drawn for the
+     * page and stored nowhere (the Table's area, SchmidtDSE/glen#687).
+     */
+    open({ store = true } = {}) {
+        this._storeNext = store !== false;
         this._input?.click();
+    }
+
+    /** A file chosen in the picker, or null when it closed without one: the next upload is stored as usual. */
+    _picked(file) {
+        const store = this._storeNext;
+        this._storeNext = true;
+        return file ? this.handleFile(file, { store }) : null;
     }
 
     /** All uploaded datasets, most recent last. */
