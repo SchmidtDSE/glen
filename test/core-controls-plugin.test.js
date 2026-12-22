@@ -102,11 +102,23 @@ describe('create_control', () => {
         expect(bad.error).toMatch(/Options: 2001, 2010, 2020/);
     });
 
-    it('changes a control\'s fields, keeping the rest', async () => {
+    it('changes the fields of a control it made, keeping the rest', async () => {
         const { ctx, call } = await setup();
-        await call('create_control', { id: 'unit', label: 'Unit of analysis' });
-        expect(ctx.params.get('unit')).toMatchObject({ label: 'Unit of analysis', token: 'UNIT', options: ['hex', 'radius'] });
-        expect(document.querySelector('[data-param-id="unit"] .step-label').textContent).toBe('Unit of analysis');
+        await call('create_control', { id: 'scale', label: 'Scale', options: ['hex', 'county'] });
+        expect(await call('create_control', { id: 'scale', label: 'Unit of analysis' })).toMatchObject({ success: true, updated: true });
+        expect(ctx.params.get('scale')).toMatchObject({ label: 'Unit of analysis', options: ['hex', 'county'] });
+        expect(document.querySelector('[data-param-id="scale"] .step-label').textContent).toBe('Unit of analysis');
+    });
+
+    it('sets only the value of a control the app defines, as its option, and never replaces it (SchmidtDSE/glen#686)', async () => {
+        const w = { id: 'w_wui', label: 'Weight: communities nearby', token: 'W_WUI', control: 'slider', options: Array.from({ length: 21 }, (_, i) => Math.round(i * 5) / 100), value: 0.5 };
+        const { ctx, call } = await setup([w]);
+        const res = await call('create_control', { id: 'w_wui', label: 'Weight', control: 'slider', token: 'W_WUI', options: ['0', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6'], value: '0.40' });
+        expect(res).toMatchObject({ success: true, updated: true, control: { value: 0.4 }, note: expect.stringMatching(/app's control, so only its value was set; its label, token, options, control stay/) });
+        expect(ctx.params.get('w_wui')).toMatchObject({ label: 'Weight: communities nearby', options: w.options });
+        expect(ctx.params.values.w_wui).toBe(0.4);
+        expect(await call('create_control', { id: 'w_wui', options: [0, 1] })).toMatchObject({ success: false, error: expect.stringMatching(/app's control: its options cannot be changed. Give "value"/) });
+        expect(await call('create_control', { id: 'w_wui', value: '0.42' })).toMatchObject({ success: false, error: expect.stringMatching(/not an option/) });
     });
 
     it('reports a bad definition', async () => {
