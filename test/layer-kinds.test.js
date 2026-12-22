@@ -98,7 +98,7 @@ describe('resolving a layer kind from the catalog', () => {
         expect(resolveLayerKind(coarse, fakeCatalog(), { layerCells: LAYER_CELLS })).toBeNull();
         expect(coarse.res).toBe(4);
         // its outlines are the View layer's: no line of the report's own
-        expect(boundaryLayers(k.boundary).map(l => l.type)).toEqual(['fill', 'line']);
+        expect(boundaryLayers(k.boundary).map(l => l.type)).toEqual(['fill', 'line', 'circle', 'circle']);
         expect(boundaryLayers(k.boundary)[1].id).toBe(boundaryIds().layers.selected);
     });
 
@@ -257,7 +257,8 @@ describe('a layer kind in the report', () => {
         catalog.layers.set('ecoregions/pmtiles', { kind: 'vector', datasetId: 'ecoregions', url: 'https://x/eco.pmtiles', sourceLayer: 'eco', fields: { ECO_ID: 'Number' } });
         const ctx = { config: cfg, query, catalog, tools: { registerLocal() {} }, layout: { menuMountId: 'pane' }, map: mapManager };
         const report = await startReport(ctx, { base: 'https://app.test/', fetchText });
-        await vi.waitFor(() => expect(clicks.size).toBe(report.kinds.filter(k => k.boundary).length));
+        // each kind is clicked on its fill and, for points, its circles (SchmidtDSE/glen#692)
+        await vi.waitFor(() => expect(clicks.size).toBe(report.kinds.filter(k => k.boundary).length * 2));
         const fill = boundaryIds('basin').layers.fill;
         return { report, map, mapManager, layers, click: (features) => clicks.get(fill)({ features }), shown: () => visible.get(fill) };
     }
@@ -267,7 +268,7 @@ describe('a layer kind in the report', () => {
         // the View layer's source, not a second copy of its tiles
         expect(map.addSource).not.toHaveBeenCalled();
         expect(map.addLayer.mock.calls.every(([l]) => l.source === 'src-basins')).toBe(true);
-        expect(map.addLayer.mock.calls.map(([l]) => l.type)).toEqual(['fill', 'line']);
+        expect(map.addLayer.mock.calls.map(([l]) => l.type)).toEqual(['fill', 'line', 'circle', 'circle']);
         report.setKind('basin');
         expect(mapManager.showLayer).toHaveBeenCalledWith('hydrobasins/unified-pmtiles');
         expect(shown()).toBe('visible');

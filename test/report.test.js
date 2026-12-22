@@ -11,7 +11,7 @@ import { pickRow, stripRank, compare, wrap } from '../app/report-cards.js';
 import { drawFigure as renderCard } from '../app/figures.js';
 import { Report, article } from '../app/report.js';
 import { createChooseSubjectTool, pickOutline, outlinesShown, startReport, hasReportConfig, subjectLinkValue, sectionsLinkValue, parseSectionsLink, wireShapes, wireSubjectTabs, reportReady, openLinkedSubject } from '../core/report.js';
-import { boundaryLayers, selectedFilter, boundaryIds, expandFilter, filterUsesTokens, addSubjectBoundary } from '../app/subject-map.js';
+import { boundaryLayers, selectedFilter, boundaryIds, expandFilter, filterUsesTokens, addSubjectBoundary, POINTS } from '../app/subject-map.js';
 import { renderBarChart } from '../app/svg-bar-chart.js';
 import { panelSection, SECTION } from '../app/panel-sections.js';
 import { ParamBus } from '../app/params.js';
@@ -281,9 +281,32 @@ describe('the subjects on the map', () => {
     const boundary = { url: 'https://x/ebsa.pmtiles', source_layer: 'ebsa', id_prop: 'GLOBAL_ID' };
     it('draws a clickable fill, the outlines and the chosen one', () => {
         const layers = boundaryLayers(boundary);
-        expect(layers.map(l => l.type)).toEqual(['fill', 'line', 'line']);
+        expect(layers.map(l => l.type)).toEqual(['fill', 'line', 'line', 'circle', 'circle']);
         expect(layers.every(l => l['source-layer'] === 'ebsa')).toBe(true);
         expect(selectedFilter(boundary, 'WC_13')).toEqual(['==', ['to-string', ['get', 'GLOBAL_ID']], 'WC_13']);
+    });
+
+    it('draws a boundary of points as circles, clicked and ringed when chosen (SchmidtDSE/glen#692)', () => {
+        const ids = boundaryIds().layers;
+        const layers = boundaryLayers(boundary);
+        const point = layers.find(l => l.id === ids.point), ring = layers.find(l => l.id === ids.selectedPoint);
+        expect(point).toMatchObject({ type: 'circle', filter: POINTS, paint: { 'circle-opacity': 0.5 } });
+        expect(ring.paint).toMatchObject({ 'circle-opacity': 0, 'circle-stroke-color': '#ff8a3d' });
+        // a View layer already draws them: the circles are only there to click
+        expect(boundaryLayers({ ...boundary, outline: false }).find(l => l.id === ids.point).paint['circle-opacity']).toBe(0.01);
+        const handlers = new Map(), set = [];
+        const map = {
+            addSource() {}, addLayer() {}, getLayer: () => true, getCanvas: () => ({ style: {} }),
+            on: (ev, layer, fn) => { if (ev === 'click') handlers.set(layer, fn); },
+            setFilter: (id, f) => set.push([id, f]),
+        };
+        const picked = [];
+        const o = addSubjectBoundary(map, boundary, { onPick: (f) => picked.push(f) });
+        expect([...handlers.keys()]).toEqual([ids.fill, ids.point]);
+        handlers.get(ids.point)({ features: [{ properties: { GLOBAL_ID: 'DC_1', name: 'Facility' } }] });
+        expect(picked).toEqual([[{ id: 'DC_1', properties: { GLOBAL_ID: 'DC_1', name: 'Facility' } }]]);
+        o.select('DC_1');
+        expect(set).toContainEqual([ids.selectedPoint, ['all', selectedFilter(boundary, 'DC_1'), POINTS]]);
     });
 });
 
@@ -1630,8 +1653,11 @@ describe('a boundary filter that follows the controls (SchmidtDSE/glen#600)', ()
         set.length = 0;
         o.setFilter(next);
         const ids = boundaryIds().layers;
-        expect(set).toEqual([[ids.fill, next], [ids.line, next], [ids.selected, selectedFilter(boundary, '7', next)]]);
-        expect(set[2][1][0]).toBe('all');
+        expect(set).toEqual([
+            [ids.fill, next], [ids.line, next], [ids.point, ['all', next, POINTS]],
+            [ids.selected, selectedFilter(boundary, '7', next)], [ids.selectedPoint, ['all', selectedFilter(boundary, '7', next), POINTS]],
+        ]);
+        expect(set[3][1][0]).toBe('all');
     });
 });
 
@@ -1767,7 +1793,7 @@ describe('map clicks on every kind of subject (SchmidtDSE/glen#647)', () => {
         const ctx = { config, query, tools: { registerLocal() {} }, layout: { menuMountId: 'pane' }, map: { map, ready: mapReady, addStateSection() {} } };
         const report = await startReport(ctx, { base: 'https://app.test/', fetchText });
         ready();
-        await vi.waitFor(() => expect(clicks.size).toBe(2));
+        await vi.waitFor(() => expect(clicks.size).toBe(4));
         const click = (kind, features) => clicks.get(boundaryIds(kind === 'country' ? null : kind).layers.fill)({ features });
         const shown = (kind) => visible.get(boundaryIds(kind === 'country' ? null : kind).layers.fill);
         return { report, click, shown };

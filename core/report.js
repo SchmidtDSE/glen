@@ -677,6 +677,11 @@ async function startTable(ctx, report, tableSpec, pane) {
         const on = views && views.view === 'table' && !views.covered;
         map.setPaintProperty(BOUNDARY_LAYERS.fill, 'fill-color', on ? scoreFill(boundary.id_prop, scores, tableSpec.map?.ramp || undefined) : (boundary.style?.line || '#7cc4f0'));
         map.setPaintProperty(BOUNDARY_LAYERS.fill, 'fill-opacity', on ? 0.6 : 0.01);
+        // a boundary of points is coloured the same way (SchmidtDSE/glen#692)
+        if (map.getLayer(BOUNDARY_LAYERS.point)) {
+            map.setPaintProperty(BOUNDARY_LAYERS.point, 'circle-color', on ? scoreFill(boundary.id_prop, scores, tableSpec.map?.ramp || undefined) : (boundary.style?.line || '#7cc4f0'));
+            map.setPaintProperty(BOUNDARY_LAYERS.point, 'circle-opacity', on ? 0.85 : (boundary.outline === false ? 0.01 : (boundary.style?.line_opacity ?? 0.5)));
+        }
     };
     const table = new PeersTable({
         spec: tableSpec,

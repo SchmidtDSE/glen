@@ -1,0 +1,57 @@
+{
+  "view": {
+    "center": [
+      -97,
+      38
+    ],
+    "zoom": 3.6
+  },
+  "plugins": [
+    {
+      "url": "core/plugins/mcp.js",
+      "options": {
+        "url": "https://high-seas.nrp-nautilus.io/api/mcp",
+        "prompt": "geospatial-analyst"
+      }
+    }
+  ],
+  "subject": {
+    "label": "Data center",
+    "plural": "Data centers",
+    "pick": [
+      "map",
+      "list"
+    ],
+    "list": "SELECT CAST(_cng_fid AS VARCHAR) AS id, name FROM read_parquet('s3://public-datacenters/epoch/ai-data-centers.parquet') WHERE name IS NOT NULL ORDER BY name",
+    "boundary": {
+      "url": "https://s3-west.nrp-nautilus.io/public-datacenters/epoch/ai-data-centers.pmtiles",
+      "source_layer": "ai-data-centers",
+      "id_prop": "_cng_fid"
+    }
+  },
+  "sections": [
+    {
+      "id": "power",
+      "label": "Power",
+      "queries": {
+        "q": "SELECT current_power_mw AS mw, current_h100_equivalents AS h100 FROM read_parquet('s3://public-datacenters/epoch/ai-data-centers.parquet') WHERE _cng_fid = {{ID}}"
+      },
+      "cards": [
+        {
+          "type": "number",
+          "query": "q",
+          "field": "mw",
+          "label": "Power now (MW)",
+          "format": "num"
+        },
+        {
+          "type": "number",
+          "query": "q",
+          "field": "h100",
+          "label": "H100 equivalents",
+          "format": "compact"
+        }
+      ]
+    }
+  ]
+}
