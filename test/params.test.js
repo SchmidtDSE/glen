@@ -120,7 +120,7 @@ describe('ParamBus', () => {
     it('refuses a value that is not an option, and a drill-down that does not apply', () => {
         const bus = new ParamBus(all);
         expect(bus.set('land', 'rice')).toMatchObject({ success: false, error: expect.stringMatching(/Options: cocoa, soy/) });
-        expect(bus.set('radius', 3)).toMatchObject({ success: false, error: expect.stringMatching(/does not apply/) });
+        expect(bus.set('radius', 3)).toMatchObject({ success: false, error: 'Control "radius" applies only while "unit" is radius; it is "hex".' });
         bus.set('unit', 'radius');
         expect(bus.set('radius', 3).success).toBe(true);
         expect(bus.set('nope', 1).success).toBe(false);
