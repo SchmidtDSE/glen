@@ -144,6 +144,17 @@ export class Report {
         return !when || matchesWhen(when, [], {}, this._subjectContext());
     }
 
+    /**
+     * The kinds of subject a section shows for, by its `when`'s `kind`, `tab`
+     * and a `not` of them, the controls left aside: the region's as REGION.
+     */
+    kindsOfSection(section) {
+        const ids = [...(this.spec.subject?.region ? [REGION] : []), ...this.kinds.map(k => k.id)];
+        const when = subjectWhen(section?.when);
+        if (!when) return ids;
+        return ids.filter(kind => matchesWhen(when, [], {}, { kind, tab: this.tabOf(kind) }));
+    }
+
     _showMenu() {
         const offered = this.subjectInTab() ? this.menuSections().filter(s => this._kindApplies(s)) : [];
         const ids = new Set(offered.map(s => s.id));

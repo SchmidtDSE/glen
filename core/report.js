@@ -208,6 +208,26 @@ export function subjectLinkValue(report, row) {
     return several ? `${row.kind}:${row.id}` : row.id;
 }
 
+/**
+ * What the page shows for a subject, from the config: each section's label
+ * and blurb, with the kinds it shows for where not every kind
+ * (SchmidtDSE/glen#684), so the agent knows what choosing one gives.
+ */
+function sectionWords(report, kindIds) {
+    const parts = [];
+    for (const section of report.spec.sections || []) {
+        if (!section.label) continue;
+        const kinds = report.kindsOfSection(section);
+        if (!kinds.length) continue;
+        // the blurb's first sentence, and the kinds named the shorter way
+        const blurb = String(section.blurb || '').trim().replace(/\s+/g, ' ').split(/\.\s+(?=[A-Z])/)[0].replace(/[.\s]+$/, '');
+        const others = kindIds.filter(k => !kinds.includes(k));
+        const forKinds = !others.length ? '' : others.length < kinds.length ? ` (not ${others.join(', ')})` : ` (${kinds.join(', ')})`;
+        parts.push(`${section.label}${forKinds}${blurb ? `: ${blurb}` : ''}`);
+    }
+    return parts.length ? ` The page shows these sections for it: ${parts.join('; ')}.` : '';
+}
+
 /** The `choose_subject` tool. */
 export function createChooseSubjectTool(report, { settle = {} } = {}) {
     const s = report.spec.subject;
@@ -222,7 +242,8 @@ export function createChooseSubjectTool(report, { settle = {} } = {}) {
             (several ? `The kinds are ${kindWords}; without a kind every kind's list is searched. ` : '') +
             (s.region ? `With no area chosen the page reports on ${s.region.name}. ` : '') +
             `Returns the ${label} and its numbers in each section, with percentiles among all ${s.plural} where the page ranks them, once the sections have run, which may take a minute. ` +
-            `A name that matches several returns the candidates instead.`,
+            `A name that matches several returns the candidates instead.` +
+            sectionWords(report, kindIds),
         inputSchema: {
             type: 'object',
             properties: {
