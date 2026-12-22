@@ -87,6 +87,25 @@ function creditText(html) {
 /** A fill's outline when config and style give none. */
 const DEFAULT_OUTLINE = Object.freeze({ 'line-color': 'rgba(0,0,0,0.4)', 'line-width': 0.5 });
 
+/**
+ * The most classes a legend lists in get_map_state's overview. A longer list,
+ * such as LANDFIRE's hundreds, and a hidden layer's list are given as their
+ * count: get_map_state with the layer's id lists them all (SchmidtDSE/glen#695).
+ */
+export const STATE_LEGEND_CLASSES = 20;
+
+/** A legend for get_map_state's overview: a long or hidden layer's classes as their count. */
+export function shortLegend(legend, visible = true) {
+    if (!Array.isArray(legend?.classes)) return legend;
+    if (visible && legend.classes.length <= STATE_LEGEND_CLASSES) return legend;
+    const { classes, ...rest } = legend;
+    return {
+        ...rest,
+        class_count: classes.length,
+        classes_note: `${visible ? 'Too many to list here' : 'Listed only while the layer is on'}: call get_map_state with this layer_id for every class and its label.`,
+    };
+}
+
 export class MapManager {
     /**
      * @param {string} containerId - DOM element ID for the map
@@ -2325,9 +2344,31 @@ export class MapManager {
         return Math.min(pitch, maxPitch);
     }
 
-    getMapState() {
+    /**
+     * get_map_state's answer. The plugins' sections (controls, subject,
+     * tokens, charts) come before the layers: glen-harness cuts a tool result
+     * at 16k characters, and a long layer list once hid every section after it
+     * (SchmidtDSE/glen#695). A legend's classes are listed in full for the
+     * layer asked for, or for a layer on show when the list is short.
+     * @param {{ layerId?: string }} [options]
+     */
+    getMapState({ layerId } = {}) {
+        if (layerId != null && !this.layers.has(layerId)) {
+            return { success: false, error: `Unknown layer: ${layerId}. Call get_map_state without layer_id for the layer ids.` };
+        }
+        const out = { success: true };
+        // Plugins' own state, such as the controls and charts (#426).
+        for (const [name, fn] of this._stateSections || []) {
+            try {
+                const v = fn();
+                if (v != null) out[name] = v;
+            } catch (err) {
+                console.error(`[Map] State section ${name} failed:`, err);
+            }
+        }
         const layers = {};
         for (const [id, state] of this.layers) {
+            if (layerId != null && id !== layerId) continue;
             layers[id] = {
                 displayName: state.displayName,
                 type: state.type,
@@ -2342,7 +2383,7 @@ export class MapManager {
                 // What the legend currently says. Without this the agent is
                 // blind to the one part of the map it can't see, and reads a
                 // "the colors are wrong" complaint as a paint bug (#334).
-                legend: this.describeLegend(id).legend,
+                legend: layerId != null ? this.describeLegend(id).legend : shortLegend(this.describeLegend(id).legend, state.visible),
                 // A raster time series: the date on screen and the dates it
                 // can show, so the agent can answer "which day is this" (#421).
                 ...(state.framePlayer && { timeSeries: state.framePlayer.describe() }),
@@ -2353,16 +2394,7 @@ export class MapManager {
                 ...(state.imagery && { imagery: state.imagery.describe() }),
             };
         }
-        const out = { success: true, layers };
-        // Plugins' own state, such as the controls and charts (#426).
-        for (const [name, fn] of this._stateSections || []) {
-            try {
-                const v = fn();
-                if (v != null) out[name] = v;
-            } catch (err) {
-                console.error(`[Map] State section ${name} failed:`, err);
-            }
-        }
+        out.layers = layers;
         return out;
     }
 

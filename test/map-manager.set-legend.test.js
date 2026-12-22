@@ -254,3 +254,45 @@ describe('legend state in getMapState (#334)', () => {
         expect(legend.rendered).toBe(false);
     });
 });
+
+describe('get_map_state fits the harness cap (SchmidtDSE/glen#695)', () => {
+    // 30 classes, like a land-cover raster's hundreds: too many for the overview.
+    const manyPaint = {
+        'fill-color': ['match', ['get', 'code'],
+            ...Array.from({ length: 30 }, (_, i) => [i + 1, '#123456']).flat(), '#cccccc'],
+    };
+    const many = () => recoloredHex({ layerId: 'many', mapLayerId: 'many', valueColumn: 'code', currentPaint: manyPaint });
+
+    it('gives a long legend as its count, and a short one in full', () => {
+        const mm = createManager([many(), recoloredHex()]);
+        const { layers } = mm.getMapState();
+        expect(layers.many.legend.classes).toBeUndefined();
+        expect(layers.many.legend.class_count).toBe(30);
+        expect(layers.many.legend.classes_note).toMatch(/layer_id/);
+        expect(layers['hex-abc'].legend.classes).toHaveLength(3);
+    });
+
+    it('gives a hidden layer\'s legend as its count', () => {
+        const mm = createManager([recoloredHex({ visible: false })]);
+        const { legend } = mm.getMapState().layers['hex-abc'];
+        expect(legend.classes).toBeUndefined();
+        expect(legend.class_count).toBe(3);
+        expect(mm.getMapState({ layerId: 'hex-abc' }).layers['hex-abc'].legend.classes).toHaveLength(3);
+    });
+
+    it('lists every class for the layer asked for, and only that layer', () => {
+        const mm = createManager([many(), recoloredHex()]);
+        const state = mm.getMapState({ layerId: 'many' });
+        expect(Object.keys(state.layers)).toEqual(['many']);
+        expect(state.layers.many.legend.classes).toHaveLength(30);
+        expect(mm.getMapState({ layerId: 'nope' }).success).toBe(false);
+    });
+
+    it('puts the plugins\' sections before the layers', () => {
+        const mm = createManager([many()]);
+        mm.addStateSection('controls', () => [{ id: 'k', value: 2, value_label: '19 units' }]);
+        mm.addStateSection('subject', () => null);
+        const state = mm.getMapState();
+        expect(Object.keys(state)).toEqual(['success', 'controls', 'layers']);
+    });
+});
