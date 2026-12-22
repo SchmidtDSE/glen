@@ -1024,6 +1024,8 @@ Without `load`, `render` gets the card's query rows. `run(name, { subject })` ru
 }]
 ```
 
+The agent learns what a subject gives from its sections: `choose_subject`'s description lists each section's `label` with the first sentence of its `blurb`, and the kinds it shows for where not every kind, so a blurb that names what the section shows ("GBIF occurrence records of the species") lets the agent choose the subject rather than rebuild the section in SQL ([#684](https://github.com/SchmidtDSE/glen/issues/684)).
+
 A query marked `"peers": true` returns every subject's rows, with an `id` column (or the column its `"id"` names). It runs once, and a subject's cards show the rows with that subject's id, so choosing another subject re-runs nothing. Any other query runs when a subject is chosen, with the subject's tokens.
 
 | Card | Shows | Fields |

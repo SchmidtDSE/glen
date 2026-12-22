@@ -1242,7 +1242,7 @@ describe('a search kind beside a listed kind, and what shows for each kind (Schm
         sections: [
             { id: 'area', label: 'Protection', when: { kind: ['region', 'province'] }, queries: { a: 'AREA {{CELLS}}' }, cards: [{ type: 'number', query: 'a', field: 'n' }] },
             { id: 'sp', label: 'Protection', when: { kind: 'species' }, queries: { p: 'SP {{CELLS}}' }, cards: [{ type: 'number', query: 'p', field: 'n' }] },
-            { id: 'habitat', label: 'Habitat', when: { kind: 'species' }, queries: { h: 'HAB {{CELLS}}' }, cards: [{ type: 'number', query: 'h', field: 'n' }] },
+            { id: 'habitat', label: 'Habitat', blurb: 'The area of habitat in the range. Second sentence left out.', when: { kind: 'species' }, queries: { h: 'HAB {{CELLS}}' }, cards: [{ type: 'number', query: 'h', field: 'n' }] },
             { id: 'people', label: 'People', queries: { q: 'PEOPLE {{CELLS}}' }, cards: [{ type: 'number', query: 'q', field: 'n' }] },
         ],
     };
@@ -1267,6 +1267,14 @@ describe('a search kind beside a listed kind, and what shows for each kind (Schm
         expect(got.promise).toBeDefined();
         await got.promise;
         expect(report.current).toMatchObject({ id: '22705874', kind: 'species' });
+    });
+
+    it("tells the agent in choose_subject what each kind's sections show (SchmidtDSE/glen#684)", async () => {
+        const { report } = await make();
+        expect(report.kindsOfSection(config.sections[0])).toEqual(['region', 'province']);
+        expect(report.kindsOfSection(config.sections[3])).toEqual(['region', 'province', 'species']);
+        const { description } = createChooseSubjectTool(report);
+        expect(description).toContain('The page shows these sections for it: Protection (not species); Protection (species); Habitat (species): The area of habitat in the range; People.');
     });
 
     it('offers in the section menu only the sections for the subject\'s kind', async () => {
