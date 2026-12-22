@@ -1697,7 +1697,8 @@
       }
     },
     "core/plugins/hex.js",
-    "core/plugins/draw.js"
+    "core/plugins/draw.js",
+    "core/plugins/uploads.js"
   ],
   "subject": {
     "label": "EBSA",
@@ -2074,7 +2075,8 @@
         "#6a00a8"
       ]
     },
-    "open": true
+    "open": true,
+    "area": true
   },
   "tabs": {
     "table": "Ranking"

@@ -2584,6 +2584,20 @@ body.theme-dark .app-header-logo--dark {
 .peers-scope-btn + .peers-scope-btn { border-left: 1px solid var(--line-strong); }
 .peers-scope-btn[aria-pressed="true"] { background: var(--primary); color: var(--on-primary, #fff); }
 .peers-count { font-size: 12px; color: var(--text-3); }
+.peers-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 12px; color: var(--text-2); }
+.peers-limit-label { font-weight: 600; color: var(--text); }
+.peers-limit-btn {
+    padding: 3px 9px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text-2);
+    background: transparent;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    cursor: pointer;
+}
+.peers-limit-btn[hidden] { display: none; }
+.peers-limit.is-on .peers-limit-note { color: var(--text); font-weight: 600; }
 .peers-legend { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 8px; margin: 4px 0 8px; font-size: 11.5px; color: var(--text-2); }
 .peers-legend-ramp { height: 8px; border-radius: 4px; }
 .peers-legend-ends { grid-column: 2; display: flex; justify-content: space-between; color: var(--text-3); }
