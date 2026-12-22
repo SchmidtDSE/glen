@@ -44,7 +44,9 @@ export function optionLabel(p, o) {
     return p.format ? p.format.replace('{}', text) : text;
 }
 
-const sameValue = (a, b) => String(a) === String(b);
+// "0.4" and "0.40" name the option 0.4, as an agent may write either
+const sameValue = (a, b) => String(a) === String(b) || (isNumeric(a) && isNumeric(b) && Number(a) === Number(b));
+const isNumeric = (x) => (typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && x.trim() !== '' && Number.isFinite(Number(x)));
 
 /**
  * A range param's value from [low, high] or "low,high": two of its options,

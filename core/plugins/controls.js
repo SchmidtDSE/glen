@@ -46,7 +46,7 @@ bind "param" (default): a setting whose value enters SQL as a {{TOKEN}}. A chart
 
 bind "filter": a slider that filters one vector layer by a numeric feature property, such as a year, with no query. Give layer_id, field, min and max. mode "range" (default) has two handles and shows features between them; ">=" and "<=" have one handle and show features at or above, or at or below, it; "==" shows only features equal to it. "value" sets where the handles start, as "low,high" for a range.
 
-Call again with the same id to change a control: fields you pass replace the old ones, and "value" alone sets what it shows. get_map_state lists the controls and their values.`,
+Call again with the same id to change a control you made: fields you pass replace the old ones, and "value" alone sets what it shows. A control the app defines keeps its options, label, token and form; only its value can be set. get_map_state lists the controls and their values.`,
         inputSchema: {
             type: 'object',
             properties: {
@@ -72,6 +72,9 @@ Call again with the same id to change a control: fields you pass replace the old
         execute: async (args = {}) => JSON.stringify(await applyControl(args)),
     };
 
+    // the controls this tool made; every other control is the app's, whose definition stays (SchmidtDSE/glen#686)
+    const made = new Set();
+
     async function applyControl(args) {
         if (args.bind === 'filter') {
             if (!map?.createSlider) return { success: false, error: 'This app has no map to filter.' };
@@ -81,12 +84,22 @@ Call again with the same id to change a control: fields you pass replace the old
         if (args.bind && args.bind !== 'param') return { success: false, error: `Unknown bind "${args.bind}"; use param or filter.` };
         const prev = args.id != null ? bus.get(String(args.id)) : null;
         const fields = Object.fromEntries(CONTROL_FIELDS.filter(k => args[k] !== undefined).map(k => [k, args[k]]));
+        if (prev && !made.has(prev.id)) {
+            const left = Object.keys(fields).filter(k => k !== 'id');
+            if (args.value === undefined) {
+                return { success: false, error: `"${prev.id}" is the app's control: its ${left.join(', ') || 'definition'} cannot be changed. Give "value" to set it.` };
+            }
+            const res = bus.set(prev.id, args.value);
+            if (!res.success) return res;
+            const control = bus.describe().find(c => c.id === prev.id);
+            return { success: true, updated: true, control, ...(left.length && { note: `"${prev.id}" is the app's control, so only its value was set; its ${left.join(', ')} stay as the app defines them.` }) };
+        }
         try {
             if (prev && Object.keys(fields).length === 1 && args.value !== undefined) {
                 const res = bus.set(prev.id, args.value);
                 if (!res.success) return res;
             } else {
-                bus.define({ ...(prev || {}), ...fields, ...(args.value !== undefined && { value: args.value }) });
+                made.add(bus.define({ ...(prev || {}), ...fields, ...(args.value !== undefined && { value: args.value }) }).id);
                 panel?.render();
                 if (args.value !== undefined && String(bus.values[args.id]) !== String(args.value)) {
                     const res = bus.set(String(args.id), args.value);
