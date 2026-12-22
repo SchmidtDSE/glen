@@ -36,7 +36,7 @@
  * chat gets an Export report button of its own.
  */
 
-import { loadReport, subjectBounds, isShapePick, checkWhen, REGION } from '../app/report-config.js';
+import { loadReport, subjectBounds, isShapePick, checkWhen, layerFindQueries, REGION } from '../app/report-config.js';
 import { Report } from '../app/report.js';
 import { scopeOf } from '../app/scope.js';
 import { updateLink, linkParams } from '../app/link-state.js';
@@ -108,6 +108,27 @@ export function pickOutline(features, { rows = [], areaProp = null } = {}) {
 }
 
 /**
+ * The collection's table of a layer's features: a Parquet asset with the
+ * `data` role, not a hex asset, whose `table:primary_key` is the layer's id
+ * property, or which has that column. Its path as the query server reads it.
+ * @returns {{path: string, columns: Object[]}|null}
+ */
+export function featureTable(dataset, layerKey, idProp, s3Sources = []) {
+    const assets = Object.entries(dataset?.stac?.assets || {});
+    const isTable = ([k, a]) => k !== layerKey && /parquet/i.test(a?.type || a?.href || '') && [].concat(a.roles || []).includes('data')
+        && !a['h3:native_resolution'] && !(a['table:columns'] || []).some(c => c.name === 'h0')
+        && (a['table:columns'] || []).some(c => c.name === idProp);
+    const candidates = assets.filter(isTable);
+    const keyed = candidates.find(([, a]) => [].concat(a['table:primary_key'] ?? []).map(String).includes(idProp));
+    const [, asset] = keyed || candidates[0] || [];
+    if (!asset?.href) return null;
+    let href = asset.href;
+    try { href = new URL(asset.href, dataset.url).href; } catch { /* an s3:// href stays as given */ }
+    href = rewriteHref(href, [...(Array.isArray(s3Sources) ? s3Sources : []), ...DEFAULT_S3_SOURCES]);
+    return { path: href, columns: asset['table:columns'] || [] };
+}
+
+/**
  * A layer kind's outlines, cells and resolution, from the View layer it
  * names and its collection's hex asset (SchmidtDSE/glen#648). The layer's
  * tiles are the outlines, drawn by the View layer itself, so the report adds
@@ -150,6 +171,11 @@ export function resolveLayerKind(kind, catalog, { layerCells = null, s3Sources =
         ...(kind.boundary?.style && { style: kind.boundary.style }),
     };
     kind.id_column = { column: kind.id_prop, type: layer.fields?.[kind.id_prop] || null };
+    // the collection's table of the same features finds one by id or name (SchmidtDSE/glen#678)
+    if (!kind.lookup && !kind.search) {
+        const table = featureTable(dataset, layer.assetKey, kind.id_prop, s3Sources);
+        kind.find = table ? layerFindQueries(kind, table) : null;
+    }
     if (!kind.cells_asset) return null;
     const { asset: key, column } = kind.cells_asset;
     const asset = dataset?.stac?.assets?.[key];
@@ -220,6 +246,7 @@ export function createChooseSubjectTool(report, { settle = {} } = {}) {
                 if (found.superseded) return { success: false, error: 'The reader chose another subject while this one was being found; it was not changed.' };
             }
             if (found.pending) return { success: false, error: `The list of ${words} could not be loaded.` };
+            if (found.error) return { success: false, error: found.error };
             if (!found.row) {
                 if (!found.matches.length) return { success: false, error: `No ${label} matches "${subject}".` };
                 const kindOf = (m) => (several ? `, ${report.kindOf(m.kind)?.singular || m.kind}` : '');

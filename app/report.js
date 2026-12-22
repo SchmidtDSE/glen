@@ -280,8 +280,11 @@ export class Report {
     _keep(kind, rows) {
         if (!this.found.has(kind)) this.found.set(kind, new Map());
         const m = this.found.get(kind);
+        const k = this.kindOf(kind);
         return rows.map(r => {
-            const row = { ...r, id: String(r.id), name: String(r.name ?? r.id), kind };
+            // a layer kind's row is named by its template, from the table's columns (SchmidtDSE/glen#678)
+            const name = k?.find && !k.lookup ? layerRow(k, r.id, r).name : String(r.name ?? r.id);
+            const row = { ...r, id: String(r.id), name, kind };
             m.set(row.id, row);
             return row;
         });
@@ -290,16 +293,18 @@ export class Report {
     /** The subjects of a search kind whose names match what was typed. */
     async searchKind(kind, text) {
         const k = this.kindOf(kind);
-        if (!k?.search || searchText(text).length < 3) return [];
-        const rows = await this.query(expand(k.search, { ...this.tokens(), QUERY: searchText(text) }, `the ${k.singular} search`));
+        const sql = k?.search || k?.find?.search;
+        if (!sql || searchText(text).length < 3) return [];
+        const rows = await this.query(expand(sql, { ...this.tokens(), QUERY: searchText(text) }, `the ${k.singular} search`));
         return this._keep(kind, rows);
     }
 
     /** One subject of a search kind by its id, or null. */
     async lookupKind(kind, id) {
         const k = this.kindOf(kind);
-        if (!k?.lookup || !lookupId(id)) return null;
-        const rows = await this.query(expand(k.lookup, { ...this.tokens(), ID: lookupId(id) }, `the ${k.singular} lookup`));
+        const sql = k?.lookup || k?.find?.lookup;
+        if (!sql || !lookupId(id)) return null;
+        const rows = await this.query(expand(sql, { ...this.tokens(), ID: lookupId(id) }, `the ${k.singular} lookup`));
         return rows.length ? this._keep(kind, rows.slice(0, 1))[0] : null;
     }
 
@@ -312,7 +317,13 @@ export class Report {
                 if (row) return { row, matches: [row] };
             }
             const rows = (await Promise.all(kinds.map(k => this.searchKind(k.id, text).catch(() => [])))).flat();
-            return findSubject(rows, text);
+            const found = findSubject(rows, text);
+            if (found.row || !rows.length) return found;
+            // the server matched another column ("Seychelles" as the territory of
+            // the "Seychellois Exclusive Economic Zone"): one exact match, or its rows
+            const exact = rows.filter(r => String(r._exact).toLowerCase() === 'true');
+            if (exact.length === 1) return { row: exact[0], matches: exact };
+            return found.matches.length ? found : { row: rows.length === 1 ? rows[0] : null, matches: rows.slice(0, 8) };
         })().then(found => {
             // the reader chose something else while the server answered
             if (pick !== this._picks) return { ...found, row: null, superseded: true };
@@ -785,6 +796,12 @@ export class Report {
         const lk = ref.kind ? this.kindOf(ref.kind) : null;
         if (lk?.layer && !lk.list && !lk.search) {
             if (!ref.text) return { row: null, matches: [] };
+            // with no feature to read, the collection's table finds it by id or name (SchmidtDSE/glen#678)
+            if (!properties && lk.find) return this._remoteChoose([lk], ref.text, source);
+            // without one, an id that can't be the id column's is refused, not taken
+            if (!properties && /int|float|double|number|decimal/i.test(lk.id_column?.type || '') && !/^-?\d+(\.\d+)?$/.test(ref.text)) {
+                return { row: null, matches: [], error: `A ${lk.singular.toLowerCase()} is chosen by its ${lk.id_prop}, a number, and "${ref.text}" is not one. Find its ${lk.id_prop} in the layer's data, or ask the reader to click it on the map.` };
+            }
             const row = layerRow(lk, ref.text, properties);
             if (row.kind !== this.kind) this._selectKind(row.kind);
             this._setCurrent(row, source);
