@@ -292,7 +292,8 @@ export function createRankingTool(table, spec) {
         name: 'get_ranking',
         description: `Rank the ${plural} by their overall score, or by one section's score, with the weights the reader has set. ` +
             `Scores are percentiles among the ${plural} ranked (0–100, higher is better). ` +
-            `Returns the top or bottom rows with each section's score.`,
+            `Returns the top or bottom rows with each section's score.` +
+            (table.spec.area ? ` When the reader has limited the table to an area, only the ${plural} inside are ranked, and the result names the area.` : ''),
         inputSchema: {
             type: 'object',
             properties: {
@@ -678,8 +679,15 @@ async function startTable(ctx, report, tableSpec, pane) {
         pane,
         onState: (str) => updateLink({ [RANK_LINK_KEY]: str || null }),
         onScores: (rows) => { scores = rows; paint(); },
+        // Limit to an area (SchmidtDSE/glen#687): the draw and uploads plugins' own drawing and file
+        areaSources: {
+            ...(ctx.draw?.startDrawing && { draw: () => ctx.draw.startDrawing(), clearDraw: () => ctx.draw.clear?.() }),
+            // the Table's file only limits the ranking, so it is never stored: it stays in the browser
+            ...(ctx.uploads?.open && { upload: () => ctx.uploads.open({ store: false }) }),
+        },
     });
     ctx.table = table;
+    if (tableSpec.area) wireTableArea(ctx, table);
     ctx.repaintTable = paint;
     const given = linkParams().get(RANK_LINK_KEY);
     if (given) table.setState(given);
@@ -689,6 +697,35 @@ async function startTable(ctx, report, tableSpec, pane) {
     ctx.tools.registerLocal(createRankingTool(table, report.spec));
     // An app may open on its table, unless the visitor chose a tab before.
     if (tableSpec.open && !storedTab()) sidebarHooks.tabs?.setTab('table');
+}
+
+/**
+ * The Table's area (SchmidtDSE/glen#687): a polygon drawn after its Draw an
+ * area button, or redrawn while it limits the table, and a file of polygons
+ * uploaded after its Upload a file button. It is the chat's drawing too
+ * (`get_drawn_region`), and clearing that drawing ranks every subject again.
+ * @returns {() => void} removes the listeners
+ */
+export function wireTableArea(ctx, table, win = window) {
+    const onDrawn = () => {
+        if (!table.takes('draw') && table.limit?.from !== 'draw') return;
+        table.setArea(ctx.draw?.getGeometries?.() || [], { name: 'the drawn area', from: 'draw' });
+    };
+    const onCleared = () => { if (table.limit?.from === 'draw') table.clearArea(); };
+    const onUploaded = (e) => {
+        if (!table.takes('upload')) return;
+        const rec = e.detail || {};
+        const polygons = (rec.geojson?.features || []).map(f => f?.geometry).filter(g => g?.type === 'Polygon' || g?.type === 'MultiPolygon');
+        table.setArea(polygons, { name: rec.displayName || 'the uploaded area', from: 'upload' });
+    };
+    win.addEventListener('region-drawn', onDrawn);
+    win.addEventListener('region-cleared', onCleared);
+    win.addEventListener('geojson-read', onUploaded);
+    return () => {
+        win.removeEventListener('region-drawn', onDrawn);
+        win.removeEventListener('region-cleared', onCleared);
+        win.removeEventListener('geojson-read', onUploaded);
+    };
 }
 
 /**
@@ -710,7 +747,8 @@ export function wireShapes(ctx, report, win = window) {
     if (ctx.map?.setFilter) report.onShapeFilter((layerId, filter) => ctx.map.setFilter(layerId, filter));
     let drawn = null;   // the row a drawing made, so clearing the drawing clears it
     const onDrawn = async () => {
-        if (!onShow() || !ctx.draw?.getGeometries) return;
+        // a drawing the Table's button started limits the table instead (SchmidtDSE/glen#687)
+        if (!onShow() || !ctx.draw?.getGeometries || ctx.table?.takes?.('draw') || ctx.table?.limit?.from === 'draw') return;
         const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('draw'));
         if (!k) return;
         drawn = await report.chooseShape(ctx.draw.getGeometries(), { kind: k.id, name: 'Drawn area', source: 'draw' });
@@ -721,7 +759,7 @@ export function wireShapes(ctx, report, win = window) {
     };
     const onUploaded = (e) => {
         const rec = e.detail;
-        if ((rec?.kind !== 'polygon' && rec?.kind !== 'point') || !rec.geojson?.features || !onShow()) return;
+        if ((rec?.kind !== 'polygon' && rec?.kind !== 'point') || !rec.geojson?.features || !onShow() || ctx.table?.takes?.('upload')) return;
         const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('upload'));
         if (!k) return;
         report.chooseShape(null, { features: rec.geojson.features, attributes: rec.attributes, kind: k.id, name: rec.displayName || (rec.kind === 'point' ? 'Uploaded points' : 'Uploaded area'), source: 'upload', layerId: rec.layerId || null, text: rec.text || null });

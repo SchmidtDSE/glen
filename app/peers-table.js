@@ -26,6 +26,8 @@
  *              "label": "High seas", "all_label": "All EBSAs", "column": "High seas share", "note": "…",
  *              "default": true },              the table opens on the scope (default: every subject)
  *   "map": { "label": "Overall score", "ramp": [colours, low to high] },
+ *   "area": true or { "label": "…" }   Draw an area and Upload a file limit the
+ *                                      ranking to the subjects inside (SchmidtDSE/glen#687)
  *   "open": true                       the page opens on this tab
  *   "scoring_open": false              fold "Adjust the scoring" (default: open)
  *
@@ -66,6 +68,45 @@ export function midRank(pts) {
     }
     return out;
 }
+
+/**
+ * A subject's point for the area test (SchmidtDSE/glen#687): its list row's
+ * `x`, `y`, else the centre of its box (`xmin` … `ymax`, across the
+ * antimeridian when `xmin` > `xmax`), else null.
+ */
+export function subjectPoint(s) {
+    const num = v => (v === null || v === undefined || v === '' ? NaN : Number(v));
+    const x = num(s?.x), y = num(s?.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) return [x, y];
+    const [x0, y0, x1, y1] = [s?.xmin, s?.ymin, s?.xmax, s?.ymax].map(num);
+    if (![x0, y0, x1, y1].every(Number.isFinite)) return null;
+    let cx = x0 <= x1 ? (x0 + x1) / 2 : (x0 + x1 + 360) / 2;
+    if (cx > 180) cx -= 360;
+    return [cx, (y0 + y1) / 2];
+}
+
+function inRing([x, y], ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i], [xj, yj] = ring[j];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+}
+
+/** Whether a point lies in any of the polygons (GeoJSON Polygon or MultiPolygon geometries), holes left out. */
+export function inArea(pt, geometries) {
+    if (!pt) return false;
+    const inPolygon = rings => rings.length > 0 && inRing(pt, rings[0]) && !rings.slice(1).some(h => inRing(pt, h));
+    return (geometries || []).some(g => (
+        g?.type === 'Polygon' ? inPolygon(g.coordinates || [])
+            : g?.type === 'MultiPolygon' ? (g.coordinates || []).some(inPolygon)
+                : false
+    ));
+}
+
+/** Whether a row is in view: in the scope when it is on, and inside the area when one is set. */
+const inViewOf = state => r => (!state.scope || r.inScope) && (!state.inside || state.inside.has(r.id));
 
 /** The scoring the config starts from: { scope, sections: {id: w}, vars: {key: {w, rev}} }. */
 export function defaultState(spec, data) {
@@ -161,7 +202,7 @@ export function tableData(spec, subjects, results) {
     const rows = subjects.map(s => {
         const id = String(s.id);
         const share = scopeBy?.get(id) ?? null;
-        return { id, name: s.name, vals: vals.get(id), share, inScope: share !== null && share >= (spec.scope?.min ?? 0.5) };
+        return { id, name: s.name, vals: vals.get(id), share, inScope: share !== null && share >= (spec.scope?.min ?? 0.5), pt: spec.area ? subjectPoint(s) : null };
     }).filter(r => Object.values(r.vals).some(v => v !== null));
     // a chosen subject outside the peers (a drawn area), with its own rows
     // from each section's subject_rows query (SchmidtDSE/glen#599)
@@ -197,7 +238,7 @@ export function scoreArea(data, state) {
     const vars = { ...state.vars };
     for (const k of a.skip) vars[k] = { ...(vars[k] || { rev: false }), w: 0 };
     const fair = { ...state, vars };
-    const view = data.rows.filter(r => !state.scope || r.inScope);
+    const view = data.rows.filter(inViewOf(state));
     const pct = {}, pillars = {};
     for (const p of data.pillars) {
         for (const v of p.variables) {
@@ -239,7 +280,7 @@ export function scoreArea(data, state) {
  * section scores, overall and rank (ties share a rank).
  */
 export function score(data, state) {
-    const inView = r => !state.scope || r.inScope;
+    const inView = inViewOf(state);
     const view = data.rows.filter(inView);
     const out = data.rows.map(r => ({ ...r, inView: inView(r), pillars: {}, pct: {}, overall: null, rank: null, partial: false }));
     const byId = new Map(out.map(r => [r.id, r]));
@@ -322,8 +363,15 @@ export class PeersTable {
      * @param {Element} opts.pane - the layer panel
      * @param {(state: string) => void} [opts.onState] - the reader changed the scoring
      * @param {(rows: Object[]) => void} [opts.onScores] - new scores, for the map
+     * @param {{draw?: Function, upload?: Function, clearDraw?: Function}} [opts.areaSources] -
+     *   start a drawing, open the file picker, clear the drawing (the draw and uploads plugins)
      */
-    constructor({ spec, report, pane, onState = () => {}, onScores = () => {} }) {
+    constructor({ spec, report, pane, onState = () => {}, onScores = () => {}, areaSources = {} }) {
+        this.areaSources = areaSources || {};
+        /** The area the ranking is limited to: { name, from, geometries, inside: Set } or null. */
+        this.limit = null;
+        /** The source a button started, whose next area the table takes. */
+        this.armed = null;
         this.spec = spec;
         this.report = report;
         this.pane = pane;
@@ -348,6 +396,7 @@ export class PeersTable {
         const first = !this.data || this.data.pillars.length !== data.pillars.length
             || this.data.pillars.some((p, i) => p.variables.length !== data.pillars[i].variables.length);
         this.data = data;
+        if (this.limit) this.limit.inside = this._inside(this.limit.geometries);
         if (first || !this.state) {
             this.state = parseState(this.pendingState ?? (this.state ? stateString(this.state, this.spec, this.data) : ''), this.spec, this.data);
             this._renderScoring();
@@ -365,10 +414,50 @@ export class PeersTable {
         }
     }
 
+    /** Whether the table takes the next area from this source: a button of its own started it. */
+    takes(from) {
+        return this.armed === from;
+    }
+
+    /**
+     * Limit the ranking to the subjects inside an area (SchmidtDSE/glen#687):
+     * polygons drawn or uploaded, tested against each subject's point here,
+     * so nothing re-runs. The scope still applies.
+     */
+    setArea(geometries, { name = 'the drawn area', from = 'draw' } = {}) {
+        // disarmed once every listener of this drawing or file has seen that the table took it
+        queueMicrotask(() => { this.armed = null; });
+        if (!geometries?.length) {
+            this._areaStatus(from === 'upload' ? 'The file has no polygons to limit the ranking to.' : '');
+            return;
+        }
+        this.limit = { name, from, geometries, inside: this._inside(geometries) };
+        this._rescore();
+        this._areaStatus();
+    }
+
+    /** Rank every subject again. */
+    clearArea() {
+        this.armed = null;
+        if (!this.limit) return;
+        this.limit = null;
+        this._rescore();
+        this._areaStatus();
+    }
+
+    _inside(geometries) {
+        return new Set((this.data?.rows || []).filter(r => inArea(r.pt, geometries)).map(r => r.id));
+    }
+
+    /** The reader's scoring with the area's subjects. */
+    _scoring() {
+        return { ...this.state, inside: this.limit?.inside || null };
+    }
+
     /** The ranking for the agent: the top (or bottom) rows and what they are ranked by. */
     describe({ section = null, limit = 10, order = 'top', scope = null } = {}) {
         if (!this.data || !this.data.pillars.length) return { loading: true };
-        const state = { ...this.state, ...(scope !== null && { scope: Boolean(scope) && Boolean(this.spec.scope) }) };
+        const state = { ...this._scoring(), ...(scope !== null && { scope: Boolean(scope) && Boolean(this.spec.scope) }) };
         const res = score(this.data, state);
         const key = section && this.data.pillars.some(p => p.id === section) ? section : null;
         const val = r => (key ? r.pillars[key] : r.overall);
@@ -378,6 +467,7 @@ export class PeersTable {
         return {
             ranked_by: key ? `${this.data.pillars.find(p => p.id === key).label} score` : (this.spec.overall?.label || 'Overall'),
             ...(this.spec.scope && { scope: state.scope ? this.spec.scope.label : (this.spec.scope.all_label || 'All') }),
+            ...(this.limit && { area: { name: this.limit.name, inside: this.limit.inside.size } }),
             of: list.length,
             weights: Object.fromEntries(this.data.pillars.map(p => [p.id, state.sections[p.id]])),
             rows: list.slice(0, Math.max(1, Math.min(50, Number(limit) || 10))).map(r => ({
@@ -439,6 +529,7 @@ export class PeersTable {
         this.count.className = 'peers-count';
         bar.appendChild(this.count);
         body.appendChild(bar);
+        if (spec.area && (this.areaSources.draw || this.areaSources.upload)) body.appendChild(this._buildArea());
 
         if (spec.map) {
             const legend = doc.createElement('div');
@@ -488,6 +579,50 @@ export class PeersTable {
         this._drawRows();
     }
 
+    /** Limit to an area: Draw an area, Upload a file, Clear, and what is limited. */
+    _buildArea() {
+        const doc = this.doc;
+        const box = doc.createElement('div');
+        box.className = 'peers-limit';
+        box.setAttribute('role', 'group');
+        const label = doc.createElement('span');
+        label.className = 'peers-limit-label';
+        label.textContent = (typeof this.spec.area === 'object' && this.spec.area.label) || 'Limit to an area';
+        label.id = `peers-limit-${Math.random().toString(36).slice(2, 8)}`;
+        box.setAttribute('aria-labelledby', label.id);
+        box.appendChild(label);
+        const button = (text, cls, onClick) => {
+            const b = doc.createElement('button');
+            b.type = 'button';
+            b.className = `peers-limit-btn ${cls}`;
+            b.textContent = text;
+            b.addEventListener('click', onClick);
+            box.appendChild(b);
+            return b;
+        };
+        if (this.areaSources.draw) button('Draw an area', 'peers-limit-draw', () => { this.armed = 'draw'; this._areaStatus('Draw the area on the map.'); this.areaSources.draw(); });
+        if (this.areaSources.upload) button('Upload a file', 'peers-limit-upload', () => { this.armed = 'upload'; this.areaSources.upload(); });
+        this.clearBtn = button('Clear', 'peers-limit-clear', () => {
+            const drawn = this.limit?.from === 'draw';
+            this.clearArea();
+            if (drawn) this.areaSources.clearDraw?.();
+        });
+        this.areaNote = doc.createElement('span');
+        this.areaNote.className = 'peers-limit-note';
+        this.areaNote.setAttribute('aria-live', 'polite');
+        box.appendChild(this.areaNote);
+        this.areaBox = box;
+        this._areaStatus();
+        return box;
+    }
+
+    _areaStatus(text = null) {
+        if (!this.areaBox) return;
+        this.clearBtn.hidden = !this.limit;
+        this.areaBox.classList.toggle('is-on', Boolean(this.limit));
+        this.areaNote.textContent = text ?? (this.limit ? `Limited to ${this.limit.name}` : '');
+    }
+
     /** After a change the reader made: rescore and update the link, leaving the panel as it is. */
     _changed() {
         this._rescore();
@@ -497,8 +632,8 @@ export class PeersTable {
 
     _rescore() {
         if (!this.data) return;
-        this.result = score(this.data, this.state);
-        this.area = scoreArea(this.data, this.state);
+        this.result = score(this.data, this._scoring());
+        this.area = scoreArea(this.data, this._scoring());
         this.onScores(this.result.rows);
         this._drawRows();
     }
@@ -654,14 +789,15 @@ export class PeersTable {
         for (const th of this.table.querySelectorAll('th[data-sort]')) {
             if (th.dataset.sort === key) th.setAttribute('aria-sort', dir > 0 ? 'ascending' : 'descending');
         }
-        this.count.textContent = `${this.result.ranked} ${this.plural} ranked${loading ? ' so far' : ''}`;
+        this.count.textContent = `${this.result.ranked} ${this.plural} ranked${this.limit ? ` inside ${this.limit.name}` : ''}${loading ? ' so far' : ''}`;
         const scopeNote = this.state.scope && this.spec.scope?.note ? ` ${this.spec.scope.note}` : '';
+        const limitNote = this.limit ? ` Only the ${this.plural} inside ${this.limit.name} are ranked, and their scores are percentiles among them.` : '';
         const skipped = a ? pillars.flatMap(p => p.variables.filter(v => this.data.area.skip.has(v.key)).map(v => v.label)) : [];
         const areaNote = a
             ? ` The first row, ${this.report.current?.name || 'this area'}, is not one of the ${this.plural}: ${a.rank != null ? `≈${a.rank} of ${a.of} is the rank it would take among them, each of its values ranked among theirs` : 'its values are still loading'}${skipped.length ? `, leaving out ${skipped.join(', ')}, which grow with an area's size` : ''}.`
             : '';
         this.note.textContent = (this.spec.overall?.note || `${this.spec.overall?.label || 'Overall'}: the weighted mean of the section scores.`) +
-            (shown.some(r => r.partial) ? ' * Some sections have no data here; the score uses those present.' : '') + areaNote + scopeNote;
+            (shown.some(r => r.partial) ? ' * Some sections have no data here; the score uses those present.' : '') + areaNote + scopeNote + limitNote;
     }
 
     _markChosen() {

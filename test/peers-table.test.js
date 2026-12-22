@@ -6,8 +6,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
     midRank, SIG, clampW, defaultState, stateString, parseState, tableData, score, scoreArea, rampColor, scoreFill, PeersTable,
+    subjectPoint, inArea,
 } from '../app/peers-table.js';
-import { createRankingTool } from '../core/report.js';
+import { createRankingTool, wireTableArea, wireShapes } from '../core/report.js';
 
 const subjects = [
     { id: 'a', name: 'Alpha' },
@@ -294,5 +295,155 @@ describe('the table with a drawn area chosen', () => {
         expect([...pane.querySelectorAll('.report-card-note')].at(-1).textContent).toMatch(/My area, is not one of the Sites: ≈\d of 3 is the rank it would take among them.*leaving out area/);
         const d = table.describe();
         expect(d.chosen_area).toMatchObject({ name: 'My area', of: 3, not_compared: ['bio.area'] });
+    });
+});
+
+describe('the ranking limited to an area (SchmidtDSE/glen#687)', () => {
+    // a: a point, b: a box, c: a point outside; the square covers x 0–10, y 0–10
+    const placed = [
+        { id: 'a', name: 'Alpha', x: 2, y: 2 },
+        { id: 'b', name: 'Beta', xmin: 4, ymin: 4, xmax: 8, ymax: 8 },
+        { id: 'c', name: 'Gamma', x: 20, y: 20 },
+    ];
+    const square = { type: 'Polygon', coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] };
+    let pane, report, sources;
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+        report = {
+            spec: { subject: { label: 'Parcel', plural: 'Parcels' }, sections: [{ id: 'bio' }, { id: 'press' }] },
+            subjects: placed, current: null, peersResults: () => results(), choose: vi.fn(), subscribe: () => {},
+        };
+        sources = { draw: vi.fn(), upload: vi.fn(), clearDraw: vi.fn() };
+    });
+    const areaSpec = { sections: ['bio', 'press'], area: true };
+    const ids = () => [...pane.querySelectorAll('.peers-table tbody tr')].map(tr => tr.dataset.id);
+
+    it("takes a subject's x, y, else its box's centre, across the antimeridian too", () => {
+        expect(subjectPoint({ x: 1, y: 2, xmin: 50, ymin: 50, xmax: 60, ymax: 60 })).toEqual([1, 2]);
+        expect(subjectPoint({ xmin: 0, ymin: 0, xmax: 10, ymax: 4 })).toEqual([5, 2]);
+        expect(subjectPoint({ xmin: 170, ymin: 0, xmax: -170, ymax: 2 })).toEqual([180, 1]);
+        expect(subjectPoint({ xmin: 160, ymin: 0, xmax: -140, ymax: 2 })).toEqual([-170, 1]);
+        expect(subjectPoint({ id: 'x' })).toBeNull();
+        expect(subjectPoint({ x: '', y: '' })).toBeNull();
+    });
+
+    it('tests points in polygons, holes and multipolygons', () => {
+        const holed = { type: 'Polygon', coordinates: [square.coordinates[0], [[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]] };
+        expect(inArea([2, 2], [square])).toBe(true);
+        expect(inArea([5, 5], [holed])).toBe(false);
+        expect(inArea([2, 2], [holed])).toBe(true);
+        expect(inArea([25, 25], [{ type: 'MultiPolygon', coordinates: [square.coordinates, [[[20, 20], [30, 20], [30, 30], [20, 30], [20, 20]]]] }])).toBe(true);
+        expect(inArea([25, 25], [square])).toBe(false);
+        expect(inArea(null, [square])).toBe(false);
+    });
+
+    it('ranks only the subjects inside, with percentiles among them, and every subject again once cleared', () => {
+        const scores = [];
+        const table = new PeersTable({ spec: areaSpec, report, pane, areaSources: sources, onScores: rows => scores.push(rows) });
+        table.refresh();
+        expect(ids()).toEqual(['a', 'b', 'c']);
+        pane.querySelector('.peers-limit-draw').click();
+        expect(sources.draw).toHaveBeenCalled();
+        expect(table.takes('draw')).toBe(true);
+        table.setArea([square], { name: 'the drawn area', from: 'draw' });
+        expect(ids()).toEqual(['a', 'b']);
+        const res = table.result.rows;
+        // percentiles among the two inside: c's higher richness no longer counts
+        expect(res.find(r => r.id === 'b').pct['bio.rich']).toBe(100);
+        expect(res.find(r => r.id === 'a').pct['bio.rich']).toBe(0);
+        expect(res.find(r => r.id === 'a')).toMatchObject({ rank: 1, inView: true });
+        expect(res.find(r => r.id === 'c')).toMatchObject({ inView: false, rank: null });
+        // the map colours only those inside
+        expect(scoreFill('id', scores.at(-1), ['#000000', '#ffffff'])).not.toContain('c');
+        expect(pane.querySelector('.peers-count').textContent).toBe('2 Parcels ranked inside the drawn area');
+        expect(pane.querySelector('.peers-limit-note').textContent).toBe('Limited to the drawn area');
+        expect(table.note.textContent).toContain('Only the Parcels inside the drawn area are ranked');
+        const d = table.describe();
+        expect(d).toMatchObject({ of: 2, area: { name: 'the drawn area', inside: 2 } });
+        expect(d.rows.map(r => r.id)).toEqual(['a', 'b']);
+        // choosing a subject leaves the area as it is
+        pane.querySelector('tr[data-id="a"] .peers-name').click();
+        expect(table.limit).not.toBeNull();
+        const clear = pane.querySelector('.peers-limit-clear');
+        expect(clear.hidden).toBe(false);
+        clear.click();
+        expect(sources.clearDraw).toHaveBeenCalled();
+        expect(ids()).toEqual(['a', 'b', 'c']);
+        expect(clear.hidden).toBe(true);
+        expect(table.describe().area).toBeUndefined();
+    });
+
+    it('combines with the scope', () => {
+        const table = new PeersTable({ spec: { ...spec, area: true }, report, pane, areaSources: sources });
+        table.refresh();
+        table.setState('scope');
+        table.setArea([square]);
+        // a (share 0.9) is in the scope and the square; b is inside but out of scope; c in scope but outside
+        expect(ids()).toEqual(['a']);
+    });
+
+    it('keeps the area when the rows come in later', () => {
+        const table = new PeersTable({ spec: areaSpec, report, pane, areaSources: sources });
+        table.setArea([square]);
+        table.refresh();
+        expect(ids()).toEqual(['a', 'b']);
+    });
+
+    it('offers no area without the draw or uploads plugin, or without area in the config', () => {
+        new PeersTable({ spec: areaSpec, report, pane }).refresh();
+        expect(pane.querySelector('.peers-limit')).toBeNull();
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+        new PeersTable({ spec, report, pane, areaSources: sources }).refresh();
+        expect(pane.querySelector('.peers-limit')).toBeNull();
+        document.body.innerHTML = '<div id="pane"></div>';
+        pane = document.getElementById('pane');
+        new PeersTable({ spec: { ...areaSpec, area: { label: 'Rank inside' } }, report, pane, areaSources: { upload: sources.upload } }).refresh();
+        expect(pane.querySelector('.peers-limit-label').textContent).toBe('Rank inside');
+        expect(pane.querySelector('.peers-limit-draw')).toBeNull();
+    });
+
+    it("takes the draw plugin's drawing after its button, and the uploads plugin's file, leaving the report's area kind alone", async () => {
+        const win = new EventTarget();
+        const table = new PeersTable({ spec: areaSpec, report, pane, areaSources: sources });
+        table.refresh();
+        let geoms = [square];
+        const ctx = { table, draw: { getGeometries: () => geoms, startDrawing: vi.fn() }, uploads: { open: vi.fn() } };
+        // the report's drawn or uploaded area kind, on show
+        const shapeReport = { setShapeSources: vi.fn(), shapeKinds: [{ id: 'area', pick: ['draw', 'upload'] }], kind: 'area', chooseShape: vi.fn(async () => ({})) };
+        wireShapes(ctx, shapeReport, win);
+        wireTableArea(ctx, table, win);
+        // a drawing the table did not start is not its own
+        win.dispatchEvent(new Event('region-drawn'));
+        expect(table.limit).toBeNull();
+        expect(shapeReport.chooseShape).toHaveBeenCalledTimes(1);
+        pane.querySelector('.peers-limit-draw').click();
+        win.dispatchEvent(new Event('region-drawn'));
+        expect(table.limit).toMatchObject({ from: 'draw', name: 'the drawn area' });
+        expect(shapeReport.chooseShape).toHaveBeenCalledTimes(1);
+        await Promise.resolve();
+        // a new drawing while it limits the table replaces the area
+        geoms = [{ type: 'Polygon', coordinates: [[[1, 1], [3, 1], [3, 3], [1, 3], [1, 1]]] }];
+        win.dispatchEvent(new Event('region-drawn'));
+        expect(ids()).toEqual(['a']);
+        win.dispatchEvent(new Event('region-cleared'));
+        expect(table.limit).toBeNull();
+        // a file after the Upload button
+        pane.querySelector('.peers-limit-upload').click();
+        const file = (features) => new CustomEvent('geojson-read', { detail: { kind: 'polygon', displayName: 'parcels.geojson', geojson: { features } } });
+        win.dispatchEvent(file([{ type: 'Feature', geometry: square }]));
+        expect(table.limit).toMatchObject({ from: 'upload', name: 'parcels.geojson' });
+        expect(shapeReport.chooseShape).toHaveBeenCalledTimes(1);
+        await Promise.resolve();
+        // a file without the button is the report's
+        win.dispatchEvent(file([{ type: 'Feature', geometry: square }]));
+        expect(shapeReport.chooseShape).toHaveBeenCalledTimes(2);
+        // a file of points limits nothing and says so
+        pane.querySelector('.peers-limit-clear').click();
+        pane.querySelector('.peers-limit-upload').click();
+        win.dispatchEvent(file([{ type: 'Feature', geometry: { type: 'Point', coordinates: [1, 1] } }]));
+        expect(table.limit).toBeNull();
+        expect(pane.querySelector('.peers-limit-note').textContent).toMatch(/no polygons/);
     });
 });
