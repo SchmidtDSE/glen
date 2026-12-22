@@ -620,7 +620,7 @@ export class PeersTable {
         if (!this.areaBox) return;
         this.clearBtn.hidden = !this.limit;
         this.areaBox.classList.toggle('is-on', Boolean(this.limit));
-        this.areaNote.textContent = text ?? (this.limit ? `${this.limit.name}: ${this.limit.inside.size} ${this.plural} inside` : '');
+        this.areaNote.textContent = text ?? (this.limit ? `Limited to ${this.limit.name}` : '');
     }
 
     /** After a change the reader made: rescore and update the link, leaving the panel as it is. */

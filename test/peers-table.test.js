@@ -357,7 +357,7 @@ describe('the ranking limited to an area (SchmidtDSE/glen#687)', () => {
         // the map colours only those inside
         expect(scoreFill('id', scores.at(-1), ['#000000', '#ffffff'])).not.toContain('c');
         expect(pane.querySelector('.peers-count').textContent).toBe('2 Parcels ranked inside the drawn area');
-        expect(pane.querySelector('.peers-limit-note').textContent).toBe('the drawn area: 2 Parcels inside');
+        expect(pane.querySelector('.peers-limit-note').textContent).toBe('Limited to the drawn area');
         expect(table.note.textContent).toContain('Only the Parcels inside the drawn area are ranked');
         const d = table.describe();
         expect(d).toMatchObject({ of: 2, area: { name: 'the drawn area', inside: 2 } });
