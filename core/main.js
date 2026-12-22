@@ -288,7 +288,11 @@ async function boot(extraPlugins, progress, given = {}) {
          * See app/report.js.
          */
         reportExtensions: reportExt,
-        cardType: (name, def) => { reportExt.cards.set(String(name), def); },
+        // the type joins glen's one figure registry too, so a chart may be one (SchmidtDSE/glen#669)
+        cardType: (name, def) => {
+            reportExt.cards.set(String(name), def);
+            import('../app/figures.js').then(f => f.registerFigure(String(name), def)).catch(err => console.warn('[core] card type not added to charts:', err.message));
+        },
         reportToken: (name, fn) => { reportExt.tokens.set(String(name), fn); },
         /**
          * A sidebar tab of the plugin's own, before Chat (SchmidtDSE/glen#585):

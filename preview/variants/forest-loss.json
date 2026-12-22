@@ -180,6 +180,35 @@
             "sql": "SELECT 2000 + loss_year AS year, SUM(frac * h3_cell_area(h8::UBIGINT, 'km^2')) * {{SCALE}} AS loss FROM read_parquet('s3://public-forest-change/tree-cover-loss/loss-year/hex/h0=*/data_0.parquet', hive_partitioning = true) WHERE h0 = {{H0}} AND loss_year BETWEEN {{YEAR_MIN}} - 2000 AND {{YEAR_MAX}} - 2000 GROUP BY loss_year ORDER BY year"
           },
           {
+            "chart_id": "loss-total",
+            "type": "number",
+            "title": "Tree cover loss, {{YEAR_MIN}} to {{YEAR_MAX}}",
+            "field": "loss",
+            "label": "{{UNIT_LABEL}}",
+            "format": "num",
+            "when": {
+              "compare": "one"
+            },
+            "sql": "SELECT SUM(frac * h3_cell_area(h8::UBIGINT, 'km^2')) * {{SCALE}} AS loss FROM read_parquet('s3://public-forest-change/tree-cover-loss/loss-year/hex/h0=*/data_0.parquet', hive_partitioning = true) WHERE h0 = {{H0}} AND loss_year BETWEEN {{YEAR_MIN}} - 2000 AND {{YEAR_MAX}} - 2000"
+          },
+          {
+            "chart_id": "loss-trend",
+            "type": "line",
+            "title": "Tree cover loss trend ({{UNIT_LABEL}})",
+            "category": "year",
+            "series": [
+              {
+                "field": "loss"
+              }
+            ],
+            "category_label": "Year",
+            "when": {
+              "compare": "one"
+            },
+            "sql": "SELECT 2000 + loss_year AS year, SUM(frac * h3_cell_area(h8::UBIGINT, 'km^2')) * {{SCALE}} AS loss FROM read_parquet('s3://public-forest-change/tree-cover-loss/loss-year/hex/h0=*/data_0.parquet', hive_partitioning = true) WHERE h0 = {{H0}} AND loss_year BETWEEN {{YEAR_MIN}} - 2000 AND {{YEAR_MAX}} - 2000 GROUP BY loss_year ORDER BY year",
+            "value_label": "Loss ({{UNIT_LABEL}})"
+          },
+          {
             "chart_id": "loss-by-region",
             "chart_type": "bar",
             "title": "Tree cover loss, {{YEAR_MIN}} to {{YEAR_MAX}} ({{UNIT_LABEL}})",

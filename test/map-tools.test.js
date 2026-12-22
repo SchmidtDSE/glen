@@ -385,10 +385,10 @@ describe('render_chart (#277)', () => {
         expect(renderer.render).not.toHaveBeenCalled();
     });
 
-    it('requires chart_type and x in its schema', () => {
+    it('requires chart_type in its schema, and offers number and table (SchmidtDSE/glen#669)', () => {
         const tool = createRenderChartTool(stubRenderer(), null);
-        expect(tool.inputSchema.required).toEqual(['chart_type', 'x']);
-        expect(tool.inputSchema.properties.chart_type.enum).toEqual(['bar', 'line', 'scatter', 'histogram']);
+        expect(tool.inputSchema.required).toEqual(['chart_type']);
+        expect(tool.inputSchema.properties.chart_type.enum).toEqual(['bar', 'line', 'scatter', 'histogram', 'number', 'table']);
     });
 });
 

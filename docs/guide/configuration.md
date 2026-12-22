@@ -1031,10 +1031,15 @@ A query marked `"peers": true` returns every subject's rows, with an `id` column
 | Card | Shows | Fields |
 |---|---|---|
 | `number` | one value of one row | `query`, `field`, `label`, `format`, `row` (`{ column: value }` picks the row), `area_template` (`"of {}"`, the subject's name under the label), `detail_field`, `detail_format`, `detail_template` (`"{} in GAP 1–2"`) |
-| `bar` | a horizontal bar chart | `query`, `category`, `series` (`[{ field, label, color }]`), `format`, `domain_max`, `sort`, `limit`, `stacked`, `show_total` (`false` labels a stacked bar's first segment instead of its total), `label_width` |
+| `bar` | a horizontal bar chart | `query`, `category`, `series` (`[{ field, label, color }]`), `group`, `format`, `domain_max`, `sort`, `limit`, `stacked`, `show_total` (`false` labels a stacked bar's first segment instead of its total), `label_width` |
+| `line` | a line over an ordered category, such as a year | `query`, `category`, `series`, `group`, `category_label`, `value_label` |
+| `scatter` | two numerics against each other | `query`, `category` (the x column), `series` (the y columns), `group`, `category_label`, `value_label` |
+| `histogram` | the distribution of one numeric | `query`, `field`, `label` |
 | `strip` | where the subject sits among all subjects, one row per variable | a peers `query`, `key`, `label`, `value`, `format` or `format_field`, `rank` (a 0–100 column; otherwise the mid-rank among all subjects) |
 | `table` | the rows, sortable by a heading | `query`, `columns` (`[{ field, label, format }]`) |
 | `text` | HTML, with `{field}` filled from the first row | `html`, `query` |
+
+`series` lists one or more fields, each drawn as its own series. With `group`, the rows are long instead: one `series` field, and a series per value of the `group` column, as a query grouped by state and year returns them. Line, scatter and histogram cards are drawn with [Observable Plot](https://observablehq.com/plot/), loaded the first time one is drawn. They are the same figures the [charts plugin](#charts) draws, and a configured chart may be any of these card types ([#669](https://github.com/SchmidtDSE/glen/issues/669)).
 
 Number cards in a section sit together in a row of tiles. `method` folds under the section's cards.
 
@@ -1459,7 +1464,7 @@ The token comes from the server's operator. In user-provided mode the field sits
 
 ### Charts
 
-`plugins/charts.js` adds a `render_chart` tool that turns a query result into a **bar**, **line**, **scatter**, or **histogram** chart ([#277](https://github.com/SchmidtDSE/glen/issues/277)). Without the plugin, the agent answers with the map and SQL result tables.
+`plugins/charts.js` adds a `render_chart` tool that turns a query result into a **bar**, **line**, **scatter** or **histogram** chart, a **number** or a **table** ([#277](https://github.com/SchmidtDSE/glen/issues/277)). Without the plugin, the agent answers with the map and SQL result tables.
 
 Charts are cards in a Charts section of the sidebar's **Explore** tab, newest first, under the [settings](#controls) if the app has any ([#391](https://github.com/SchmidtDSE/glen/issues/391), [#562](https://github.com/SchmidtDSE/glen/issues/562)). They never cover the map. A chart the agent draws while another tab is open marks the Explore tab with a dot rather than switching to it ([#572](https://github.com/SchmidtDSE/glen/issues/572)). Each card has a button that shows the chart large and a ▾ that folds it to its title. A chart the agent drew also has a ✕ that removes it; a chart from the app's config has none, since nothing could bring it back.
 
@@ -1473,12 +1478,16 @@ Bar charts are glen-charts' horizontal bars in plain SVG: one row per category, 
 | `line` | time series / trend | `x` = ordered field (e.g. year), `y` = value |
 | `scatter` | relationship / trade-off (e.g. a Pareto frontier) | `x`, `y` = two numerics |
 | `histogram` | distribution of one numeric | `x` = the value (bars are counts; omit `y`) |
+| `number` | one value, from the first row | `y` = the value's column, `y_label` its label, `format` |
+| `table` | the rows, every column, sortable by a heading | none |
+
+These are the [report's card types](#sections), drawn by the same code: glen turns `render_chart`'s `chart_type`, `x`, `y` and `series` into a card's `type`, `category`, `series` and `group` ([#669](https://github.com/SchmidtDSE/glen/issues/669)). An app's own card type (`ctx.cardType`) can be drawn as a chart too, unless it loads its own data.
 
 A chart can be changed in place: pass the `chart_id` that `render_chart` returned, or choose one, and the chart with that id is redrawn instead of a new panel opening. With the [controls plugin](#controls) or a [report](#report-and-table), a chart's `sql`, `title` and axis labels may use their `{{TOKEN}}`s: the controls', and in an app with a report, the report's, the subject's `{{ID}}`, `{{NAME}}` and `{{CELLS}}` among them ([#667](https://github.com/SchmidtDSE/glen/issues/667)). The chart re-runs whenever its SQL or labels come out different, after a control or a new subject, and its `when` may name the subject's `kind` or `tab`, as a section's does. A configured chart whose SQL needs a subject waits, hidden, until one is chosen.
 
 The agent's SQL takes the same tokens ([#668](https://github.com/SchmidtDSE/glen/issues/668)). In an app with controls or a report, glen fills them into the SQL of `render_chart`, a live `add_hex_tile_layer` and the SQL server's own tools, such as `query` and `register_hex_tiles`, before it runs, and `get_map_state` names the tokens bound now under `tokens`, without their values. So "chart this for the chosen forest" can use `{{CELLS}}` rather than rewriting the report's query. A query that uses a token nothing binds yet fails, naming it.
 
-The plugin's `charts` option lists charts to draw when the app opens. Each is a `render_chart` call, with an optional `when` that shows the chart only at some settings of the controls:
+The plugin's `charts` option lists charts to draw when the app opens. Each is a `render_chart` call, or a [report card](#sections) with `sql` in place of `query` (`"type": "line", "category": "year", "series": [{ "field": "loss" }]`), with an optional `chart_id` and an optional `when` that shows the chart only at some settings of the controls:
 
 ```json
 { "url": "https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/core/plugins/charts.js",

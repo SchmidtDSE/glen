@@ -234,7 +234,8 @@ export class LiveCharts {
     }
 }
 
-const LABEL_FIELDS = ['title', 'x_label', 'y_label'];
+// a configured chart may use the report card's names (SchmidtDSE/glen#669)
+const LABEL_FIELDS = ['title', 'x_label', 'y_label', 'label', 'category_label', 'value_label'];
 
 
 /** The text fields of a chart that may use tokens, as in a y label naming the unit. */
@@ -420,7 +421,7 @@ export function createRenderChartTool(chartRenderer, query, { endpointArgs = fal
         else live.untrack(id);
         chartRenderer.setStatus?.(id, { error: rows.length ? null : 'No rows at these settings.' });
         return {
-            success: true, chart_id: id, chart_type: args.chart_type, title: args.title || null, points: rows.length,
+            success: true, chart_id: id, chart_type: args.chart_type ?? args.type, title: args.title || null, points: rows.length,
             ...(when && !live.applies(id) && { hidden: true, note: 'Drawn, but hidden at the current settings by the chart\'s `when`.' }),
             ...(used.size && bus && { live: true, tokens: [...used] }),
         };
@@ -435,6 +436,8 @@ Chart types:
 - line: time series / trend (x = ordered field e.g. year, y = value)
 - scatter: relationship / trade-off (x, y = two numerics)
 - histogram: distribution of one numeric (x = the value; bars are counts — omit y)
+- number: one value, large, from the first row (y = its column, y_label its label)
+- table: the rows, every column, sortable by a column heading (no x or y)
 
 Provide the data ONE of two ways (if you pass both, sql wins):
 - data: an array of row objects you already have, e.g. [{"country":"Brazil","pct":31}, ...]. Best for small, already-aggregated results.
@@ -448,21 +451,21 @@ sql, title and the axis labels may use the {{TOKEN}}s get_map_state lists under 
         inputSchema: {
             type: 'object',
             properties: {
-                chart_type: { type: 'string', enum: ['bar', 'line', 'scatter', 'histogram'], description: 'Chart type' },
+                chart_type: { type: 'string', enum: ['bar', 'line', 'scatter', 'histogram', 'number', 'table'], description: 'Chart type' },
                 title: { type: 'string', description: 'Chart title shown on the panel' },
                 data: { type: 'array', items: {}, description: 'Array of row objects to plot. Provide this OR sql.' },
                 sql: { type: 'string', description: 'A plain SELECT the panel runs to get rows. Provide this OR data.' },
-                x: { type: 'string', description: 'Column for the x axis (category for bar, the value for histogram)' },
-                y: { type: 'string', description: 'Column for the y axis (numeric). Omit for histogram.' },
+                x: { type: 'string', description: 'Column for the x axis (category for bar, the value for histogram). Not for number or table.' },
+                y: { type: 'string', description: 'Column for the y axis (numeric), or a number chart\'s value. Omit for histogram and table.' },
                 series: { type: 'string', description: 'Optional column to split/color multiple series' },
                 x_label: { type: 'string', description: 'Optional x-axis label (defaults to the x column name)' },
                 y_label: { type: 'string', description: 'Optional y-axis label' },
                 stacked: { type: 'boolean', description: 'bar with series: stack the series in each row instead of grouping them' },
                 sort: { type: 'string', enum: ['desc'], description: 'bar: largest first, instead of row order' },
-                format: { type: 'string', enum: ['num', 'num1', 'num2', 'int', 'compact', 'pct', 'pct100', 'usd', 'km2', 'ha', 'acres'], description: 'bar: how values are written. pct takes 0–1, pct100 takes 0–100.' },
+                format: { type: 'string', enum: ['num', 'num1', 'num2', 'int', 'compact', 'pct', 'pct100', 'usd', 'km2', 'ha', 'acres'], description: 'bar and number: how values are written. pct takes 0–1, pct100 takes 0–100.' },
                 chart_id: { type: 'string', description: 'Optional: the id of a chart to update in place (as a previous call returned), or an id for a new chart' },
             },
-            required: ['chart_type', 'x'],
+            required: ['chart_type'],
         },
         execute: async (args) => JSON.stringify(await draw(args)),
         draw,

@@ -1,176 +1,24 @@
 /**
- * chart-renderer.js — Opt-in lightweight charting primitive (#277)
+ * chart-renderer.js — The Charts section's cards (#277): each a figure from
+ * glen's one registry (figures.js, SchmidtDSE/glen#669) over a query's rows,
+ * in the Charts section of the side panel, newest first (SchmidtDSE/glen#391,
+ * #426). The agent's `render_chart` (chart-tool.js) and an app's configured
+ * charts open them; a spec is render_chart's arguments or a figure spec in
+ * the report card's names.
  *
- * Turns a query result set into a chart (bar / line / scatter / histogram) on
- * a card in the Charts section of the side panel, newest first
- * (SchmidtDSE/glen#391, #426). Generic, not app-specific: the agent runs a
- * `query`, then hands the rows (or the SQL) to the `render_chart` tool, which
- * calls ChartRenderer.render here.
- *
- * Bar charts are glen-charts' horizontal SVG bars (svg-bar-chart.js): rows keep
- * the order the query gave them, and long names wrap rather than rotate. Line,
- * scatter and histogram are drawn with Observable Plot, loaded lazily from the
- * CDN the first time one is drawn — so apps that don't draw them pay nothing,
- * and downstream apps don't need to add a <script> tag to their index.html.
- *
- * `buildPlotOptions` is pure (Plot is injected) so the mark-selection /
- * channel-mapping logic is unit-tested without a DOM or a network fetch.
+ * Bar charts are glen-charts' horizontal SVG bars (svg-bar-chart.js); line,
+ * scatter and histogram are drawn with Observable Plot (plot-figures.js),
+ * loaded the first time one is drawn.
  */
-
-// Observable Plot ships as ESM + a UMD bundle whose browser global expects a
-// `d3` global, so we load d3 then Plot via SRI-pinned <script> tags — matching
-// the opt-in CDN convention in map-draw.js / map-geocoder.js. Lazy: nothing
-// loads until the first chart is drawn.
-const D3_JS = 'https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js';
-const D3_JS_SRI = 'sha384-CjloA8y00+1SDAUkjs099PVfnY2KmDC2BZnws9kh8D/lX1s46w6EPhpXdqMfjK6i';
-const PLOT_JS = 'https://cdn.jsdelivr.net/npm/@observablehq/plot@0.6.16/dist/plot.umd.min.js';
-const PLOT_JS_SRI = 'sha384-XzQ+KW4LBWHv6FLjiPA1vjDz//oGlY8We4XROgpir5jHgg2+Qvo/6fT5TjbnqyYi';
-
-const CHART_TYPES = ['bar', 'line', 'scatter', 'histogram'];
-
-// Bold, readable defaults. Categorical range is the validated CVD-safe palette
-// (dataviz skill, light surface) — assigned in fixed order, never cycled. A
-// chart with no `series` uses one confident color instead of Plot's thin
-// default. Text stays ink; only marks carry the data color.
-const CATEGORICAL = ['#2a78d6', '#1baf7a', '#eda100', '#008300', '#4a3aa7', '#e34948', '#e87ba4', '#eb6834'];
-const SERIES_1 = '#2a78d6';   // default single-series color (bold blue)
-const INK = '#1a1a1a';        // axis / label text
-const CHART_FONT = "'Open Sans', system-ui, -apple-system, sans-serif";
 
 import { panelSection, unfoldSection, noteViewNews, SECTION } from './panel-sections.js';
-import { renderBarChart, barSpecFromChart } from './svg-bar-chart.js';
+import { drawFigure, figureFromChart, validateChartSpec } from './figures.js';
+import { loadPlot, plotFigure, PLOT_TYPES } from './plot-figures.js';
 
-/** Load a JS script by URL with SRI; resolves when loaded. */
-function loadScript(url, integrity) {
-    return new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = url;
-        if (integrity) {
-            s.integrity = integrity;
-            s.crossOrigin = 'anonymous';
-        }
-        s.onload = resolve;
-        s.onerror = () => reject(new Error(`Failed to load ${url}`));
-        document.head.appendChild(s);
-    });
-}
+export { buildPlotOptions } from './plot-figures.js';
+export { validateChartSpec };
 
-/** True when `p` looks like the Observable Plot namespace we need. */
-function isPlot(p) {
-    return !!p && typeof p.plot === 'function' && typeof p.barY === 'function' && typeof p.binX === 'function';
-}
-
-/**
- * Validate a chart spec (pure, no Plot/DOM). Lets the tool reject a bad spec
- * before paying for an MCP/SQL round-trip.
- * @throws if chart_type is unsupported or a required channel is missing
- */
-export function validateChartSpec(spec) {
-    const type = spec.chart_type;
-    if (!CHART_TYPES.includes(type)) {
-        throw new Error(`Unsupported chart_type "${type}". Use one of: ${CHART_TYPES.join(', ')}.`);
-    }
-    if (!spec.x) throw new Error(`chart_type "${type}" requires an x column.`);
-    if (type !== 'histogram' && !spec.y) throw new Error(`chart_type "${type}" requires a y column.`);
-}
-
-/**
- * Build the Observable Plot options object for a chart spec + rows.
- * Pure: the Plot namespace is passed in, so callers (and tests) control it.
- *
- * @param {Object} Plot — the Observable Plot namespace (barY, lineY, dot, …)
- * @param {Object} spec — { chart_type, x, y, series, x_label, y_label }
- * @param {Array<Object>} rows — result rows
- * @returns {Object} options for Plot.plot()
- * @throws if chart_type is unsupported or required channels are missing
- */
-export function buildPlotOptions(Plot, spec, rows) {
-    validateChartSpec(spec);
-    const type = spec.chart_type;
-    const { x, y, series } = spec;
-
-    // A single confident color when there's no `series`; a real grouping paints
-    // marks from the categorical range. A string that is a valid CSS color is a
-    // constant fill/stroke in Plot; a column name is a channel — so `series`
-    // colors by category and `SERIES_1` is a flat bold color.
-    const paint = series || SERIES_1;
-
-    let mark;
-    switch (type) {
-        case 'bar':
-            // Filled bars, a 2px surface gap between neighbors (never a stroke).
-            mark = Plot.barY(rows, { x, y, fill: paint, insetLeft: 1, insetRight: 1, tip: true });
-            break;
-        case 'line':
-            // A bold 2.5px line reads over the basemap; no per-point markers —
-            // those are chart-junk. The tooltip and endpoints carry the points.
-            mark = Plot.lineY(rows, { x, y, stroke: paint, strokeWidth: 2.5, strokeLinejoin: 'round', strokeLinecap: 'round', tip: true });
-            break;
-        case 'scatter':
-            // Big FILLED dots with a white surface ring — not small open circles.
-            mark = Plot.dot(rows, { x, y, fill: paint, r: 5, stroke: 'white', strokeWidth: 1.5, tip: true });
-            break;
-        case 'histogram':
-            mark = Plot.rectY(rows, Plot.binX({ y: 'count' }, { x, fill: SERIES_1, insetLeft: 1, insetRight: 1, tip: true }));
-            break;
-    }
-
-    const marks = [];
-    // A baseline at y=0 reads more honestly for bars/lines/histograms.
-    if (type !== 'scatter') marks.push(Plot.ruleY([0]));
-    marks.push(mark);
-
-    // --- de-crowd the x axis ---------------------------------------------
-    // Categorical axes overcrowd and overprint the fastest. When there are many
-    // bands or long labels, rotate the ticks and reserve room instead of letting
-    // Plot stack them on top of each other; cap continuous ticks so numbers
-    // don't collide.
-    const xVals = rows.map(r => r && r[x]);
-    const numericX = xVals.every(v => v == null || typeof v === 'number');
-    const distinctX = new Set(xVals).size;
-    const longestX = xVals.reduce((m, v) => Math.max(m, String(v ?? '').length), 0);
-    const rotateX = !numericX && (distinctX > 6 || longestX > 8);
-
-    const xAxis = { label: spec.x_label ?? x ?? null };
-    let marginBottom = 48;
-    if (rotateX) {
-        xAxis.tickRotate = -35;
-        marginBottom = Math.min(120, 48 + Math.round(longestX * 4.5));
-    } else if (numericX) {
-        xAxis.ticks = 6;
-        // Whole-number x values, such as years, get whole-number ticks: no
-        // 2021.5 between two years, and a year reads 2021, not 2,021.
-        const nums = xVals.filter(v => v != null);
-        if (type !== 'histogram' && nums.length && nums.every(Number.isInteger)) {
-            const lo = nums.reduce((m, v) => Math.min(m, v), Infinity);
-            const hi = nums.reduce((m, v) => Math.max(m, v), -Infinity);
-            const step = Math.max(1, Math.ceil((hi - lo) / 6));
-            xAxis.ticks = Array.from({ length: Math.floor((hi - lo) / step) + 1 }, (_, i) => lo + i * step);
-            if (lo >= 1000 && hi <= 9999) xAxis.tickFormat = 'd';
-        }
-    }
-
-    // Short SI tick labels (1k, 2.5M) keep the y axis readable and let the left
-    // margin stay tight. Only when y is actually quantitative.
-    const yVals = type === 'histogram' ? [] : rows.map(r => r && r[y]);
-    const numericY = type === 'histogram' || yVals.every(v => v == null || typeof v === 'number');
-    const yAxis = { label: spec.y_label ?? (type === 'histogram' ? 'count' : y) ?? null, grid: true };
-    if (numericY) yAxis.tickFormat = '~s';
-
-    return {
-        marginLeft: 56,
-        marginBottom,
-        marginTop: 18,
-        marginRight: 18,
-        // Bigger, bolder type; the whole figure inherits it (axes + legend).
-        style: { fontSize: '13px', fontFamily: CHART_FONT, color: INK, background: 'transparent' },
-        x: xAxis,
-        y: yAxis,
-        // histogram bins ignore `series`, so a color legend there would be empty.
-        ...(series && type !== 'histogram' && { color: { legend: true, range: CATEGORICAL } }),
-        marks,
-    };
-}
+const typeOf = (spec) => spec.type ?? spec.chart_type;
 
 export class ChartRenderer {
     /**
@@ -198,20 +46,7 @@ export class ChartRenderer {
      * preloaded global if present; otherwise injects the SRI-pinned scripts.
      */
     async _loadPlot() {
-        if (this._plot) return this._plot;
-        if (isPlot(globalThis.Plot)) {
-            this._plot = globalThis.Plot;
-            return this._plot;
-        }
-        if (typeof document === 'undefined') {
-            throw new Error('Charting requires a browser document to load Observable Plot.');
-        }
-        if (typeof globalThis.d3 === 'undefined') await loadScript(D3_JS, D3_JS_SRI);
-        await loadScript(PLOT_JS, PLOT_JS_SRI);
-        if (!isPlot(globalThis.Plot)) {
-            throw new Error('Observable Plot loaded but its API was not found on window.Plot.');
-        }
-        this._plot = globalThis.Plot;
+        if (!this._plot) this._plot = await loadPlot();
         return this._plot;
     }
 
@@ -244,7 +79,7 @@ export class ChartRenderer {
     async render(spec, rows, { id: wantId, removable = true } = {}) {
         validateChartSpec(spec);      // reject a bad spec before touching the DOM
         // Plot loads when a chart has rows to draw, not for an empty placeholder
-        if (spec.chart_type !== 'bar' && rows?.length) await this._loadPlot();
+        if (PLOT_TYPES.includes(typeOf(spec)) && rows?.length) await this._loadPlot();
 
         const existing = wantId ? this._panels.get(wantId) : null;
         if (existing) {
@@ -337,9 +172,9 @@ export class ChartRenderer {
 
     _fillHead(entry) {
         const { spec } = entry;
-        entry.title.textContent = spec.title || `${cap(spec.chart_type)} chart`;
+        entry.title.textContent = spec.title || `${cap(typeOf(spec))} chart`;
         // A bar chart's value axis has no label of its own: name it under the title.
-        entry.sub.textContent = spec.chart_type === 'bar' ? (spec.y_label || '') : '';
+        entry.sub.textContent = typeOf(spec) === 'bar' ? (spec.y_label || spec.value_label || '') : '';
         entry.sub.hidden = !entry.sub.textContent;
     }
 
@@ -359,16 +194,13 @@ export class ChartRenderer {
     _figure(spec, rows, { width, height }) {
         const d = this.doc || (typeof document !== 'undefined' ? document : null);
         try {
-            if (spec.chart_type === 'bar') {
-                if (!d) return null;
-                const box = d.createElement('div');
-                box.className = 'chart-figure';
-                const bar = barSpecFromChart(spec, rows);
-                renderBarChart(box, bar.spec, bar.rows, { width });
-                return box;
-            }
-            if (!this._plot) return null;
-            return this._plot.plot({ ...buildPlotOptions(this._plot, spec, rows), width, height });
+            const fig = figureFromChart(spec);
+            if (PLOT_TYPES.includes(fig.type)) return this._plot ? plotFigure(fig, rows, { width, height, plot: this._plot }) : null;
+            if (!d) return null;
+            const box = d.createElement('div');
+            box.className = 'chart-figure';
+            drawFigure(box, fig, { rows }, { width, height });
+            return box;
         } catch {
             return null;   // keep the prior figure on a transient draw error
         }
@@ -384,7 +216,7 @@ export class ChartRenderer {
         const head = d.createElement('div');
         head.className = 'card-head';
         const title = d.createElement('h4');
-        title.textContent = chart.spec.title || `${cap(chart.spec.chart_type)} chart`;
+        title.textContent = chart.spec.title || `${cap(typeOf(chart.spec))} chart`;
         const close = button(d, 'chart-card-close', 'Close', '✕');
         close.addEventListener('click', () => dialog.close());
         head.append(title, close);
@@ -433,7 +265,7 @@ export class ChartRenderer {
         if (!chart) return null;
         const fig = this._figure(chart.spec, chart.rows, { width, height });
         if (!fig) return null;
-        return chart.spec.chart_type === 'bar' ? fig.innerHTML : fig.outerHTML;
+        return PLOT_TYPES.includes(typeOf(chart.spec)) ? fig.outerHTML : fig.innerHTML;
     }
 
     /**
@@ -475,7 +307,7 @@ export class ChartRenderer {
         return [...this._panels.entries()].map(([id, e]) => ({
             chart_id: id,
             title: e.spec.title || null,
-            chart_type: e.spec.chart_type,
+            chart_type: typeOf(e.spec),
             rows: e.rows.length,
             ...(e.card.hidden && { hidden: true }),
         }));
