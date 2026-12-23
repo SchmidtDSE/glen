@@ -52,8 +52,10 @@ export const SUBJECT_LINK_KEY = 'subject';
 /** The link key that holds the sections on show, when the reader turned some off. */
 export const SECTIONS_LINK_KEY = 'sections';
 
-/** The link's value for the sections on show: none when all are, `none` for none. */
+/** The link's value for the sections on show: none when all are, `none` for none; in one-at-a-time mode the one on show. */
 export function sectionsLinkValue(report, ids) {
+    // one at a time: the section on show, unless it is the first
+    if (report.oneAtATime?.()) return ids[0] && ids[0] !== report.menuSections()[0]?.id ? ids[0] : null;
     if (ids.length === report.menuSections().length) return null;
     return ids.length ? ids.join(',') : 'none';
 }
@@ -440,6 +442,12 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
             console.error('[report] Table failed; continuing without it:', err);
         }
     }
+    // one at a time: which of the report's sections the reader sees (SchmidtDSE/glen#651)
+    if (report.oneAtATime?.()) ctx.map?.addStateSection?.('report_section', () => {
+        const id = report.shownSections()[0];
+        const sec = report.spec.sections.find(x => x.id === id);
+        return sec ? { id, label: sec.label } : null;
+    });
     ctx.reportExport = createReportExport(ctx, report);
     // one button saves the report, chat or no chat; the chat's own export
     // is the same document with the questions after it
@@ -606,7 +614,8 @@ export function createReportExport(ctx, report, {
     let cssText = null;
     return {
         async sections() {
-            const { reportTurns, figureCss } = await load();
+            // one at a time: every section goes in, so those not yet run run first
+            const [{ reportTurns, figureCss }] = await Promise.all([load(), report.prepareExport?.()]);
             const turns = reportTurns(report, { table: ctx.table || null, opening: { appTitle: appName(ctx), url: (typeof location !== 'undefined' && location.href) || '' } });
             cssText ??= await fetchCss(cssUrl).catch(() => '');
             // custom cards' own styles go in whole, as their classes are theirs

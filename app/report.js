@@ -83,7 +83,8 @@ export class Report {
         this._custom = new Map();   // a custom card's figure → its loaded data
         this._runs = new Map();     // SQL → its rows' promise, shared by every query the report runs
         this.off = new Set();       // sections the reader turned off in the section menu
-        this._seen = new Set();     // lazy sections that came into view for this subject
+        this.shown = null;          // the menu's one section on show, in one-at-a-time mode
+        this._seen = new Set();     // lazy sections that came into view for this subject, and those loaded for the agent or the export
         this._io = null;            // watches lazy sections come into view
         this._sectionListeners = new Set();
         this.doc = pane.ownerDocument;
@@ -103,21 +104,49 @@ export class Report {
         return this.spec.report?.section_menu ? this.spec.sections.filter(s => s.in_menu !== false && s.label) : [];
     }
 
+    /**
+     * Whether the section menu shows one section at a time, as tabs inside
+     * Explore (`section_menu.one_at_a_time`, SchmidtDSE/glen#651). The others
+     * are then only out of view, not turned off: they wait to run, as a lazy
+     * section does, and the agent and the saved report still have them.
+     */
+    oneAtATime() {
+        const m = this.spec.report?.section_menu;
+        return Boolean(m && typeof m === 'object' && m.one_at_a_time) && this.menuSections().length > 0;
+    }
+
+    /** The menu's section on show at first in one-at-a-time mode: the first offered. */
+    _firstShown() {
+        const menu = this.menuSections();
+        return (menu.find(s => this._kindApplies(s)) || menu[0])?.id ?? null;
+    }
+
     /** The ids of the menu's sections on show, in the config's order. */
     shownSections() {
+        if (this.oneAtATime()) {
+            this.shown ??= this._firstShown();
+            return this.shown ? [this.shown] : [];
+        }
         return this.menuSections().filter(s => !this.off.has(s.id)).map(s => s.id);
     }
 
     /**
      * Show only these of the menu's sections (ids not in the menu are
-     * ignored); a section turned on runs its queries. fn(ids) of
-     * onSections() hears of it.
+     * ignored); a section turned on runs its queries. In one-at-a-time mode
+     * the first of them known is shown. fn(ids) of onSections() hears of it.
      */
     showSections(ids, { source = 'reader' } = {}) {
         const want = new Set([].concat(ids || []).map(String));
-        const off = new Set(this.menuSections().filter(s => !want.has(s.id)).map(s => s.id));
-        if (off.size === this.off.size && [...off].every(id => this.off.has(id))) return;
-        this.off = off;
+        if (this.oneAtATime()) {
+            const next = this.menuSections().find(s => want.has(s.id))?.id;
+            if (!next || next === this.shownSections()[0]) return;
+            this.shown = next;
+        } else {
+            const off = new Set(this.menuSections().filter(s => !want.has(s.id)).map(s => s.id));
+            if (off.size === this.off.size && [...off].every(id => this.off.has(id))) return;
+            this.off = off;
+        }
+        this._syncContext();
         this._showMenu();
         this._runAll();
         this._renderAll();
@@ -131,10 +160,19 @@ export class Report {
         return () => this._sectionListeners.delete(fn);
     }
 
-    /** What a `when` matches the subject by: its kind and that kind's tab (SchmidtDSE/glen#627, SchmidtDSE/glen#648). */
+    /**
+     * What a `when` matches the subject by: its kind and that kind's tab
+     * (SchmidtDSE/glen#627, SchmidtDSE/glen#648), and in one-at-a-time mode
+     * the section on show (SchmidtDSE/glen#651).
+     */
     _subjectContext() {
         const kind = this.current?.kind ?? null;
-        return { kind, tab: kind == null ? null : this.tabOf(kind) };
+        return { kind, tab: kind == null ? null : this.tabOf(kind), ...this._sectionContext() };
+    }
+
+    /** `section`, the menu's section on show, only in one-at-a-time mode: elsewhere a `when` naming it always holds. */
+    _sectionContext() {
+        return this.oneAtATime() ? { section: this.shownSections()[0] ?? null } : {};
     }
 
     /**
@@ -144,7 +182,8 @@ export class Report {
      */
     _kindApplies(item) {
         const when = subjectWhen(item?.when);
-        return !when || matchesWhen(when, [], {}, this._subjectContext());
+        const kind = this.current?.kind ?? null;
+        return !when || matchesWhen(when, [], {}, { kind, tab: kind == null ? null : this.tabOf(kind) });
     }
 
     /**
@@ -161,12 +200,23 @@ export class Report {
     _showMenu() {
         const offered = this.subjectInTab() ? this.menuSections().filter(s => this._kindApplies(s)) : [];
         const ids = new Set(offered.map(s => s.id));
+        const one = this.oneAtATime();
+        // a kind with no tab of the one on show opens on its first
+        if (one && offered.length && !ids.has(this.shownSections()[0])) {
+            this.shown = offered[0].id;
+            this._syncContext();
+            for (const fn of this._sectionListeners) fn(this.shownSections(), { source: 'kind' });
+        }
+        const shown = new Set(this.shownSections());
         for (const [id, b] of this.menuButtons || []) {
-            b.setAttribute('aria-pressed', String(!this.off.has(id)));
+            if (one) {
+                b.setAttribute('aria-selected', String(shown.has(id)));
+                b.tabIndex = shown.has(id) ? 0 : -1;
+            } else b.setAttribute('aria-pressed', String(!this.off.has(id)));
             b.hidden = !ids.has(id);
         }
         if (this.menu) this.menu.hidden = !offered.length;
-        if (this.menuNote) this.menuNote.hidden = !offered.length || offered.some(s => !this.off.has(s.id));
+        if (this.menuNote) this.menuNote.hidden = one || !offered.length || offered.some(s => !this.off.has(s.id));
     }
 
     /** subscribe(fn) → unsubscribe; fn(row, { source }) when the subject changes. */
@@ -279,7 +329,7 @@ export class Report {
      */
     context() {
         const kind = this.current && this.subjectInTab() ? this.current.kind : null;
-        return { kind, tab: kind == null ? null : this.tabOf(kind) };
+        return { kind, tab: kind == null ? null : this.tabOf(kind), ...this._sectionContext() };
     }
 
     /** The rows of a kind's list, each with its kind; empty until it loads. */
@@ -649,6 +699,8 @@ export class Report {
         const clash = Object.keys(this.params?.tokens?.() || {}).filter(k => k in (this.spec.tokens || {}));
         if (clash.length) console.warn(`[report] The controls set ${clash.map(k => `{{${k}}}`).join(', ')}, which the config's tokens also define; the controls' values are used. Rename one.`);
         const subj = this.spec.subject;
+        // controls with `when: {section}` show for the section on show from the start
+        if (this.oneAtATime()) this._syncContext();
         if (!subj) {
             this._runAll();
             return;
@@ -1255,9 +1307,25 @@ export class Report {
         return Boolean(section.lazy ?? this.spec.report?.lazy);
     }
 
-    /** Whether a lazy section has not come into view yet, so its queries have not run. */
+    /**
+     * Whether a section's queries wait: a lazy section not yet in view, or in
+     * one-at-a-time mode a menu section not on show. Either runs once loaded
+     * for the agent or the saved report (loadSections).
+     */
     waiting(section) {
-        return Boolean(this._io) && this.isLazy(section) && !this._seen.has(section.id);
+        if (this._seen.has(section.id)) return false;
+        if (this.oneAtATime() && section.in_menu !== false && section.label && section.id !== this.shownSections()[0]) return true;
+        return Boolean(this._io) && this.isLazy(section);
+    }
+
+    /**
+     * Before the report is saved: in one-at-a-time mode every section is in
+     * the saved report, so those not yet run run now, and this resolves once
+     * they are in (or after a time). A lazy section not in view stays out.
+     */
+    async prepareExport(opts) {
+        if (!this.oneAtATime() || !this.current) return true;
+        return this.settled(opts);
     }
 
     /** Resolves once the lists a choice among these kinds needs are in. */
@@ -1309,7 +1377,11 @@ export class Report {
 
     /** A new subject: lazy sections wait again, and those in view run at once. */
     _rewatchSections() {
-        if (!this._io) return;
+        if (!this._io) {
+            // the sections loaded for the agent or the export were the last subject's
+            if (this.oneAtATime()) this._seen.clear();
+            return;
+        }
         this._seen.clear();
         for (const sec of this.spec.sections) {
             const g = this.isLazy(sec) && this.groups.get(sec.id)?.group;
@@ -1557,15 +1629,32 @@ export class Report {
             label.className = 'report-menu-label';
             label.id = 'report-menu-label';
             label.textContent = opts.label || 'Sections';
+            const one = this.oneAtATime();
+            if (one) wrap.classList.add('report-menu--tabs');
             const row = doc.createElement('div');
             row.className = 'report-menu-chips';
-            row.setAttribute('role', 'group');
+            row.setAttribute('role', one ? 'tablist' : 'group');
             row.setAttribute('aria-labelledby', label.id);
             this.menuButtons = new Map();
+            if (one) {
+                // arrow keys move between the tabs on offer
+                row.addEventListener('keydown', (e) => {
+                    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+                    if (!step) return;
+                    const bs = [...this.menuButtons.values()].filter(b => !b.hidden);
+                    const i = bs.indexOf(doc.activeElement);
+                    if (i < 0) return;
+                    const next = bs[(i + step + bs.length) % bs.length];
+                    e.preventDefault();
+                    next.focus();
+                    next.click();
+                });
+            }
             for (const sec of menu) {
                 const b = doc.createElement('button');
                 b.type = 'button';
                 b.dataset.section = sec.id;
+                if (one) b.setAttribute('role', 'tab');
                 if (sec.color) b.style.setProperty('--report-c', sec.color);
                 if (sec.blurb) b.title = sec.blurb;
                 const dot = doc.createElement('span');
@@ -1573,6 +1662,7 @@ export class Report {
                 dot.setAttribute('aria-hidden', 'true');
                 b.append(dot, doc.createTextNode(sec.label));
                 b.addEventListener('click', () => {
+                    if (this.oneAtATime()) return this.showSections([sec.id]);
                     const on = new Set(this.shownSections());
                     if (on.has(sec.id)) on.delete(sec.id);
                     else on.add(sec.id);
@@ -1735,7 +1825,8 @@ export class Report {
         const g = this.groups.get(section.id);
         if (!g) return;
         const s = this.spec.subject;
-        g.group.hidden = !this.applies(section);
+        // in one-at-a-time mode a menu section shows only while it is the one on show
+        g.group.hidden = !this.applies(section) || (this.oneAtATime() && section.in_menu !== false && Boolean(section.label) && section.id !== this.shownSections()[0]);
         if (g.group.hidden) return;
         for (const entry of g.cards) {
             const { fig, body, frame } = entry;

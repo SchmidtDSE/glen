@@ -106,7 +106,8 @@ export function paramTokenNames(p) {
  *
  * Besides the controls, a `when` may name the report's subject: `kind`, its
  * kind (SchmidtDSE/glen#627), and `tab`, the subject tab holding that kind
- * (SchmidtDSE/glen#648), each matched only where the caller knows it
+ * (SchmidtDSE/glen#648), and `section`, the report's section on show in
+ * one-at-a-time mode (SchmidtDSE/glen#651), each matched only where the caller knows it
  * (`context`). `not` holds a `when` of its own, and the item applies unless
  * that matches: `{ "tab": "region", "not": { "kind": "region" } }`. What the
  * caller cannot know is left out of a `not`, so it never excludes by a guess.
@@ -145,11 +146,12 @@ export function unmetWhen(when, params, values = {}, context = null) {
         if (matchesWhen({ [id]: want }, params, values, context)) continue;
         const wants = [].concat(want).map(String);
         if (SUBJECT_KEYS.includes(id) && !params.some(x => x.id === id)) {
+            if (id === 'section') return `the section on show is ${or(wants)}; it is ${context?.section ?? 'none'}`;
             const what = id === 'kind' ? "the subject's kind" : "the subject's tab";
             return `${what} is ${or(wants)}; it is ${context?.[id] ?? 'none, no subject is chosen'}`;
         }
         if (id === 'not' && !params.some(x => x.id === 'not')) {
-            const parts = Object.entries(want).map(([k, v]) => [SUBJECT_KEYS.includes(k) ? `the subject's ${k}` : `"${k}"`, or([].concat(v).map(String))]);
+            const parts = Object.entries(want).map(([k, v]) => [k === 'section' ? 'the section on show' : SUBJECT_KEYS.includes(k) ? `the subject's ${k}` : `"${k}"`, or([].concat(v).map(String))]);
             return parts.length === 1 ? `${parts[0][0]} is not ${parts[0][1]}` : `it is not so that ${parts.map(([k, v]) => `${k} is ${v}`).join(' and ')}`;
         }
         const p = params.find(x => x.id === id);
@@ -160,7 +162,7 @@ export function unmetWhen(when, params, values = {}, context = null) {
 }
 
 /** What a `when` may name about the report's subject, besides the controls. */
-export const SUBJECT_KEYS = ['kind', 'tab'];
+export const SUBJECT_KEYS = ['kind', 'tab', 'section'];
 
 /** A `not`'s keys the caller can decide, or null when it can decide none. */
 function knownWhen(when, params, context) {

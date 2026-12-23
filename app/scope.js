@@ -14,7 +14,7 @@
  *   it needs is unbound, directly or inside a token's value (the report
  *   leaves `{{CELLS}}` as written until a subject is chosen).
  * - subscribe(fn): fn() after anything a token or a `when` reads changes: a
- *   control, the subject, its kind or its tab. A part keeps the text it last
+ *   control, the subject, its kind, its tab or the report's section on show. A part keeps the text it last
  *   ran and runs again only when fill() now gives other text, so it needs no
  *   list of which token names changed.
  *
@@ -45,12 +45,12 @@ export class Scope {
         this._emit();
     }
 
-    /** The report; the scope hears of a new subject, kind or tab. */
+    /** The report; the scope hears of a new subject, kind, tab or section on show. */
     setReport(report) {
         if (report === this.report) return;
         this._offReport?.();
         this.report = report || null;
-        const offs = report ? [report.subscribe?.(() => this._emit()), report.onKind?.(() => this._emit()), report.onTab?.(() => this._emit())] : [];
+        const offs = report ? [report.subscribe?.(() => this._emit()), report.onKind?.(() => this._emit()), report.onTab?.(() => this._emit()), report.onSections?.(() => this._emit())] : [];
         this._offReport = () => offs.forEach(f => f?.());
         this._emit();
     }

@@ -2459,6 +2459,34 @@ body.theme-dark .app-header-logo--dark {
 .report-menu-chips button[aria-pressed="true"] .report-menu-dot { opacity: 1; }
 /* a section for another kind of subject has no chip (SchmidtDSE/glen#627) */
 .report-menu-chips button[hidden] { display: none; }
+/* One section at a time (SchmidtDSE/glen#651): underlined tabs inside
+   Explore, in one row that scrolls sideways when they don't fit. */
+.report-menu--tabs .report-menu-chips {
+    flex-wrap: nowrap;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-bottom: 1px solid var(--line-strong);
+}
+.report-menu--tabs .report-menu-chips::-webkit-scrollbar { display: none; }
+.report-menu--tabs .report-menu-chips button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 6px 10px 7px;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    margin-bottom: -1px;
+}
+.report-menu--tabs .report-menu-chips button:hover { background: none; color: var(--text); }
+.report-menu--tabs .report-menu-chips button[aria-selected="true"] {
+    color: var(--text);
+    font-weight: 600;
+    border-bottom-color: var(--report-c, var(--control-bg));
+}
+.report-menu--tabs .report-menu-chips button[aria-selected="true"] .report-menu-dot { opacity: 1; }
+.report-menu--tabs .report-menu-chips button:focus-visible { outline: 2px solid var(--control-bg); outline-offset: -2px; }
 .report-actions {
     display: flex;
     justify-content: flex-end;
