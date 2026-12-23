@@ -259,6 +259,9 @@ describe('mcp plugin setup', () => {
         expect(list.find(t => t.name === 'query').description).toBe(`query\n\n${SQL_TOKENS_NOTE}`);
         expect(fill('query', { sql_query: 'SELECT * FROM t WHERE y = {{YEAR}} -- {{NOT_FILLED}}' }))
             .toEqual({ sql_query: 'SELECT * FROM t WHERE y = 2020 -- {{NOT_FILLED}}' });
+        // An argument whose name ends in _sql, such as plan_projects' units_sql (SchmidtDSE/glen#697).
+        expect(fill('plan_projects', { units_sql: 'SELECT h8 FROM u WHERE y = {{YEAR}}', k: 2 }))
+            .toEqual({ units_sql: 'SELECT h8 FROM u WHERE y = 2020', k: 2 });
         const plain = { sql_query: 'SELECT 1' };
         expect(fill('query', plain)).toBe(plain);
         expect(() => fill('query', { sql_query: 'SELECT {{CELLS}}' })).toThrow(/Unbound token \{\{CELLS\}\} in sql_query; bound now: \{\{YEAR\}\}/);

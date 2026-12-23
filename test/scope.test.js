@@ -99,6 +99,16 @@ describe('the scope', () => {
         expect(takesSql({ inputSchema: { properties: { id: {} } } })).toBe(false);
     });
 
+    it('fills any argument named sql, sql_query or ending in _sql (SchmidtDSE/glen#697)', async () => {
+        const report = await makeReport(bus);
+        const scope = new Scope({ params: bus, report });
+        report.choose('f2', { kind: 'forest' });
+        expect(fillSqlArgs(scope, { units_sql: 'SELECT h8 FROM ({{UNITS}})', k: 2, name: '{{UNITS}}' }))
+            .toEqual({ units_sql: 'SELECT h8 FROM (SELECT * FROM units WHERE h8 IN (FOREST f2))', k: 2, name: '{{UNITS}}' });
+        expect(takesSql({ inputSchema: { properties: { units_sql: {}, k: {} } } })).toBe(true);
+        expect(takesSql({ inputSchema: { properties: { sqlish: {}, mysql: {} } } })).toBe(false);
+    });
+
     it('is made once per page, with the controls and report already there', () => {
         const ctx = { params: bus };
         const scope = scopeOf(ctx);
