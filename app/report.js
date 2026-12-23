@@ -1310,11 +1310,12 @@ export class Report {
     /**
      * Whether a section's queries wait: a lazy section not yet in view, or in
      * one-at-a-time mode a menu section not on show. Either runs once loaded
-     * for the agent or the saved report (loadSections).
+     * for the agent or the saved report (loadSections). The section on show
+     * in one-at-a-time mode never waits: choosing its tab asks for it.
      */
     waiting(section) {
         if (this._seen.has(section.id)) return false;
-        if (this.oneAtATime() && section.in_menu !== false && section.label && section.id !== this.shownSections()[0]) return true;
+        if (this.oneAtATime() && section.in_menu !== false && section.label) return section.id !== this.shownSections()[0];
         return Boolean(this._io) && this.isLazy(section);
     }
 

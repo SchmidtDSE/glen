@@ -181,3 +181,27 @@ describe('matching a section', () => {
         expect(unmetWhen({ not: { section: 'msa' } }, [], {}, { section: 'msa' })).toBe('the section on show is not msa');
     });
 });
+
+describe('a lazy report one at a time', () => {
+    beforeEach(() => { document.body.innerHTML = '<div id="pane"></div>'; });
+    it('runs the section on show whether or not it is in view, and leaves the overview lazy', async () => {
+        const spec = await load({ ...config, report: { ...config.report, lazy: true } });
+        const query = vi.fn(async (sql) => (sql === 'PLOTS' ? [{ id: 'p1', name: 'Plot one' }] : [{ n: 1, id: 'p1' }]));
+        // an observer that never reports anything in view
+        window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+        try {
+            const report = new Report({ spec, query, pane: document.getElementById('pane') });
+            await report.start();
+            report.choose('p1');
+            await settle();
+            const sent = query.mock.calls.map(c => c[0]);
+            expect(sent).toContain('EUDR CELLS p1');
+            expect(sent).not.toContain('OVERVIEW CELLS p1');
+            report.showSections(['carbon']);
+            await settle();
+            expect(query.mock.calls.map(c => c[0])).toContain('CARBON CELLS p1');
+        } finally {
+            delete window.IntersectionObserver;
+        }
+    });
+});
