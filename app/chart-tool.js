@@ -9,6 +9,7 @@
 
 import { validateChartSpec } from './chart-renderer.js';
 import { tokensIn, fillText } from './params.js';
+import { RunStep } from './run-step.js';
 
 const CHART_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 // Long enough to take two quick clicks (an area, then a module that hides
@@ -84,18 +85,21 @@ export class LiveCharts {
         this.fetchRows = fetchRows;
         this.scope = scope;
         this.debounceMs = debounceMs;
-        this.charts = new Map();   // id → { args, used, when, seq, timer, stale }
+        this.charts = new Map();   // id → { args, used, when }
+        this.step = new RunStep();   // id → the run behind the figure on screen (app/run-step.js)
         this._unsub = null;
         renderer.onRemove?.((id) => this.untrack(id));
     }
 
+    /**
+     * Follow a chart, drawn now at the current settings unless `stale`: then
+     * it runs when it is next shown.
+     */
     track(id, args, { when = null, stale = false } = {}) {
-        const prev = this.charts.get(id);
-        if (prev?.timer) clearTimeout(prev.timer);
-        const c = { args, used: new Set([...tokensIn(args.sql), ...labelTokens(args)]), when, seq: prev?.seq || 0, timer: null, stale };
-        // drawn now at these settings, unless it waits to run
-        if (!stale) c.last = this.textOf(c);
+        const c = { args, used: new Set([...tokensIn(args.sql), ...labelTokens(args)]), when };
         this.charts.set(id, c);
+        if (stale) this.step.forget(id);
+        else this.step.mark(id, this.textOf(c));
         this._subscribe();
         this._applyWhen(id);
     }
@@ -113,8 +117,7 @@ export class LiveCharts {
     }
 
     untrack(id) {
-        const c = this.charts.get(id);
-        if (c?.timer) clearTimeout(c.timer);
+        this.step.forget(id);
         this.charts.delete(id);
     }
 
@@ -135,35 +138,17 @@ export class LiveCharts {
         this._unsub = this.scope.subscribe(() => this._onChange());
     }
 
-    /** Settings changed: a chart whose SQL or labels now come out different runs again. */
+    /** Settings changed: a chart on show whose SQL or labels now come out different runs again. */
     _onChange() {
-        for (const [id, c] of this.charts) {
-            const text = this.textOf(c);
-            if (text !== null) c.stale = text !== c.last;
-            this._applyWhen(id);
-        }
+        for (const id of this.charts.keys()) this._applyWhen(id);
     }
 
     _applyWhen(id) {
-        const c = this.charts.get(id);
-        if (!c) return;
+        if (!this.charts.has(id)) return;
         const shown = this.applies(id);
         this.renderer.setHidden?.(id, !shown);
-        if (shown && c.stale) this._schedule(id);
-    }
-
-    _schedule(id) {
-        const c = this.charts.get(id);
-        if (!c) return;
-        c.stale = false;
-        if (c.timer) clearTimeout(c.timer);
-        this.renderer.setStatus?.(id, { loading: true });
-        c.timer = setTimeout(() => {
-            c.timer = null;
-            // hidden while it waited: run when it is next shown
-            if (!this.applies(id)) { c.stale = true; this.renderer.setStatus?.(id, {}); return; }
-            this.run(id);
-        }, this.debounceMs);
+        // once the settings settle, and only if it is still on show then
+        if (shown) this._run(id, { delay: this.debounceMs });
     }
 
     /**
@@ -195,42 +180,62 @@ export class LiveCharts {
     }
 
     /** Re-run a chart's SQL at the current settings and redraw it in place. */
-    async run(id) {
+    run(id) {
+        return this._run(id, { force: true });
+    }
+
+    async _run(id, { force = false, delay = 0 } = {}) {
         const c = this.charts.get(id);
         if (!c) return { success: false, error: `No chart ${id}.` };
-        const seq = ++c.seq;
+        const { changed, entry, done } = this.step.run(id, {
+            fill: () => this._fill(c, id),
+            text: () => this.textOf(c),
+            exec: (sql) => this._rows(c, id, sql),
+            force,
+            delay,
+            ready: () => {
+                if (this.applies(id)) return true;
+                this.renderer.setStatus?.(id, {});   // hidden while it waited: it runs when next shown
+                return false;
+            },
+        });
+        if (!changed) return { success: true, unchanged: true };
+        if (entry.sql === null) {
+            this.renderer.setStatus?.(id, { error: entry.error });
+            return { success: false, error: entry.error };
+        }
         this.renderer.setStatus?.(id, { loading: true });
-        const tokens = this.scope?.tokens() || {};
-        c.last = this.textOf(c);
-        if (!c.args.sql) {
-            // labels only: redraw the rows already drawn
-            const rows = this.renderer._charts?.get(id)?.rows || c.args.data || [];
-            await this.renderer.render(chartSpec(c.args, tokens), rows, { id });
-            this.renderer.setStatus?.(id, {});
-            return { success: true, points: rows.length };
-        }
-        let sql;
-        try {
-            sql = tokensIn(c.args.sql).size ? this.scope?.fill(c.args.sql, `chart ${id}`) ?? null : c.args.sql;
-            if (sql == null) throw new Error(this.scope ? this.scope.whyUnbound(c.args.sql, `chart ${id}`) : 'sql uses tokens, but this app has no controls or report to set them.');
-        } catch (err) {
-            this.renderer.setStatus?.(id, { error: err.message });
-            return { success: false, error: err.message };
-        }
-        const res = await this.fetchRows(sql, c.args);
-        if (this.charts.get(id) !== c || c.seq !== seq) return { success: true, superseded: true };   // removed, or a newer run started
-        if (!res.ok) {
+        const res = await done;
+        if (res.superseded) return { success: true, superseded: true };   // removed, hidden, or a newer run started
+        if (res.error !== null) {
             this.renderer.setStatus?.(id, { error: res.error });
             return { success: false, error: res.error };
         }
         try {
-            await this.renderer.render(chartSpec(c.args, tokens), res.rows, { id });
-            this.renderer.setStatus?.(id, { error: res.rows.length ? null : 'No rows at these settings.' });
+            await this.renderer.render(chartSpec(c.args, this.scope?.tokens() || {}), res.rows, { id });
+            this.renderer.setStatus?.(id, { error: c.args.sql && !res.rows.length ? 'No rows at these settings.' : null });
             return { success: true, points: res.rows.length };
         } catch (err) {
             this.renderer.setStatus?.(id, { error: `Could not redraw: ${err.message}` });
             return { success: false, error: `Could not redraw: ${err.message}` };
         }
+    }
+
+    /** A chart's SQL at the current settings: empty for a chart with only labels to fill. */
+    _fill(c, id) {
+        if (!c.args.sql) return '';
+        if (!tokensIn(c.args.sql).size) return c.args.sql;
+        const sql = this.scope?.fill(c.args.sql, `chart ${id}`) ?? null;
+        if (sql == null) throw new Error(this.scope ? this.scope.whyUnbound(c.args.sql, `chart ${id}`) : 'sql uses tokens, but this app has no controls or report to set them.');
+        return sql;
+    }
+
+    /** A chart's rows: its query's, or with no SQL the rows already drawn. */
+    async _rows(c, id, sql) {
+        if (!c.args.sql) return this.renderer._charts?.get(id)?.rows || c.args.data || [];
+        const res = await this.fetchRows(sql, c.args);
+        if (!res.ok) throw new Error(res.error);
+        return res.rows;
     }
 }
 
