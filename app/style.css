@@ -1390,7 +1390,7 @@ details.layer-group:not([open]) .layer-group-title::before {
    at the top of the layer panel, never over the map. */
 .param-controls,
 .chart-cards,
-.chart-dialog,
+.report-card-dialog,
 .layer-controls,
 .report-section,
 .report-subject-section,
@@ -1412,7 +1412,7 @@ details.layer-group:not([open]) .layer-group-title::before {
 .param-controls[hidden],
 .param[hidden],
 .chart-cards[hidden],
-.chart-card[hidden] {
+.report-card[hidden] {
     display: none;
 }
 
@@ -1623,7 +1623,9 @@ details.layer-group:not([open]) .layer-group-title::before {
 .rc-span .pr-fill { left: var(--from, 0%); width: calc(var(--to, 100%) - var(--from, 0%)); }
 .rc-span.lo-top .pr-track input[type="range"]:first-of-type { z-index: 1; }
 
-/* Chart cards, newest first */
+/* Chart cards, newest first. Each is the one card every figure has
+   (card-frame.js, SchmidtDSE/glen#669), styled with the report's cards below;
+   here only what the Charts section adds. */
 .chart-cards-list {
     display: flex;
     flex-direction: column;
@@ -1631,112 +1633,12 @@ details.layer-group:not([open]) .layer-group-title::before {
     margin-top: 6px;
 }
 
-.chart-card {
-    background: var(--card-bg);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 10px 12px;
-    min-width: 0;
-}
-
-.chart-card .card-head,
-.chart-dialog .card-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.chart-card h4,
-.chart-dialog h4 {
-    margin: 0;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text);
-}
-
-.chart-card-actions {
-    display: flex;
-    gap: 2px;
-    flex: none;
-}
-
-.chart-card-pop,
-.chart-card-fold,
-.chart-card-close {
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    font-size: 13px;
-    line-height: 1;
-    color: var(--text-3);
-    padding: 3px 5px;
-    border-radius: 4px;
-}
-
-.chart-card-pop:hover,
-.chart-card-fold:hover,
-.chart-card-close:hover {
-    background: var(--panel-hover);
-    color: var(--text);
-}
-
-.chart-card-fold { transition: transform 120ms; }
-.chart-card--folded .chart-card-fold { transform: rotate(-90deg); }
-.chart-card--folded > .sub,
-.chart-card--folded > .chart-card-body,
-.chart-card--folded > .chart-card-status {
-    display: none;
-}
-
-.chart .sub {
-    font-size: 12px;
-    color: var(--text-3);
-    margin: 1px 0 6px;
-}
-
-.chart-card-body {
-    margin-top: 6px;
-    min-width: 0;
-    transition: opacity 0.15s;
-}
-
-.chart svg { display: block; max-width: 100%; height: auto; overflow: visible; }
-.chart .chart-figure svg text { font-size: 11.5px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
-.chart .chart-figure svg .val { fill: var(--text); }
-.chart svg text.nodata { fill: var(--text-3); font-style: italic; }
+.chart-cards-list .report-card { margin: 0; }
+.report-card .chart-figure svg { overflow: visible; }
 /* Observable Plot's figures (line, scatter, histogram): its tooltip box takes
    the card's colour, so the panel's text, which Plot's axes use, reads on it.
    Plot's own rule is :where(), so this wins. */
 svg[class^="plot-"] { --plot-background: var(--card-bg, #fff); }
-.chart .legend-row { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--text-2); margin: 2px 0 4px; }
-.chart .legend-row span { display: inline-flex; align-items: center; gap: 5px; }
-.chart .legend-row i { width: 11px; height: 11px; border-radius: 2px; display: inline-block; }
-
-/* A chart re-running after a control moved keeps its figure, dimmed, until
-   the new rows arrive. */
-.chart-card--loading .chart-card-body { opacity: 0.45; }
-
-.chart-card-status {
-    margin-top: 4px;
-    font-size: 12px;
-    color: var(--text-3);
-}
-
-.chart-card-status:empty { display: none; }
-.chart-card-status--error { color: var(--danger-fg); }
-
-.chart-dialog {
-    width: min(1000px, 90vw);
-    max-height: 90vh;
-    padding: 14px 16px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--card-bg);
-}
-
-.chart-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
-.chart-dialog-body { margin-top: 10px; }
 
 /* ── Geocoder search box (maplibre-gl-geocoder) ──────────────────────────
    Frosted-glass surface to match the app's other map controls
@@ -2429,12 +2331,68 @@ body.theme-dark .app-header-logo--dark {
     border: 0;
     border-radius: 0;
 }
-.report-card-title {
+.report-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
     margin: 0 0 2px;
+}
+.report-card-head[hidden],
+.report-card-subtitle[hidden],
+.report-card-note[hidden],
+.report-card-actions > [hidden] { display: none; }
+.report-card-title {
     font-size: 13px;
     font-weight: 600;
     color: var(--text);
 }
+.report-card-actions {
+    display: flex;
+    gap: 2px;
+    flex: none;
+}
+.report-card-enlarge,
+.report-card-fold,
+.report-card-remove,
+.report-card-close {
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+    color: var(--text-3);
+    padding: 3px 5px;
+    border-radius: 4px;
+}
+.report-card-enlarge:hover,
+.report-card-fold:hover,
+.report-card-remove:hover,
+.report-card-close:hover {
+    background: var(--panel-hover);
+    color: var(--text);
+}
+.report-card-fold { transition: transform 120ms; }
+.report-card--folded .report-card-fold { transform: rotate(-90deg); }
+.report-card--folded > :not(.report-card-head) { display: none; }
+.report-card-body { min-width: 0; transition: opacity 0.15s; }
+/* A figure re-running keeps its place, dimmed, until the new rows arrive. */
+.report-card--loading > .report-card-body > :not(.report-card-empty) { opacity: 0.45; }
+.report-card-status {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--text-3);
+}
+.report-card-status:empty { display: none; }
+.report-card-status--error { color: var(--danger-fg); }
+.report-card-dialog {
+    width: min(1000px, 90vw);
+    max-height: 90vh;
+    margin: auto;
+    padding: 14px 16px;
+}
+.report-card-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.report-card-dialog-body { margin-top: 10px; }
 .report-card-subtitle { margin-bottom: 6px; }
 .report-card-note { margin-top: 6px; color: var(--text-3); }
 .report-card[aria-busy="true"] .report-card-empty::before {
@@ -2532,6 +2490,7 @@ body.theme-dark .app-header-logo--dark {
 .report-card svg text.nodata { fill: var(--text-3); font-style: italic; }
 .report-card .legend-row { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--text-2); margin-bottom: 4px; }
 .report-card .legend-row i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; border-radius: 2px; }
+.report-card .legend-row span { display: inline-flex; align-items: center; }
 .report-strip .report-strip-track { stroke: var(--grid); stroke-width: 1; }
 .report-strip .report-strip-peer { stroke: var(--text-3); stroke-opacity: 0.45; stroke-width: 1; }
 .report-strip .report-strip-me { fill: var(--report-c, var(--primary)); stroke: var(--card-bg); stroke-width: 2; }
