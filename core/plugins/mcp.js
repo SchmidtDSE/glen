@@ -81,7 +81,7 @@ import { scopeOf, offersTokens, fillSqlArgs, takesSql } from '../../app/scope.js
 // From the same glen-harness as core/main.js (core/harness.js).
 export const HARNESS_MCP_CLIENT = harnessUrl('src/mcp-client.js');
 /** What a server tool that takes SQL is told about tokens, once, in its description. */
-export const SQL_TOKENS_NOTE = 'The SQL may use the {{TOKEN}}s get_map_state lists under tokens; glen fills them in before the query runs.';
+export const SQL_TOKENS_NOTE = 'Its SQL arguments may use the {{TOKEN}}s get_map_state lists under tokens; glen fills them in before the call runs.';
 
 const HARNESS_POST_MESSAGE = new URL('post-message-transport.js', HARNESS_MCP_CLIENT).href;
 

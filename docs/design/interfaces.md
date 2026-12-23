@@ -117,8 +117,9 @@ The parts in bold are the seams that remain.
    (SchmidtDSE/glen#667), done: charts, layer filters, imagery and live hex
    layers read the page's scope, and rerun by the rule above.
 2. **The agent's SQL tools take the same tokens** (SchmidtDSE/glen#668), done:
-   a server tool's `sql` or `sql_query` is filled from the scope before it is
-   sent (glen-harness's `argsRewriter`), and `get_map_state` names the tokens
+   a server tool's `sql`, `sql_query` or any argument ending in `_sql` (such
+   as glen-mcp-opt's `units_sql`, SchmidtDSE/glen#697) is filled from the
+   scope before it is sent (glen-harness's `argsRewriter`), and `get_map_state` names the tokens
    bound now under `tokens`. What follows was the problem.
    Today `add_hex_tile_layer` expands the report's tokens, `render_chart` the
    controls' and `query` none. The agent can't say `{{CELLS}}` for the chosen

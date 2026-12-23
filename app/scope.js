@@ -119,21 +119,26 @@ export class Scope {
     }
 }
 
-/** The SQL arguments a server's tool may take, by the names glen-harness reads. */
-const SQL_ARGS = ['sql_query', 'sql'];
+/**
+ * Whether a tool argument is SQL: `sql`, `sql_query`, or a name ending in
+ * `_sql`, such as glen-mcp-opt's `units_sql` (SchmidtDSE/glen#697).
+ */
+export function isSqlArg(name) {
+    return name === 'sql' || name === 'sql_query' || (typeof name === 'string' && name.endsWith('_sql'));
+}
 
 /**
  * A tool call's arguments with the scope's tokens filled into its SQL
- * (SchmidtDSE/glen#668), so the agent's `query` and `register_hex_tiles` may
- * say `{{CELLS}}` as a chart or a live hex layer may. SQL with no token
- * passes unchanged. Throws, naming the tokens, while one it uses is unbound.
+ * (SchmidtDSE/glen#668), so the agent's `query`, `register_hex_tiles` and
+ * `plan_projects` may say `{{CELLS}}` as a chart or a live hex layer may.
+ * SQL with no token passes unchanged. Throws, naming the tokens, while one
+ * it uses is unbound.
  */
 export function fillSqlArgs(scope, args) {
     if (!args || typeof args !== 'object') return args;
     let out = args;
-    for (const key of SQL_ARGS) {
-        const sql = args[key];
-        if (typeof sql !== 'string' || !tokensIn(sql).size) continue;
+    for (const [key, sql] of Object.entries(args)) {
+        if (!isSqlArg(key) || typeof sql !== 'string' || !tokensIn(sql).size) continue;
         const filled = scope.fill(sql, key);
         if (filled == null) throw new Error(scope.whyUnbound(sql, key));
         out = { ...out, [key]: filled };
@@ -143,8 +148,7 @@ export function fillSqlArgs(scope, args) {
 
 /** Whether a tool's schema takes SQL. */
 export function takesSql(tool) {
-    const props = tool?.inputSchema?.properties || {};
-    return SQL_ARGS.some(k => k in props);
+    return Object.keys(tool?.inputSchema?.properties || {}).some(isSqlArg);
 }
 
 /** The page's scope, made on first use, with the controls and report already on ctx. */
