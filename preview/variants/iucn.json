@@ -199,7 +199,7 @@
     "default": "12520"
   },
   "report": {
-    "section_menu": true,
+    "section_menu": { "one_at_a_time": true },
     "lazy": true,
     "title": "{subject}"
   },

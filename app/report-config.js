@@ -58,23 +58,30 @@ export async function loadReport(config, { base, fetchText }) {
     }
     const references = await loadReferences(config.references, subject, base, fetchText);
     const report = config.report && typeof config.report === 'object' ? { ...config.report } : null;
+    const ids = sections.map(s => s.id);
     for (const sec of sections) {
-        checkWhen(sec.when, subject, `Section "${sec.id}"`);
+        checkWhen(sec.when, subject, `Section "${sec.id}"`, ids);
         sec.cards.forEach((c, i) => {
-            checkWhen(c.when, subject, `Card ${i + 1} in section "${sec.id}"`);
-            for (const [j, ser] of (Array.isArray(c.series) ? c.series : []).entries()) checkWhen(ser?.when, subject, `Series ${j + 1} of card ${i + 1} in section "${sec.id}"`);
+            checkWhen(c.when, subject, `Card ${i + 1} in section "${sec.id}"`, ids);
+            for (const [j, ser] of (Array.isArray(c.series) ? c.series : []).entries()) checkWhen(ser?.when, subject, `Series ${j + 1} of card ${i + 1} in section "${sec.id}"`, ids);
         });
     }
-    for (const r of references) checkWhen(r.when, subject, `Reference "${r.id}"`);
+    for (const r of references) checkWhen(r.when, subject, `Reference "${r.id}"`, ids);
     return { tokens, subject, sections, references, report };
 }
 
 /**
- * Check a `when`'s `tab` and `not` (SchmidtDSE/glen#648): a tab must be one
- * of the subject's tabs, and `not` a `when` of its own.
+ * Check a `when`'s `tab`, `section` and `not` (SchmidtDSE/glen#648,
+ * SchmidtDSE/glen#651): a tab must be one of the subject's tabs, a section
+ * one of the report's (when they are given), and `not` a `when` of its own.
  */
-export function checkWhen(when, subject, who) {
+export function checkWhen(when, subject, who, sectionIds = null) {
     if (!when || typeof when !== 'object') return;
+    if (when.section !== undefined && sectionIds) {
+        for (const id of [].concat(when.section).map(String)) {
+            if (!sectionIds.includes(id)) throw new Error(`${who} names the section "${id}" in its "when", which is not one of the report's sections (${sectionIds.map(x => `"${x}"`).join(', ')}).`);
+        }
+    }
     if (when.tab !== undefined) {
         const tabs = subject?.tabs;
         if (!tabs) throw new Error(`${who} names the tab ${JSON.stringify(when.tab)} in its "when", but the subject has no tabs.`);
@@ -84,7 +91,7 @@ export function checkWhen(when, subject, who) {
     }
     if (when.not !== undefined) {
         if (!when.not || typeof when.not !== 'object' || Array.isArray(when.not)) throw new Error(`${who} has a "not" in its "when" that is not an object of what to leave out.`);
-        checkWhen(when.not, subject, who);
+        checkWhen(when.not, subject, who, sectionIds);
     }
 }
 
