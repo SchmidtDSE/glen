@@ -470,7 +470,7 @@ describe('when', () => {
         const report = new Report({ spec, query, params, pane });
         await report.start();
         await vi.waitFor(() => expect(query.mock.calls.map(c => c[0]).sort()).toEqual(['A STATE', 'S']));
-        const shown = () => [...pane.querySelectorAll('.report-card:not([hidden]) .report-number-label, .report-card:not([hidden]) .report-card-title')].map(e => e.textContent);
+        const shown = () => [...pane.querySelectorAll('.report-card:not([hidden]) .report-number-label, .report-card:not([hidden]) .report-card-title:not([hidden])')].map(e => e.textContent);
         await vi.waitFor(() => expect(shown()).toEqual(['All land', 'Statewide']));
         expect(pane.querySelector('[data-group=statewide]').hidden).toBe(false);
         expect(pane.querySelector('[data-group=all] .report-card--bar').textContent).not.toMatch(/California/);

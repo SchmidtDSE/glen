@@ -14,6 +14,7 @@
 import { panelSection, unfoldSection, noteViewNews, SECTION } from './panel-sections.js';
 import { drawFigure, figureFromChart, validateChartSpec } from './figures.js';
 import { loadPlot, plotFigure, PLOT_TYPES } from './plot-figures.js';
+import { CardFrame, openEnlarged, ENLARGE_TYPES } from './card-frame.js';
 
 export { buildPlotOptions } from './plot-figures.js';
 export { validateChartSpec };
@@ -97,40 +98,19 @@ export class ChartRenderer {
 
         const d = this.doc;
         const list = this._ensureSection();
-        const card = d.createElement('article');
-        card.className = 'card chart chart-card';
+        // the card every figure has (card-frame.js, SchmidtDSE/glen#669)
+        const frame = new CardFrame(d, {
+            className: 'chart-card',
+            onEnlarge: () => this.enlarge(id),
+            onFold: (folded) => this.setFolded(id, folded),
+            onRemove: removable ? () => this.remove(id) : null,
+        });
+        const card = frame.el;
         card.dataset.chartId = id;
-
-        const head = d.createElement('div');
-        head.className = 'card-head';
-        const title = d.createElement('h4');
-        title.className = 'chart-card-title';
-        const actions = d.createElement('span');
-        actions.className = 'chart-card-actions';
-        const pop = button(d, 'chart-card-pop', 'Enlarge chart', '⤢');
-        pop.addEventListener('click', () => this.enlarge(id));
-        const fold = button(d, 'chart-card-fold', 'Fold chart', '▾');
-        fold.setAttribute('aria-expanded', 'true');
-        fold.addEventListener('click', () => this.setFolded(id, fold.getAttribute('aria-expanded') === 'true'));
-        actions.append(pop, fold);
-        if (removable) {
-            const close = button(d, 'chart-card-close', 'Remove chart', '✕');
-            close.addEventListener('click', () => this.remove(id));
-            actions.append(close);
-        }
-        head.append(title, actions);
-
-        const sub = d.createElement('div');
-        sub.className = 'sub';
-        const body = d.createElement('div');
-        body.className = 'chart-card-body';
-        const status = d.createElement('div');
-        status.className = 'chart-card-status';
-        status.setAttribute('role', 'status');
-        card.append(head, sub, body, status);
+        const body = frame.body;
         list.prepend(card);   // newest first
 
-        const entry = { card, title, sub, body, status, fold, spec, rows, observer: null, raf: 0, width: 0 };
+        const entry = { frame, card, body, spec, rows, observer: null, raf: 0, width: 0 };
         this._fillHead(entry);
         this._drawFigure(entry);
 
@@ -163,19 +143,19 @@ export class ChartRenderer {
     setFolded(id, folded) {
         const entry = this._panels.get(id);
         if (!entry) return;
-        entry.card.classList.toggle('chart-card--folded', !!folded);
-        entry.fold.setAttribute('aria-expanded', String(!folded));
-        entry.fold.setAttribute('aria-label', folded ? 'Open chart' : 'Fold chart');
-        entry.fold.title = folded ? 'Open chart' : 'Fold chart';
+        entry.frame.setFolded(folded);
         if (!folded) this._drawFigure(entry);
     }
 
     _fillHead(entry) {
-        const { spec } = entry;
-        entry.title.textContent = spec.title || `${cap(typeOf(spec))} chart`;
-        // A bar chart's value axis has no label of its own: name it under the title.
-        entry.sub.textContent = typeOf(spec) === 'bar' ? (spec.y_label || spec.value_label || '') : '';
-        entry.sub.hidden = !entry.sub.textContent;
+        const { spec, frame } = entry;
+        const type = typeOf(spec);
+        frame.setType(type);
+        frame.setText({
+            title: spec.title || `${cap(type)} chart`,
+            // A bar chart's value axis has no label of its own: name it under the title.
+            subtitle: type === 'bar' ? (spec.y_label || spec.value_label || '') : '',
+        });
     }
 
     /** (Re)draw an entry's figure at its card's current width. */
@@ -188,6 +168,7 @@ export class ChartRenderer {
         const width = Math.max(220, entry.body.clientWidth || 400);
         const figure = this._figure(entry.spec, entry.rows, { width, height: Math.round(Math.min(320, Math.max(200, width * 0.62))) });
         if (figure) entry.body.replaceChildren(figure);
+        entry.frame?.canEnlarge(ENLARGE_TYPES.has(typeOf(entry.spec)) && !!entry.rows.length);
     }
 
     /** A figure element for a spec and rows, or null on a draw error. */
@@ -209,27 +190,11 @@ export class ChartRenderer {
     /** Show one chart large, in a dialog over the page. */
     enlarge(id) {
         const chart = this._charts.get(id);
-        const d = this.doc;
-        if (!chart || !d) return;
-        const dialog = d.createElement('dialog');
-        dialog.className = 'chart-dialog';
-        const head = d.createElement('div');
-        head.className = 'card-head';
-        const title = d.createElement('h4');
-        title.textContent = chart.spec.title || `${cap(typeOf(chart.spec))} chart`;
-        const close = button(d, 'chart-card-close', 'Close', '✕');
-        close.addEventListener('click', () => dialog.close());
-        head.append(title, close);
-        const body = d.createElement('div');
-        body.className = 'chart chart-dialog-body';
-        dialog.append(head, body);
-        dialog.addEventListener('close', () => dialog.remove());
-        dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
-        d.body.appendChild(dialog);
-        dialog.showModal?.();
-        const width = Math.min(960, Math.max(320, (d.defaultView?.innerWidth || 1000) * 0.8 - 40));
-        const figure = this._figure(chart.spec, chart.rows, { width, height: Math.round(width * 0.55) });
-        if (figure) body.replaceChildren(figure);
+        if (!chart || !this.doc) return;
+        openEnlarged(this.doc, {
+            title: chart.spec.title || `${cap(typeOf(chart.spec))} chart`,
+            draw: (size) => this._figure(chart.spec, chart.rows, size),
+        });
     }
 
     /**
@@ -277,15 +242,9 @@ export class ChartRenderer {
     setStatus(id, { loading = false, error = null } = {}) {
         const entry = this._panels.get(id);
         if (!entry) return;
-        entry.card.classList.toggle('chart-card--loading', !!loading);
-        entry.card.setAttribute('aria-busy', loading ? 'true' : 'false');
-        // a chart with no rows yet is loading for the first time, not updating
-        const first = !entry.rows.length;
-        entry.status.textContent = loading ? (first ? 'Loading…' : 'Updating…') : (error || '');
-        entry.status.classList.toggle('chart-card-status--error', !loading && !!error);
-        // a chart that never drew shows its error, or that it is loading, alone,
-        // not an empty chart's "No rows to chart."
-        if ((error || loading) && first) entry.body.replaceChildren();
+        // a chart with no rows yet is loading for the first time, not updating;
+        // one that never drew shows its error, or that it is loading, alone
+        entry.frame.setStatus({ loading, error, first: !entry.rows.length });
     }
 
     /** Hide or show a chart's card, as a chart's `when` does. */
@@ -340,16 +299,6 @@ export class ChartRenderer {
         if (!this._section) return;
         this._section.hidden = ![...this._panels.values()].some(e => !e.card.hidden);
     }
-}
-
-function button(d, className, label, text) {
-    const b = d.createElement('button');
-    b.type = 'button';
-    b.className = className;
-    b.title = label;
-    b.setAttribute('aria-label', label);
-    b.textContent = text;
-    return b;
 }
 
 function cap(s) {

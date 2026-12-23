@@ -230,7 +230,7 @@ function sectionFigure(report, section) {
     copy.querySelectorAll(':scope > .report-group-title, :scope > .report-blurb, :scope > .report-method').forEach(el => el.remove());
     // the card's own busy state and anything interactive stay on the page
     copy.querySelectorAll('[aria-busy]').forEach(el => el.removeAttribute('aria-busy'));
-    copy.querySelectorAll('button, input, select').forEach(el => el.remove());
+    copy.querySelectorAll('button, input, select, .report-card-actions, .report-card-status').forEach(el => el.remove());
     // cards that do not apply now
     copy.querySelectorAll('[hidden]').forEach(el => el.remove());
     // the section's colour, which the page sets on the group left behind

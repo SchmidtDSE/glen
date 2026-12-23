@@ -30,6 +30,7 @@ import { resolveTokens, tokensUsed, subjectTokens, findSubject, searchText, look
 import { shapeAoi, storedAoi, isShapeGeometry, featureColumns, filterFeatures, filterText, filterExpression, groupedAoi, compactGroups, compactAoi, geometryBounds } from './shape-area.js';
 import { pickRow } from './report-cards.js';
 import { drawFigure, figureReady } from './figures.js';
+import { CardFrame, openEnlarged, ENLARGE_TYPES } from './card-frame.js';
 import { escapeHtml, fmt } from './chart-format.js';
 
 const RESIZE_MS = 150;
@@ -505,7 +506,7 @@ export class Report {
     }
 
     /** Draw a card of a type an app added. */
-    _renderCustom(section, card, fig, body, def) {
+    _renderCustom(section, card, fig, body, def, frame) {
         const helpers = {
             subject: this.current,
             references: this._customRefs(),
@@ -514,25 +515,25 @@ export class Report {
             escapeHtml,
         };
         const draw = (data) => {
-            fig.setAttribute('aria-busy', 'false');
+            frame.setBusy(false);
             try {
                 body.replaceChildren();
                 def.render(body, card, data, helpers);
             } catch (err) {
-                body.innerHTML = `<p class="report-card-empty">${escapeHtml(`This did not draw: ${err.message}`)}</p>`;
+                frame.message(`This did not draw: ${err.message}`);
             }
         };
         const q = card.query ? section.queries[card.query] : null;
         if (!def.load) {
             if (!q) return draw([]);
             const data = this._cardData(section, q);
-            fig.setAttribute('aria-busy', String(data.state === 'loading'));
+            frame.setBusy(data.state === 'loading');
             if (data.state === 'ready') return draw(data.rows);
-            body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(data, this.spec.subject))}</p>`;
+            frame.message(cardMessage(data, this.spec.subject));
             return;
         }
         if (!this.current || this.waiting(section)) {
-            body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage({ state: this.current ? 'waiting' : 'none' }, this.spec.subject))}</p>`;
+            frame.message(cardMessage({ state: this.current ? 'waiting' : 'none' }, this.spec.subject));
             return;
         }
         // an upload broken down another way keeps its id, so its breakdown is part of the key
@@ -547,8 +548,8 @@ export class Report {
                 .then(() => { if (this._custom.get(fig) === st) { this._renderSection(section); this._resultsChanged(); } });
         }
         if (st.state === 'ready') return draw(st.data);
-        fig.setAttribute('aria-busy', String(st.state === 'loading'));
-        body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(st, this.spec.subject))}</p>`;
+        frame.setBusy(st.state === 'loading');
+        frame.message(cardMessage(st, this.spec.subject));
     }
 
     // ── References ─────────────────────────────────────────────────────
@@ -1636,29 +1637,18 @@ export class Report {
             }
             let numbers = null;
             const cards = sec.cards.map(card => {
-                const fig = doc.createElement('figure');
-                fig.className = `report-card report-card--${card.type}`;
-                if (card.title) {
-                    const t = doc.createElement('figcaption');
-                    t.className = 'report-card-title';
-                    t.textContent = card.title;
-                    fig.appendChild(t);
-                }
-                if (card.subtitle) {
-                    const st = doc.createElement('p');
-                    st.className = 'report-card-subtitle';
-                    st.textContent = card.subtitle;
-                    fig.appendChild(st);
-                }
-                const b = doc.createElement('div');
-                b.className = 'report-card-body';
-                fig.appendChild(b);
-                if (card.note) {
-                    const n = doc.createElement('p');
-                    n.className = 'report-card-note';
-                    n.textContent = card.note;
-                    fig.appendChild(n);
-                }
+                // the card every figure has (card-frame.js, SchmidtDSE/glen#669);
+                // a chart can be enlarged once it has drawn
+                const entry = { card };
+                const frame = new CardFrame(doc, {
+                    type: card.type,
+                    title: card.title,
+                    subtitle: card.subtitle,
+                    note: card.note,
+                    onEnlarge: ENLARGE_TYPES.has(card.type) ? () => this._enlarge(entry) : null,
+                });
+                frame.canEnlarge(false);
+                const fig = frame.el;
                 if (card.type === 'number') {
                     if (!numbers) {
                         numbers = doc.createElement('div');
@@ -1670,7 +1660,7 @@ export class Report {
                     numbers = null;
                     group.appendChild(fig);
                 }
-                return { card, fig, body: b };
+                return Object.assign(entry, { frame, fig, body: frame.body });
             });
             if (sec.method) {
                 const d = doc.createElement('details');
@@ -1767,41 +1757,40 @@ export class Report {
         const s = this.spec.subject;
         g.group.hidden = !this.applies(section);
         if (g.group.hidden) return;
-        for (let { card, fig, body } of g.cards) {
+        for (const entry of g.cards) {
+            const { fig, body, frame } = entry;
+            let { card } = entry;
             fig.hidden = !this.applies(card);
             if (fig.hidden) continue;
             // {group}: the column an uploaded area is broken down by
             if (/\{group\}/.test(`${card.title || ''}${card.subtitle || ''}`)) {
                 const by = this.current?.group_by || '';
-                const t = fig.querySelector('.report-card-title'), st = fig.querySelector('.report-card-subtitle');
-                if (t && card.title) t.textContent = card.title.replaceAll('{group}', by);
-                if (st && card.subtitle) st.textContent = card.subtitle.replaceAll('{group}', by);
+                frame.setText({ title: card.title?.replaceAll('{group}', by), subtitle: card.subtitle?.replaceAll('{group}', by) });
             }
             if (card.series) card = { ...card, series: card.series.filter(x => this.applies(x)) };
+            entry.drawn = null;
             const def = this.ext.cards.get(card.type);
             if (def) {
-                this._renderCustom(section, card, fig, body, def);
+                this._renderCustom(section, card, fig, body, def, frame);
                 continue;
             }
             const q = card.query ? section.queries[card.query] : null;
             if (!q) {
-                fig.setAttribute('aria-busy', 'false');
+                frame.setBusy(false);
                 drawFigure(body, card, { rows: [] });
                 continue;
             }
             const data = this._cardData(section, q);
-            fig.setAttribute('aria-busy', String(data.state === 'loading'));
+            frame.setBusy(data.state === 'loading');
             // a Plot type (line, scatter, histogram) draws once Plot has loaded (SchmidtDSE/glen#669)
             const ready = data.state === 'ready' && figureReady(card.type);
             if (ready && ready !== true) {
-                body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage({ state: 'loading' }, s))}</p>`;
-                ready.then(() => this._renderSection(section), (err) => {
-                    body.innerHTML = `<p class="report-card-empty">${escapeHtml(`This did not draw: ${err.message}`)}</p>`;
-                });
+                frame.message(cardMessage({ state: 'loading' }, s));
+                ready.then(() => this._renderSection(section), (err) => frame.message(`This did not draw: ${err.message}`));
                 continue;
             }
             if (data.state === 'ready') {
-                drawFigure(body, card, {
+                const drawData = {
                     rows: data.rows,
                     all: data.all,
                     idField: q.id,
@@ -1809,11 +1798,29 @@ export class Report {
                     plural: s?.plural,
                     references: this._refData(section, q, card, data.rows),
                     ...(data.outsider && { outsider: true, notComparable: data.notComparable }),
-                });
+                };
+                drawFigure(body, card, drawData);
+                entry.drawn = { card, data: drawData };
+                frame.canEnlarge(data.rows.length > 0);
             } else {
-                body.innerHTML = `<p class="report-card-empty">${escapeHtml(cardMessage(data, s))}</p>`;
+                frame.message(cardMessage(data, s));
             }
         }
+    }
+
+    /** A card's figure large, drawn again at the dialog's size from what it last drew. */
+    _enlarge(entry) {
+        const { drawn, frame } = entry;
+        if (!drawn) return;
+        openEnlarged(this.doc, {
+            title: frame.titleEl.textContent || frame.subtitleEl.textContent,
+            draw: (size) => {
+                const box = this.doc.createElement('div');
+                box.className = 'chart-figure';
+                drawFigure(box, drawn.card, drawn.data, size);
+                return box;
+            },
+        });
     }
 }
 

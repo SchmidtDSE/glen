@@ -32,7 +32,7 @@ describe('ChartRenderer in place (#426)', () => {
         await r.render({ chart_type: 'bar', x: 'a', y: 'b', title: 'One' }, [{ a: 1, b: 2 }], { id: 'c1' });
         await r.render({ chart_type: 'bar', x: 'a', y: 'b', title: 'Two' }, [{ a: 1, b: 3 }], { id: 'c1' });
         expect(document.querySelectorAll('.chart-card')).toHaveLength(1);
-        expect(document.querySelector('.chart-card-title').textContent).toBe('Two');
+        expect(document.querySelector('.report-card-title').textContent).toBe('Two');
         expect(r.describe()).toEqual([{ chart_id: 'c1', title: 'Two', chart_type: 'bar', rows: 1 }]);
         const { id } = await r.render({ chart_type: 'bar', x: 'a', y: 'b' }, [{ a: 1, b: 3 }]);
         expect(id).not.toBe('c1');
@@ -48,7 +48,7 @@ describe('ChartRenderer in place (#426)', () => {
         await r.render({ chart_type: 'bar', x: 'a', y: 'b', title: 'Two' }, [{ a: 'x', b: 2 }], { id: 'c2' });
         const kids = [...menu.children].map(e => e.dataset.section);
         expect(kids).toEqual(['settings', 'charts', 'layers']);
-        expect([...document.querySelectorAll('.chart-card-title')].map(t => t.textContent)).toEqual(['Two', 'One']);
+        expect([...document.querySelectorAll('.report-card-title')].map(t => t.textContent)).toEqual(['Two', 'One']);
         r.remove('c1');
         r.remove('c2');
         expect(document.querySelector('.chart-cards').hidden).toBe(true);
@@ -59,9 +59,9 @@ describe('ChartRenderer in place (#426)', () => {
         const r = new ChartRenderer();
         const rows = [{ c: 'Zebra', v: 1 }, { c: 'Apple', v: 3 }];
         await r.render({ chart_type: 'bar', x: 'c', y: 'v', y_label: 'Count' }, rows, { id: 'b' });
-        const labels = [...document.querySelectorAll('.chart-card-body svg text[text-anchor="end"]')].map(t => t.textContent);
+        const labels = [...document.querySelectorAll('.report-card-body svg text[text-anchor="end"]')].map(t => t.textContent);
         expect(labels).toEqual(['Zebra', 'Apple']);
-        expect(document.querySelector('.chart-card .sub').textContent).toBe('Count');
+        expect(document.querySelector('.chart-card .report-card-subtitle').textContent).toBe('Count');
         expect(r.exportFigure('b')).toMatch(/^<svg[^>]*width="780"/);
     });
 
@@ -70,11 +70,11 @@ describe('ChartRenderer in place (#426)', () => {
         await r.render({ chart_type: 'bar', x: 'a', y: 'b' }, [{ a: 1, b: 2 }], { id: 'c1' });
         const panel = document.querySelector('.chart-card');
         r.setStatus('c1', { loading: true });
-        expect(panel.classList.contains('chart-card--loading')).toBe(true);
+        expect(panel.classList.contains('report-card--loading')).toBe(true);
         expect(panel.getAttribute('aria-busy')).toBe('true');
         r.setStatus('c1', { error: 'boom' });
-        expect(panel.classList.contains('chart-card--loading')).toBe(false);
-        expect(panel.querySelector('.chart-card-status').textContent).toBe('boom');
+        expect(panel.classList.contains('report-card--loading')).toBe(false);
+        expect(panel.querySelector('.report-card-status').textContent).toBe('boom');
         r.setHidden('c1', true);
         expect(panel.hidden).toBe(true);
         expect(r.describe()[0].hidden).toBe(true);
@@ -85,13 +85,13 @@ describe('ChartRenderer in place (#426)', () => {
         await r.render({ chart_type: 'bar', x: 'a', y: 'b' }, [], { id: 'c1' });
         const panel = document.querySelector('.chart-card');
         r.setStatus('c1', { loading: true });
-        expect(panel.querySelector('.chart-card-status').textContent).toBe('Loading…');
+        expect(panel.querySelector('.report-card-status').textContent).toBe('Loading…');
         expect(panel.textContent).not.toMatch(/No rows to chart/);
         r._drawFigure(r._panels.get('c1'));   // its tab opened: a redraw for the new width
         expect(panel.textContent).not.toMatch(/No rows to chart/);
         await r.render({ chart_type: 'bar', x: 'a', y: 'b' }, [{ a: 1, b: 2 }], { id: 'c1' });
         r.setStatus('c1', { loading: true });
-        expect(panel.querySelector('.chart-card-status').textContent).toBe('Updating…');
+        expect(panel.querySelector('.report-card-status').textContent).toBe('Updating…');
     });
 
     it('tells listeners when a panel closes', async () => {
@@ -99,7 +99,7 @@ describe('ChartRenderer in place (#426)', () => {
         const seen = vi.fn();
         r.onRemove(seen);
         await r.render({ chart_type: 'bar', x: 'a', y: 'b' }, [{ a: 1, b: 2 }], { id: 'c1' });
-        document.querySelector('.chart-card-close').click();
+        document.querySelector('.report-card-remove').click();
         expect(seen).toHaveBeenCalledWith('c1');
         expect(r.has('c1')).toBe(false);
     });
@@ -108,20 +108,20 @@ describe('ChartRenderer in place (#426)', () => {
         const r = new ChartRenderer();
         await r.render({ chart_type: 'bar', x: 'a', y: 'b' }, [{ a: 1, b: 2 }], { id: 'c1' });
         const card = document.querySelector('.chart-card');
-        const fold = card.querySelector('.chart-card-fold');
+        const fold = card.querySelector('.report-card-fold');
         fold.click();
-        expect(card.classList.contains('chart-card--folded')).toBe(true);
+        expect(card.classList.contains('report-card--folded')).toBe(true);
         expect(fold.getAttribute('aria-expanded')).toBe('false');
         fold.click();
-        expect(card.classList.contains('chart-card--folded')).toBe(false);
+        expect(card.classList.contains('report-card--folded')).toBe(false);
         expect(r.has('c1')).toBe(true);
     });
 
     it('gives a card no remove button when asked, so a configured chart cannot be lost', async () => {
         const r = new ChartRenderer();
         await r.render({ chart_type: 'bar', x: 'a', y: 'b' }, [{ a: 1, b: 2 }], { id: 'c1', removable: false });
-        expect(document.querySelector('.chart-card-close')).toBe(null);
-        expect(document.querySelector('.chart-card-fold')).not.toBe(null);
+        expect(document.querySelector('.report-card-remove')).toBe(null);
+        expect(document.querySelector('.report-card-fold')).not.toBe(null);
     });
 });
 
@@ -167,12 +167,12 @@ describe('render_chart with controls (#426)', () => {
         await tool.execute({ chart_type: 'line', x: 'y', y: 'v', sql, chart_id: 'loss' });
         bus.set('years', [2001, 2010]);
         bus.set('land', 'soy');
-        expect(document.querySelector('.chart-card').classList.contains('chart-card--loading')).toBe(true);
+        expect(document.querySelector('.chart-card').classList.contains('report-card--loading')).toBe(true);
         await vi.advanceTimersByTimeAsync(60);
         expect(query).toHaveBeenCalledTimes(2);
         expect(ranSql(query, 1)).toBe("SELECT y, v FROM 'b.parquet' WHERE y BETWEEN 2001 AND 2010");
         expect(document.querySelectorAll('.chart-card')).toHaveLength(1);
-        expect(document.querySelector('.chart-card').classList.contains('chart-card--loading')).toBe(false);
+        expect(document.querySelector('.chart-card').classList.contains('report-card--loading')).toBe(false);
     });
 
     it('does not re-run for a control its SQL does not use', async () => {
@@ -200,7 +200,7 @@ describe('render_chart with controls (#426)', () => {
         query.mockRejectedValueOnce(new Error('timeout'));
         bus.set('land', 'soy');
         await vi.advanceTimersByTimeAsync(60);
-        expect(document.querySelector('.chart-card-status').textContent).toMatch(/timeout/);
+        expect(document.querySelector('.report-card-status').textContent).toMatch(/timeout/);
         expect(renderer.has('loss')).toBe(true);
     });
 
@@ -244,12 +244,12 @@ describe('render_chart with controls (#426)', () => {
         const res = await tool.drawConfigured({ chart_type: 'line', x: 'y', y: 'v', sql, chart_id: 'loss' });
         expect(res.success).toBe(false);
         expect(renderer.has('loss')).toBe(true);
-        expect(document.querySelector('.chart-card-close')).toBe(null);
-        expect(document.querySelector('.chart-card-status').textContent).toMatch(/401/);
+        expect(document.querySelector('.report-card-remove')).toBe(null);
+        expect(document.querySelector('.report-card-status').textContent).toMatch(/401/);
         bus.set('land', 'soy');
         await vi.advanceTimersByTimeAsync(60);
         expect(renderer._charts.get('loss').rows).toHaveLength(2);
-        expect(document.querySelector('.chart-card-status').textContent).toBe('');
+        expect(document.querySelector('.report-card-status').textContent).toBe('');
     });
 
     it('does not run a configured chart its `when` hides until it is shown', async () => {
@@ -289,10 +289,10 @@ describe('labels with tokens', () => {
         const tool = createRenderChartTool(renderer, query, { scope: new Scope({ params: bus }), debounceMs: 10 });
         const res = JSON.parse(await tool.execute({ chart_type: 'bar', x: 'y', y: 'v', data: [{ y: 1, v: 2 }], title: 'Loss ({{UNIT_LABEL}}) {{OTHER}}', chart_id: 'c' }));
         expect(res.live).toBe(true);
-        expect(document.querySelector('.chart-card-title').textContent).toBe('Loss (km²) {{OTHER}}');
+        expect(document.querySelector('.report-card-title').textContent).toBe('Loss (km²) {{OTHER}}');
         bus.set('unit', 'ha');
         await vi.advanceTimersByTimeAsync(20);
-        expect(document.querySelector('.chart-card-title').textContent).toBe('Loss (ha) {{OTHER}}');
+        expect(document.querySelector('.report-card-title').textContent).toBe('Loss (ha) {{OTHER}}');
         expect(query).not.toHaveBeenCalled();
         vi.useRealTimers();
         delete globalThis.Plot;
@@ -317,7 +317,7 @@ describe('the configured charts (#508)', () => {
         await vi.waitFor(() => expect(renderer._charts.get('second')?.rows).toHaveLength(1));
         const ids = [...document.querySelectorAll('.chart-card')].map(c => c.dataset.chartId);
         expect(ids).toEqual(['first', 'second', 'third']);
-        expect(document.querySelector('[data-chart-id="first"]').classList.contains('chart-card--loading')).toBe(true);
+        expect(document.querySelector('[data-chart-id="first"]').classList.contains('report-card--loading')).toBe(true);
         expect(document.querySelector('[data-chart-id="third"]').hidden).toBe(true);
         // the trailing `;` is gone before the query is wrapped
         expect(query.mock.calls.map(c => c[0]).find(q => q.includes('2 AS v'))).toMatch(/2 AS v\n\) _chart_rows$/);
@@ -362,7 +362,7 @@ describe('a chart hidden while its re-run waits (#508)', () => {
         bus.set('module', 'attribution');
         await vi.advanceTimersByTimeAsync(200);
         expect(query).toHaveBeenCalledTimes(1);
-        expect(document.querySelector('[data-chart-id="loss"]').classList.contains('chart-card--loading')).toBe(false);
+        expect(document.querySelector('[data-chart-id="loss"]').classList.contains('report-card--loading')).toBe(false);
         bus.set('module', 'loss');
         await vi.advanceTimersByTimeAsync(200);
         expect(query).toHaveBeenCalledTimes(2);

@@ -102,8 +102,8 @@ describe('render_chart\'s number and table (SchmidtDSE/glen#669)', () => {
         const n = JSON.parse(await tool.execute({ chart_type: 'number', title: 'Protected', data: [{ share: 0.31 }], y: 'share', format: 'pct' }));
         expect(n).toMatchObject({ success: true, chart_type: 'number' });
         const card = document.querySelector(`[data-chart-id="${n.chart_id}"]`);
-        expect(card.querySelector('.chart-card-title').textContent).toBe('Protected');
-        expect(card.querySelector('.chart-card-body').textContent).toMatch(/31/);
+        expect(card.querySelector('.report-card-title').textContent).toBe('Protected');
+        expect(card.querySelector('.report-card-body').textContent).toMatch(/31/);
         const t = JSON.parse(await tool.execute({ chart_type: 'table', data: [{ name: 'Tahoe', acres: 10 }, { name: 'Sierra', acres: 20 }] }));
         const table = document.querySelector(`[data-chart-id="${t.chart_id}"] table.report-table`);
         expect([...table.querySelectorAll('th')].map(th => th.textContent.trim())).toEqual(['name', 'acres']);
