@@ -31,6 +31,7 @@ import { shapeAoi, storedAoi, isShapeGeometry, featureColumns, filterFeatures, f
 import { pickRow } from './report-cards.js';
 import { drawFigure, figureReady } from './figures.js';
 import { CardFrame, openEnlarged, ENLARGE_TYPES } from './card-frame.js';
+import { RunStep } from './run-step.js';
 import { escapeHtml, fmt } from './chart-format.js';
 
 const RESIZE_MS = 150;
@@ -72,8 +73,8 @@ export class Report {
         this._tabSubjects = new Map();   // tab id → the last subject chosen in it
         this._tabKinds = new Map();      // tab id → the kind it was left on, or was given while hidden
         this._tabListeners = new Set();
-        this.results = new Map();
-        this.refResults = new Map();   // `${ref}|${section}/${query}` → a subject reference's rows
+        this.results = new RunStep();   // `${section}/${query}` → its rows (app/run-step.js)
+        this.refResults = new RunStep();   // `${ref}|${section}/${query}` → a subject reference's rows
         this._listeners = new Set();
         this._kindListeners = new Set();
         this._resultListeners = new Set();
@@ -601,19 +602,10 @@ export class Report {
         for (const c of readers) if (this.applies(c)) for (const { ref } of this.cardRefs(c)) if (ref.kind === 'subject') refs.add(ref);
         for (const ref of refs) {
             const key = `${ref.id}|${section.id}/${q.name}`;
-            let sql;
-            try {
-                sql = expand(q.sql, this.tokens(this._refRow(ref)), `query "${q.name}" for reference "${ref.id}"`);
-            } catch (err) {
-                this.refResults.set(key, { sql: null, rows: null, error: err.message });
-                continue;
-            }
-            const prev = this.refResults.get(key);
-            if (prev && prev.sql === sql) continue;
-            const entry = { sql, rows: null, error: null };
-            this.refResults.set(key, entry);
-            this._sql(sql).then(rows => { entry.rows = rows; }, err => { entry.error = err.message; }).then(() => {
-                if (this.refResults.get(key) === entry) this._renderSection(section);
+            this.refResults.run(key, {
+                fill: () => expand(q.sql, this.tokens(this._refRow(ref)), `query "${q.name}" for reference "${ref.id}"`),
+                exec: (sql) => this._sql(sql),
+                onDone: () => this._renderSection(section),
             });
         }
     }
@@ -1352,40 +1344,28 @@ export class Report {
         // an outside subject's own rows (a peers query's subject_rows) run only
         // while such a subject is chosen: a peer's rows are in the peers query
         if (Object.values(section.queries).some(p => p.subject_rows === q.name) && !(this.current && this.peerId() === null)) {
-            this.results.delete(key);
+            this.results.forget(key);
             return;
         }
         // the Table tab ranks with a peers query whether or not its section is in view
         if (this.waiting(section) && !q.peers) {
-            this.results.delete(key);
+            this.results.forget(key);
             return;
         }
         this._runRefs(section, q, readers);
         if (this.needsSubject(q) && !this.current) {
-            this.results.delete(key);
+            this.results.forget(key);
             return;
         }
-        let sql;
-        try {
-            sql = expand(q.sql, this.tokens(), `query "${q.name}" of section "${section.id}"`);
-        } catch (err) {
-            this.results.set(key, { sql: null, rows: null, error: err.message });
-            this._renderSection(section);
-            return;
-        }
-        const prev = this.results.get(key);
-        if (prev && prev.sql === sql) return;
-        const entry = { sql, rows: null, error: null };
-        this.results.set(key, entry);
-        this._sql(sql).then(
-            rows => { entry.rows = rows; },
-            err => { entry.error = err.message; },
-        ).then(() => {
-            if (this.results.get(key) !== entry) return;
-            this._renderSection(section);
-            this._resultsChanged();
+        const { changed } = this.results.run(key, {
+            fill: () => expand(q.sql, this.tokens(), `query "${q.name}" of section "${section.id}"`),
+            exec: (sql) => this._sql(sql),
+            onDone: () => {
+                this._renderSection(section);
+                this._resultsChanged();
+            },
         });
-        this._renderSection(section);
+        if (changed) this._renderSection(section);
     }
 
     _onTokens(changed) {

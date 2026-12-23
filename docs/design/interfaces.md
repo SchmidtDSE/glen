@@ -40,8 +40,11 @@ every change a token or a `when` reads: a control, the subject, its kind, its
 tab.
 
 **The rule for rerunning:** expand the template again and rerun when the
-result differs (`Report._run`, live hex layers, charts). Checking which token
-names changed misses a token nested inside a config token.
+result differs. Checking which token names changed misses a token nested
+inside a config token. The report's queries and the charts do this through
+one run step (`app/run-step.js`, SchmidtDSE/glen#669), which also waits for
+settings to settle and drops a run a newer one overtook; live hex layers
+still keep their own.
 
 ### 2. `when`
 
@@ -130,7 +133,9 @@ The parts in bold are the seams that remain.
    cards and charts are two implementations of "SQL, tokens and `when` make a
    figure, rerun on change". They share only the bar chart. A report can't
    have a line chart, and a configured chart can't be a number. The direction
-   is one card registry and one runner.
+   is one card registry and one runner. Done: one set of figure types
+   (`figures.js`), one card frame (`card-frame.js`) and one run step
+   (`run-step.js`).
 4. **New parts in flight.** SchmidtDSE/glen#651's `when: {section}` goes into
    the one matcher's context, and a measure's map is a live hex layer with
    that `when`, not a new hook. SchmidtDSE/glen#626's number control is an
