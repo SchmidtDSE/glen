@@ -1593,6 +1593,23 @@ details.layer-group:not([open]) .layer-group-title::before {
 .param-stops button:hover { color: var(--text); }
 .param-stops button[aria-pressed="true"] { color: var(--text); font-weight: 600; }
 
+/* A span of numbers: a box to type in, as wide as a menu */
+.param-number {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 10px;
+    font: inherit;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: var(--card-bg);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+}
+.param-number:disabled { color: var(--text-3); cursor: default; }
+.param-slider input.param-span-slider { width: 100%; margin: 4px 0 0; }
+
 /* "range": two handles on one track over the stops */
 .param-span { padding: 0 4px; }
 .pr-track { position: relative; height: 18px; width: calc(100% - 100% / var(--n)); margin: 4px calc(50% / var(--n)) 0; }

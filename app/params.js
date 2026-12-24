@@ -7,7 +7,8 @@
  *   { "id": "years", "label": "Loss years", "token": "YEAR", "control": "range",
  *     "options": [2001, 2005, 2010, 2015, 2020, 2024], "default": [2010, 2024] }
  *
- * - A param's value is always one of its options, so it is safe in SQL.
+ * - A param's value is always one of its options, or a number in its span, so
+ *   it is safe in SQL.
  * - `control` is how the panel draws it: "segmented" (buttons), "select" (a
  *   menu), "slider" (a slider over the options, for ordered settings) or
  *   "range" (two handles over ordered stops, bound as {{TOKEN_MIN}} and
@@ -29,6 +30,15 @@
  *   eight options are drawn as pills, more as a menu with a checklist
  *   (`"control": "pills"` or `"menu"` to choose). A `when` naming a multiple
  *   param matches only when every chosen value is one it names.
+ *
+ * - A control over a span of numbers gives `min`, `max` and `step` in place of
+ *   `options` (SchmidtDSE/glen#626), drawn as a slider or, with
+ *   `"control": "number"`, a box to type in. Its value is a number in the
+ *   span, on a step from `min`, so it is as safe in SQL as an option.
+ *   `base` ({ query: "section/query", field }) reads a number for the
+ *   report's subject, and the control's value is then the difference from it:
+ *   the token holds the difference, and the reader sees and types base plus
+ *   difference (app/param-base.js reads the base, bus.setBase holds it).
  *
  * ParamBus holds the current values and tells subscribers which tokens a
  * change touched, so a chart re-runs only when its SQL uses one of them.
@@ -79,8 +89,42 @@ export function multiValue(p, want) {
     return picked;
 }
 
-/** A param's default: `default`, else its first option (a range's full span). */
+/** Whether a param is a span of numbers (`min`, `max`, `step`) rather than options. */
+export const isNumberParam = p => !p.options && p.min !== undefined && p.max !== undefined;
+
+/** The decimals a number is written with, so steps of 0.01 stay at two. */
+function decimalsOf(n) {
+    const [mantissa, exp] = String(Number(n)).split('e');
+    return Math.max(0, (mantissa.split('.')[1] || '').length - Number(exp || 0));
+}
+
+/** A number param's value: the step nearest `want`, or null when it is not a number in the span. */
+export function numberValue(p, want) {
+    if (!isNumeric(want)) return null;
+    const v = Number(want);
+    if (v < p.min || v > p.max) return null;
+    const places = Math.min(12, Math.max(decimalsOf(p.step), decimalsOf(p.min)));
+    // the last step may stop short of a max that is not on one
+    const n = Math.min(Math.round((v - p.min) / p.step), Math.floor((p.max - p.min) / p.step + 1e-9));
+    return Number((p.min + n * p.step).toFixed(places)) || 0;
+}
+
+/** What a param would hold for `want`: valid by its own rule, else null. */
+export function validValue(p, want) {
+    if (want === undefined || want === null) return null;
+    if (isNumberParam(p)) return numberValue(p, want);
+    if (p.multiple) return multiValue(p, want);
+    if (p.control === 'range') return rangeValue(p, want);
+    const i = p.options.findIndex(o => sameValue(optionValue(o), want));
+    return i < 0 ? null : optionValue(p.options[i]);
+}
+
+/**
+ * A param's default: `default`, else its first option (a range's full span).
+ * A number param's is its `min`, or no difference from its `base`.
+ */
 export function paramDefault(p) {
+    if (isNumberParam(p)) return numberValue(p, p.default) ?? (p.base ? numberValue(p, 0) : null) ?? p.min;
     if (p.multiple) {
         const first = p.any != null ? p.any : optionValue(p.options[0]);
         return multiValue(p, p.default) || [first];
@@ -183,16 +227,7 @@ export function resolveParams(params, given = {}) {
     for (const p of params) {
         const want = given[p.id];
         const applies = matchesWhen(p.when, params, out);
-        if (p.multiple) {
-            out[p.id] = (want !== undefined && applies && multiValue(p, want)) || paramDefault(p);
-            continue;
-        }
-        if (p.control === 'range') {
-            out[p.id] = (want !== undefined && applies && rangeValue(p, want)) || paramDefault(p);
-            continue;
-        }
-        const hit = want !== undefined && applies && p.options.find(o => sameValue(optionValue(o), want));
-        out[p.id] = hit !== undefined && hit !== false ? optionValue(hit) : paramDefault(p);
+        out[p.id] = (applies ? validValue(p, want) : null) ?? paramDefault(p);
     }
     return out;
 }
@@ -202,6 +237,10 @@ export function paramTokens(params, values = {}) {
     const out = {};
     for (const p of params) {
         const v = values[p.id] ?? paramDefault(p);
+        if (isNumberParam(p)) {
+            out[paramTokenNames(p)[0]] = String(numberValue(p, v) ?? paramDefault(p));
+            continue;
+        }
         if (p.multiple) {
             out[paramTokenNames(p)[0]] = sqlList(p, multiValue(p, v) || paramDefault(p));
             continue;
@@ -264,8 +303,24 @@ export function toggleGroup(p, current, group) {
     return multiValue(p, next);
 }
 
-/** The label of a param's value: its option's label, or "low – high" for a range. */
-export function paramValueLabel(p, value) {
+/** A number param's shown value: its base plus the difference, at the step's decimals or the base's first two. */
+export function shownNumber(p, value, base = 0) {
+    const places = Math.max(decimalsOf(p.step), decimalsOf(p.min), Math.min(2, decimalsOf(base)));
+    return Number((Number(base) + Number(value)).toFixed(Math.min(12, places))) || 0;
+}
+
+/**
+ * The label of a param's value: its option's label, or "low – high" for a
+ * range. A number with a `base` reads as the two together and the difference,
+ * "45.2 °C (+1)", or as "no value" while the base is not known.
+ */
+export function paramValueLabel(p, value, base = null) {
+    if (isNumberParam(p)) {
+        const text = n => (p.format ? p.format.replace('{}', String(n)) : String(n));
+        if (!p.base) return text(value);
+        const change = value ? ` (${value > 0 ? '+' : ''}${value})` : '';
+        return `${base === null ? 'no value' : text(shownNumber(p, value, base))}${change}`;
+    }
     const label = v => {
         const o = p.options.find(x => sameValue(optionValue(x), v));
         return o === undefined ? String(v) : optionLabel(p, o);
@@ -290,6 +345,7 @@ export function paramValueLabel(p, value) {
 
 /** The control a param is drawn as. */
 export function controlKind(p) {
+    if (isNumberParam(p)) return p.control === 'number' ? 'number' : 'slider';
     if (p.multiple) return p.control === 'menu' || (p.control !== 'pills' && p.options.length > 8) ? 'menu' : 'pills';
     if (['segmented', 'select', 'slider', 'range'].includes(p.control)) return p.control;
     return p.options.length <= 5 ? 'segmented' : 'select';
@@ -307,8 +363,10 @@ export function normalizeParam(spec, others = []) {
     if (!spec || typeof spec !== 'object') throw new Error('A control must be an object.');
     const p = { ...spec };
     if (!ID_RE.test(String(p.id ?? '')) || RESERVED.has(p.id)) throw new Error('A control needs an id of letters, digits, "_" or "-".');
-    if (!Array.isArray(p.options) || p.options.length === 0) throw new Error(`Control "${p.id}" needs a non-empty options list.`);
-    for (const o of p.options) {
+    const span = p.min !== undefined || p.max !== undefined;
+    if (span) normalizeSpan(p);
+    else if (!Array.isArray(p.options) || p.options.length === 0) throw new Error(`Control "${p.id}" needs a non-empty options list, or min and max for a span of numbers.`);
+    for (const o of p.options || []) {
         const v = optionValue(o);
         if (!['string', 'number'].includes(typeof v) || v === '') throw new Error(`Control "${p.id}" has an option whose value is not a string or number.`);
         if (o && typeof o === 'object' && o.tokens) {
@@ -318,13 +376,18 @@ export function normalizeParam(spec, others = []) {
             }
         }
     }
-    if (p.multiple) {
+    if (!span && p.base != null) throw new Error(`Control "${p.id}" has a base, which only a control with min and max takes.`);
+    if (span) {
+        // checked in normalizeSpan
+    } else if (p.multiple) {
         if (p.control != null && !['pills', 'menu'].includes(p.control)) throw new Error(`Control "${p.id}" takes several picks, so its control is pills or menu, not "${p.control}".`);
         const comma = p.options.map(optionValue).find(v => String(v).includes(','));
         if (comma !== undefined) throw new Error(`Control "${p.id}" takes several picks, so no option value may contain a comma ("${comma}").`);
         if (p.any != null && !p.options.some(o => sameValue(optionValue(o), p.any))) throw new Error(`Control "${p.id}" names "${p.any}" as its any option, which is not one of its options.`);
     } else if (p.control != null && !['segmented', 'select', 'slider', 'range'].includes(p.control)) {
-        throw new Error(`Control "${p.id}" has an unknown control "${p.control}"; use segmented, select, slider or range.`);
+        throw new Error(p.control === 'number'
+            ? `Control "${p.id}" is a number box, which takes min, max and step in place of options.`
+            : `Control "${p.id}" has an unknown control "${p.control}"; use segmented, select, slider or range.`);
     }
     if (p.control === 'range' && p.options.length < 2) throw new Error(`Range control "${p.id}" needs at least two options.`);
     if (p.token != null && !TOKEN_RE.test(p.token)) throw new Error(`Control "${p.id}" has a token "${p.token}"; use letters, digits and "_".`);
@@ -339,6 +402,22 @@ export function normalizeParam(spec, others = []) {
         if (clash) throw new Error(`Control "${p.id}" binds {{${clash}}}, which control "${q.id}" already binds.`);
     }
     return p;
+}
+
+/** Check a number control's span and base, with its numbers read as numbers. */
+function normalizeSpan(p) {
+    if (p.options !== undefined) throw new Error(`Control "${p.id}" has both options and min or max; give one or the other.`);
+    if (p.multiple) throw new Error(`Control "${p.id}" is a span of numbers, so it cannot take several picks.`);
+    if (p.control != null && !['slider', 'number'].includes(p.control)) throw new Error(`Control "${p.id}" is a span of numbers, so its control is slider or number, not "${p.control}".`);
+    p.step ??= 1;
+    for (const k of ['min', 'max', 'step']) {
+        if (!isNumeric(p[k])) throw new Error(`Control "${p.id}" needs min and max as numbers, and step if given.`);
+        p[k] = Number(p[k]);
+    }
+    if (p.min >= p.max || p.step <= 0) throw new Error(`Control "${p.id}" needs min below max and a step above 0.`);
+    if (p.base != null && !(typeof p.base === 'object' && /^[^/]+\/[^/]+$/.test(p.base.query || '') && typeof p.base.field === 'string' && p.base.field)) {
+        throw new Error(`Control "${p.id}" takes base as { "query": "section/query", "field": "column" }.`);
+    }
 }
 
 function optionTokenNames(p) {
@@ -439,6 +518,7 @@ export class ParamBus {
         this.params = [];
         this.values = {};
         this.context = {};
+        this._bases = new Map();   // number param id → its base for the report's subject
         this._listeners = new Set();
         this._contextListeners = new Set();
         for (const p of params) this.define(p, { silent: true });
@@ -466,12 +546,38 @@ export class ParamBus {
         const next = { ...this.context, ...context };
         if (Object.keys(next).every(k => next[k] === this.context[k])) return;
         this.context = next;
+        this._emitContext();
+    }
+
+    _emitContext() {
         for (const fn of [...this._contextListeners]) {
             try { fn(this.context); } catch (err) { console.error('[params] context listener failed:', err); }
         }
     }
 
-    /** onContext(fn) → unsubscribe; fn(context) after setContext() changes it. */
+    /**
+     * The number a param with a `base` is relative to, for the subject now,
+     * or null when there is none yet. Changes what is shown, not the value or
+     * its token, so no query runs again for it; onContext(fn) hears of it.
+     */
+    setBase(id, value) {
+        const next = isNumeric(value) ? Number(value) : null;
+        if (next === this.base(id)) return;
+        this._bases.set(id, next);
+        this._emitContext();
+    }
+
+    /** A param's base now, or null. */
+    base(id) {
+        return this._bases.get(id) ?? null;
+    }
+
+    /** A param's value now, as the reader sees it. */
+    valueLabel(p) {
+        return paramValueLabel(p, this.values[p.id], this.base(p.id));
+    }
+
+    /** onContext(fn) → unsubscribe; fn(context) after setContext() or setBase() changes anything. */
     onContext(fn) {
         this._contextListeners.add(fn);
         return () => this._contextListeners.delete(fn);
@@ -483,6 +589,8 @@ export class ParamBus {
      */
     define(spec, { silent = false } = {}) {
         const p = normalizeParam(spec, this.params);
+        // a starting value is used once: kept, it would undo the reader's choice when the control is redefined
+        delete p.value;
         const i = this.params.findIndex(x => x.id === p.id);
         const before = this.tokens();
         if (i >= 0) this.params[i] = p; else this.params.push(p);
@@ -506,15 +614,15 @@ export class ParamBus {
 
     /**
      * Set a param's value. Returns { success, value } or { success: false,
-     * error } when the value is not one of its options or the param does not
+     * error } when the value is not one it takes or the param does not
      * apply at the current settings.
      */
     set(id, value) {
         const p = this.get(id);
         if (!p) return { success: false, error: `No control "${id}".` };
         if (!this.active(p)) return { success: false, error: `Control "${id}" applies only while ${unmetWhen(p.when, this.params, this.values, this.context)}.` };
-        const ok = p.multiple ? multiValue(p, value) : p.control === 'range' ? rangeValue(p, value) : p.options.some(o => sameValue(optionValue(o), value));
-        if (!ok) {
+        if (validValue(p, value) === null) {
+            if (isNumberParam(p)) return { success: false, error: `${JSON.stringify(value)} is not a number from ${p.min} to ${p.max}, which "${id}" takes${p.base ? ' as a difference from its base' : ''}.` };
             const opts = p.options.map(optionValue).join(', ');
             const how = p.multiple ? ' (give one or more of its options, as a list)' : p.control === 'range' ? ' (give two of its options, low and high)' : '';
             return { success: false, error: `${JSON.stringify(value)} is not an option of "${id}"${how}. Options: ${opts}.` };
@@ -539,8 +647,10 @@ export class ParamBus {
             control: controlKind(p),
             tokens: [...paramTokenNames(p), ...optionTokenNames(p)],
             value: this.values[p.id],
-            value_label: paramValueLabel(p, this.values[p.id]),
-            options: p.options.map(optionValue),
+            value_label: this.valueLabel(p),
+            ...(isNumberParam(p) ? { min: p.min, max: p.max, step: p.step } : { options: p.options.map(optionValue) }),
+            // the value is a difference; value_label shows the two together
+            ...(p.base && { base: this.base(p.id), value_is: 'difference from base' }),
             ...(p.when && { when: p.when, applies: this.active(p) }),
         }));
     }

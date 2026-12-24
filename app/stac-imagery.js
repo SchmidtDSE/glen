@@ -16,6 +16,7 @@
  */
 
 import { expandFilter } from './filter-tokens.js';
+import { validValue } from './params.js';
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -381,8 +382,8 @@ export class StacImagery {
         // set_time gave another season, a year keeps that season instead.
         const following = this._followsControls() && this.datetime === this.template;
         const control = YEAR.test(d) && following ? this._yearControl() : null;
-        const option = control?.options.map(o => (o && typeof o === 'object' ? o.value : o)).find(v => String(v) === d);
-        if (option !== undefined) {
+        const option = control ? validValue(control, d) : null;
+        if (option !== null) {
             const r = this.bus.set(control.id, option);
             if (r.success) {
                 // the control may already show this year, and then it sends no change

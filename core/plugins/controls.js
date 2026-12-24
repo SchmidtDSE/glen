@@ -27,7 +27,7 @@
 
 import { sliderArgs } from '../../app/map-control-tools.js';
 
-const CONTROL_FIELDS = ['id', 'label', 'token', 'tokens', 'options', 'control', 'default', 'when', 'format', 'all_label'];
+const CONTROL_FIELDS = ['id', 'label', 'token', 'tokens', 'options', 'control', 'default', 'when', 'format', 'all_label', 'min', 'max', 'step'];
 
 /** The prompt section naming the configured controls and their tokens (static per deployment). */
 export function controlsPrompt(bus) {
@@ -42,7 +42,7 @@ export function createControlTools({ bus, panel, map, charts }) {
         name: 'create_control',
         description: `Add a control to the Settings section of the layer panel, change one, or set its value.
 
-bind "param" (default): a setting whose value enters SQL as a {{TOKEN}}. A chart drawn with render_chart whose sql uses the token re-runs whenever the reader changes the control. Give id, label, token and options; an option is a value or {"value", "label", "tokens"}, and an option's "tokens" are bound while it is chosen, so one choice can set a dataset path and its column together. control "range" takes ordered options and binds {{TOKEN_MIN}} and {{TOKEN_MAX}}; "slider" picks one of ordered options; "segmented" and "select" pick one. "when": {"<control id>": value} shows a control only at that setting of another.
+bind "param" (default): a setting whose value enters SQL as a {{TOKEN}}. A chart drawn with render_chart whose sql uses the token re-runs whenever the reader changes the control. Give id, label, token and options; an option is a value or {"value", "label", "tokens"}, and an option's "tokens" are bound while it is chosen, so one choice can set a dataset path and its column together. control "range" takes ordered options and binds {{TOKEN_MIN}} and {{TOKEN_MAX}}; "slider" picks one of ordered options; "segmented" and "select" pick one. For any number in a span, give min, max and step in place of options, with control "slider" or "number" (a box to type in). "when": {"<control id>": value} shows a control only at that setting of another.
 
 bind "filter": a slider that filters one vector layer by a numeric feature property, such as a year, with no query. Give layer_id, field, min and max. mode "range" (default) has two handles and shows features between them; ">=" and "<=" have one handle and show features at or above, or at or below, it; "==" shows only features equal to it. "value" sets where the handles start, as "low,high" for a range.
 
@@ -55,16 +55,16 @@ Call again with the same id to change a control you made: fields you pass replac
                 label: { type: 'string', description: 'Label shown on the control' },
                 token: { type: 'string', description: 'param: the token name, used as {{TOKEN}} in SQL. Defaults to the id in capitals.' },
                 options: { type: 'array', items: {}, description: 'param: the choices, as values or {"value", "label", "tokens"} objects. A value is always one of these, so it is safe in SQL.' },
-                control: { type: 'string', enum: ['segmented', 'select', 'slider', 'range'], description: 'param: how it is drawn. Default: buttons for up to five options, else a menu.' },
+                control: { type: 'string', enum: ['segmented', 'select', 'slider', 'range', 'number'], description: 'param: how it is drawn. Default: buttons for up to five options, else a menu; a slider for min and max.' },
                 default: { type: 'string', description: 'param: the starting value; for a range, two options as "low,high"' },
-                value: { type: 'string', description: 'param: set the control to this value; for a range, two options as "low,high"; for a control that takes several picks, its options separated by commas. filter: where the handles start, "low,high" for a range.' },
+                value: { type: 'string', description: 'param: set the control to this value (for a control that get_map_state gives a base, the difference from it); for a range, two options as "low,high"; for a control that takes several picks, its options separated by commas. filter: where the handles start, "low,high" for a range.' },
                 when: { type: 'object', description: 'param: show this control only when other controls have these values, e.g. {"unit": "radius"}' },
                 format: { type: 'string', description: 'param: label for a bare option value, with {} for the value, e.g. "{} km"' },
                 layer_id: { type: 'string', description: 'filter: the vector layer to filter' },
                 field: { type: 'string', description: 'filter: the numeric feature property' },
-                min: { type: 'number', description: 'filter: slider minimum' },
-                max: { type: 'number', description: 'filter: slider maximum' },
-                step: { type: 'number', description: 'filter: slider step (default 1)' },
+                min: { type: 'number', description: 'The lowest number: of a filter slider, or of a param without options' },
+                max: { type: 'number', description: 'The highest number, likewise' },
+                step: { type: 'number', description: 'The step between numbers (default 1)' },
                 mode: { type: 'string', enum: ['range', '>=', '<=', '=='], description: 'filter: how the field compares with the slider. Default range.' },
             },
             required: [],
@@ -94,12 +94,19 @@ Call again with the same id to change a control you made: fields you pass replac
             const control = bus.describe().find(c => c.id === prev.id);
             return { success: true, updated: true, control, ...(left.length && { note: `"${prev.id}" is the app's control, so only its value was set; its ${left.join(', ')} stay as the app defines them.` }) };
         }
+        // options and a span replace each other
+        const kept = { ...(prev || {}) };
+        if (fields.options) {
+            for (const k of ['min', 'max', 'step']) { delete fields[k]; delete kept[k]; }
+        } else if (fields.min !== undefined || fields.max !== undefined) {
+            delete kept.options;
+        }
         try {
             if (prev && Object.keys(fields).length === 1 && args.value !== undefined) {
                 const res = bus.set(prev.id, args.value);
                 if (!res.success) return res;
             } else {
-                made.add(bus.define({ ...(prev || {}), ...fields, ...(args.value !== undefined && { value: args.value }) }).id);
+                made.add(bus.define({ ...kept, ...fields, ...(args.value !== undefined && { value: args.value }) }).id);
                 panel?.render();
                 if (args.value !== undefined && String(bus.values[args.id]) !== String(args.value)) {
                     const res = bus.set(String(args.id), args.value);

@@ -39,6 +39,7 @@
 import { loadReport, subjectBounds, isShapePick, checkWhen, layerFindQueries, REGION } from '../app/report-config.js';
 import { Report } from '../app/report.js';
 import { scopeOf } from '../app/scope.js';
+import { bindParamBases } from '../app/param-base.js';
 import { updateLink, linkParams } from '../app/link-state.js';
 import { glenStylesheets } from './boot.js';
 import { sidebarHooks } from '../app/layout-manager.js';
@@ -457,6 +458,8 @@ export async function startReport(ctx, { base = document.baseURI, fetchText = de
     report.onSections((ids) => updateLink({ [SECTIONS_LINK_KEY]: sectionsLinkValue(report, ids) }));
     const initial = linkParams().get(SUBJECT_LINK_KEY);
     report.start({ initial });
+    // controls that start from a value of the subject's (SchmidtDSE/glen#626)
+    bindParamBases(report, scopeOf(ctx));
     // start() sets the link's kind and tab before it waits for any list
     if (initial) openLinkedSubject(report);
     if (spec.subject && ctx.map?.onVisibility) wireLayerKinds(ctx.map, report);
