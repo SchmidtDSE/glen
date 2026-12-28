@@ -31,11 +31,11 @@ import {
 } from './portolan.js';
 import { findCollections } from '../app/catalog-tree.js';
 import { cogTileUrl, normalizeLegendClasses, MAX_TILE_URL } from '../app/cog-tiles.js';
+import { DEFAULT_TITILER, titilerUrls } from '../app/tile-servers.js';
 import { searchApi, IMAGERY_DEFAULTS } from '../app/stac-imagery.js';
 import { legendForStyle } from '../app/legend-helpers.js';
 import { resolveFrameSource } from '../app/raster-frames.js';
 
-const DEFAULT_TITILER = 'https://titiler.nrp-nautilus.io';
 const DEFAULT_FILL = { 'fill-color': '#2E7D32', 'fill-opacity': 0.5 };
 const DEFAULT_LINE = { 'line-color': '#1565C0', 'line-width': 1.5 };
 const DEFAULT_CIRCLE = { 'circle-color': '#C62828', 'circle-radius': 4, 'circle-opacity': 0.8 };
@@ -86,11 +86,13 @@ export class PortolanCatalog {
         /** @type {Map<string, Object>} layer id → layer record */
         this.layers = new Map();
         this.titilerUrl = DEFAULT_TITILER;
+        /** The same server with its backups (app/tile-servers.js), shared with the map. */
+        this.tileServers = null;
     }
 
     async load(appConfig = {}) {
         this.appConfig = appConfig;
-        this.titilerUrl = (appConfig.titiler_url || DEFAULT_TITILER).replace(/\/$/, '');
+        this.titilerUrl = titilerUrls(appConfig.titiler_url)[0];
         const specs = (appConfig.collections || []).map(c => (typeof c === 'string' ? { ref: c } : { ...c, ref: c.url || c.collection_url || c.id || c.collection_id }));
 
         // Ids (not URLs) are resolved by walking the root catalog once.
@@ -632,7 +634,7 @@ export class PortolanCatalog {
 
     /** The tile URL for a raster layer at its current colormap and range. */
     rasterTileUrl(layer, overrides = {}) {
-        return titilerTileUrl(this.titilerUrl, layer.url, {
+        const url = titilerTileUrl(this.titilerUrl, layer.url, {
             colormap: overrides.colormap ?? layer.colormap,
             rescale: overrides.rescale ?? layer.rescale,
             nodata: layer.band?.nodata,
@@ -642,6 +644,8 @@ export class PortolanCatalog {
             bidx: layer.band?.bidx,
             rgb: layer.band?.rgb,
         });
+        if (layer.band?.classColormap) this.tileServers?.addInline(url, layer.band.classes, layer.band.dataClasses);
+        return url;
     }
 
     /** Configs in the shape MapManager.registerLayer takes, in config order. */

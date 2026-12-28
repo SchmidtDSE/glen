@@ -17,6 +17,7 @@ import { filterUsesTokens } from './filter-tokens.js';
 import { numericStyleValue, numericStyleNote } from './style-numbers.js';
 import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpression, rewriteValueColumn, PALETTES, buildHeightExpression, buildFlatHeightExpression, defaultExtrusionMaxHeight, applicableScale, describeHexRange } from './hex-layer-helpers.js';
 import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue, steppedLegend } from './legend-helpers.js';
+import { TileServers, followTileServers, titilerUrls } from './tile-servers.js';
 import { mountOverlay, SLOT } from './overlay-rail.js';
 import { ensurePanelActions } from './panel-actions.js';
 import { orderGroups, panelSection, panelViews, revealInPanel, SECTION } from './panel-sections.js';
@@ -131,7 +132,8 @@ export class MapManager {
         this._colormapCache = new Map(); // colormap name → CSS gradient string
         this._hexLegendRefs = new Map(); // layerId → { minSpan, maxSpan, resNote } for zoom-reactive relabeling
         this._hexLegendReactive = false; // moveend handler registered lazily on first hex legend
-        this.titilerUrl = options.titilerUrl || 'https://titiler.nrp-nautilus.io';
+        // The raster tile server and its backups (SchmidtDSE/glen#449)
+        this.tileServers = options.tileServers || new TileServers(titilerUrls());
         this._maptilerKey = options.maptilerKey || '';
         this._currentBasemap = 'natgeo';
         this._globeEnabled = options.globe ?? false;
@@ -193,7 +195,9 @@ export class MapManager {
             // as the whole list, so the Data page lists them with the
             // datasets' instead.
             attributionControl: false,
+            ...(this.tileServers.hasBackup ? { transformRequest: (url) => this.tileServers.transformRequest(url) } : {}),
         });
+        if (this.tileServers.hasBackup) followTileServers(this.map, this.tileServers);
 
         this.map.addControl(new maplibregl.NavigationControl(), 'top-left');
 
@@ -3624,7 +3628,7 @@ export class MapManager {
     async _getColormapGradient(colormap) {
         if (this._colormapCache.has(colormap)) return this._colormapCache.get(colormap);
         try {
-            const resp = await fetch(`${this.titilerUrl}/colorMaps/${colormap}`);
+            const resp = await this.tileServers.fetch(`/colorMaps/${colormap}`);
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             const data = await resp.json();
             const stops = [0, 28, 57, 85, 113, 141, 170, 198, 226, 255].map(i => {

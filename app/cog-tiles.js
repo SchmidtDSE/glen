@@ -165,6 +165,18 @@ export function resolveRasterBand(asset, config = {}, render = null) {
 // tile server or a proxy (an 832-class inline colormap made 47 kB, #350).
 export const MAX_TILE_URL = 8000;
 
+/** Classes' colours as TiTiler's `colormap` parameter takes them. */
+export function classColours(classes) {
+    const cmap = {};
+    for (const cls of classes) {
+        const h = String(cls['color-hint'] || cls.color_hint || '').replace(/^#/, '');
+        if (/^[0-9a-fA-F]{6}$/.test(h) && cls.value != null) {
+            cmap[String(cls.value)] = [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), 255];
+        }
+    }
+    return JSON.stringify(cmap);
+}
+
 /**
  * Build a TiTiler COG tile URL for a raster layer.
  * @param {string} titilerUrl
@@ -194,14 +206,7 @@ export function cogTileUrl(titilerUrl, cogUrl, o) {
         url += `&colormap_name=${encodeURIComponent(o.classColormap)}`;
     } else if (o.legendType === 'categorical' && o.legendClasses?.length) {
         // Inline colormap from the classes' color hints (STAC "RRGGBB" or config "#RRGGBB").
-        const cmap = {};
-        for (const cls of o.legendClasses) {
-            const h = String(cls['color-hint'] || cls.color_hint || '').replace(/^#/, '');
-            if (/^[0-9a-fA-F]{6}$/.test(h) && cls.value != null) {
-                cmap[String(cls.value)] = [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), 255];
-            }
-        }
-        url += `&colormap=${encodeURIComponent(JSON.stringify(cmap))}`;
+        url += `&colormap=${encodeURIComponent(classColours(o.legendClasses))}`;
     } else {
         url += `&colormap_name=${o.colormap || 'reds'}`;
         if (o.rescale) url += `&rescale=${o.rescale}`;

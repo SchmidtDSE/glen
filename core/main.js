@@ -31,6 +31,7 @@ import { mountH3GridToggle } from '../app/h3-grid.js';
 import { chatEnabled, loadHarness } from './chat.js';
 import { createQuery, createCallTool, queryLimit } from './run-query.js';
 import { PortolanCatalog, exportCatalogView } from './portolan-catalog.js';
+import { TileServers, titilerUrls } from '../app/tile-servers.js';
 import { createCoreMapTools } from './map-tools.js';
 import { loadPrompts } from './prompt.js';
 import { ensurePanelActions } from '../app/panel-actions.js';
@@ -183,13 +184,15 @@ async function boot(extraPlugins, progress, given = {}) {
         ? loadPrompts(appConfig, { baseUrl: new URL('./system-prompt.md', import.meta.url).href, pageUrl: document.baseURI })
         : null;
     const catalog = new PortolanCatalog();
+    // The raster tile server and its backups (SchmidtDSE/glen#449)
+    catalog.tileServers = new TileServers(titilerUrls(appConfig.titiler_url));
     // highlight.js colours the SQL in tool calls; the page need not load it.
     if (chat) loadHighlighter(chat.CHAT_SCRIPTS).catch(err => console.warn('[core] highlight.js failed:', err.message));
     // A link's view (?map=, SchmidtDSE/glen#506) takes over from the app's.
     const linkView = parseMapView(linkParams().get('map'));
     const mapManager = new MapManager('map', {
         ...initialView(linkView || appConfig.view),
-        titilerUrl: appConfig.titiler_url || 'https://titiler.nrp-nautilus.io',
+        tileServers: catalog.tileServers,
         maptilerKey: runtimeConfig?.maptiler_key || '',
         defaultBasemap: appConfig.default_basemap || 'natgeo',
         customBasemap: appConfig.custom_basemap || null,
