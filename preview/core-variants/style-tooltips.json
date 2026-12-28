@@ -1,14 +1,15 @@
 {
   "welcome": {
-    "message": "Hover fields from the catalog's published styles (SchmidtDSE/glen#573): this app sets none. Hover a tract or a park, then try asking:",
+    "message": "Hover fields and legends from the catalog's published styles (SchmidtDSE/glen#573): this app sets none. Hover a tract or a park, turn on the disadvantaged communities layers for their legends, then try asking:",
     "examples": [
+      "What do the colours of the DAC block group layer mean?",
       "Which published styles do the CPAD units have?",
       "Switch the CPAD units to their other published style",
       "Reset the style of the CPAD units"
     ]
   },
   "sidebar": {
-    "title": "Hover fields from published styles"
+    "title": "Hover fields and legends from published styles"
   },
   "view": {
     "center": [
@@ -27,6 +28,11 @@
       "url": "https://s3-west.nrp-nautilus.io/public-cpad/cpad-units/collection.json",
       "display_name": "CPAD units",
       "visible": true
+    },
+    {
+      "url": "https://s3-west.nrp-nautilus.io/public-ca-dac/collection.json",
+      "display_name": "Disadvantaged communities",
+      "group": "Disadvantaged communities"
     }
   ]
 }

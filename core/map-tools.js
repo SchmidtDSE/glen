@@ -10,7 +10,7 @@
 
 import { describeColor } from './portolan.js';
 import { styleTooltip } from './portolan-catalog.js';
-import { legendFromPaint } from '../app/legend-helpers.js';
+import { legendForStyle } from '../app/legend-helpers.js';
 import { parquetPath, isQueryableAsset } from '../app/stac-details.js';
 import { resolveHref } from '../app/catalog-tree.js';
 import { createBasemapTools } from '../app/basemap-tools.js';
@@ -156,12 +156,22 @@ export function applyPublishedStyle(mapManager, catalog, layerId, name) {
         paint: s.paint,
         outlinePaint: s.outlinePaint,
         filter: s.filter,
-        ...legendFromPaint(s.paint),
+        ...legendForStyle(s),
         tooltipFields: l.tooltipFromApp ? null : styleTooltip(l.fields, l.fieldsFromTiles, s),
     });
     if (!result.success) return result;
     l.activeStyle = name;
-    return { success: true, layer: layerId, style: name, colours_by: describeColor(s.paint) };
+    return { success: true, layer: layerId, style: name, colours_by: coloursBy(s) };
+}
+
+/** What a style colours by, with the publisher's names for its values. */
+function coloursBy(style) {
+    const by = describeColor(style.paint);
+    const { legendPublished, legendClasses } = legendForStyle(style);
+    if (by?.kind !== 'categorical' || !legendPublished) return by;
+    const labels = {};
+    for (const c of legendClasses) for (const v of [].concat(c.value ?? [])) if (String(v) !== c.name) labels[v] = c.name;
+    return Object.keys(labels).length ? { ...by, labels } : by;
 }
 
 /** Rebuild a raster layer's tile URL with a new colour map or range. */
@@ -338,7 +348,7 @@ export function describeLayer(catalog, l, { codes = null } = {}) {
         properties: Object.entries(l.fields).map(([name, type]) => ({
             name, type, description: desc.get(name) || null, ...(values.has(name) && { values: values.get(name) }),
         })),
-        styles: [...l.styles.entries()].map(([name, s]) => ({ name, title: s.title, colours_by: describeColor(s.paint) })),
+        styles: [...l.styles.entries()].map(([name, s]) => ({ name, title: s.title, colours_by: coloursBy(s) })),
         active_style: l.activeStyle || l.defaultStyle,
     };
 }

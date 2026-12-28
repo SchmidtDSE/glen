@@ -2219,9 +2219,9 @@ export class MapManager {
      * @param {string} layerId
      * @param {{paint: Object, outlinePaint?: Object|null, filter?: Array|null,
      *          legendType?: string|null, legendClasses?: Array|null,
-     *          tooltipFields?: string[]|null}} style - no tooltipFields leaves them be
+     *          legendPublished?: boolean, tooltipFields?: string[]|null}} style - no tooltipFields leaves them be
      */
-    applyPublishedStyle(layerId, { paint, outlinePaint = null, filter = null, legendType = null, legendClasses = null, tooltipFields = null }) {
+    applyPublishedStyle(layerId, { paint, outlinePaint = null, filter = null, legendType = null, legendClasses = null, legendPublished = false, tooltipFields = null }) {
         const state = this.layers.get(layerId);
         if (!state) return { success: false, error: `Unknown layer: ${layerId}` };
         if (state.type !== 'vector') return { success: false, error: `${layerId} is not a vector layer.` };
@@ -2243,6 +2243,8 @@ export class MapManager {
         state.legendGradient = null;
 
         const result = this.setStyle(layerId, paint, { promoteLegend: false });
+        // The publisher's class names describe these colours, until a set_style changes them.
+        state.legendColour = legendPublished ? JSON.stringify(primaryColorValue(this._effectivePaint(state))) : null;
         this._setOutlinePaint(state, outlinePaint || state.defaultOutlinePaint);
         this._swapStyleFilter(layerId, state, filter || null);
         if (tooltipFields) this._swapDefaultTooltip(state, tooltipFields);
@@ -2295,6 +2297,7 @@ export class MapManager {
         if (state.bootStyle) {
             const boot = state.bootStyle;
             delete state.bootStyle;
+            state.legendColour = null;
             Object.assign(state, {
                 legendType: boot.legendType, legendTypeAuto: boot.legendTypeAuto,
                 legendClasses: boot.legendClasses, legendRange: boot.legendRange, legendGradient: boot.legendGradient,
@@ -3388,7 +3391,9 @@ export class MapManager {
      * paint is the only truthful source: config `legend_classes` described the
      * colors the layer shipped with, and a restyle that recolors past them
      * leaves them describing nothing on screen (#334). So a changed paint means
-     * derived-or-nothing — config classes are never shown over a recolor.
+     * derived-or-nothing — config classes are never shown over a recolor. A
+     * published style's own class names are the exception, while its colours
+     * are the ones on the map.
      *
      * @returns {{ classes: Array<Object>, derived: boolean } | null} `classes`
      *   are in the shape `_showLegend` renders (`name` + `color-hint`).
@@ -3397,7 +3402,8 @@ export class MapManager {
         // Derivation is vector-only — a raster's colors come from its TiTiler
         // colormap, never a paint expression — so a categorical raster always
         // takes the config path below (STAC `classification:classes`).
-        if (state.type === 'vector' && this._colorPaintChanged(state)) {
+        const named = state.legendColour && state.legendColour === JSON.stringify(primaryColorValue(this._effectivePaint(state)));
+        if (state.type === 'vector' && this._colorPaintChanged(state) && !named) {
             const derived = deriveCategoricalLegend(this._effectivePaint(state));
             if (!derived) return null;
             const classes = derived.classes.map(c => ({
@@ -4135,6 +4141,12 @@ export class MapManager {
         }
         if (typeof value === 'number' && (lf.includes('acres') || lf.includes('area'))) {
             return value.toLocaleString('en-US', { maximumFractionDigits: 1 });
+        }
+        if (typeof value === 'number' && !Number.isInteger(value)) {
+            // A computed value, not 33.0824519025573: two decimals, or three
+            // digits below 1. A coordinate needs five.
+            if (/(^|_)(lat|lon|lng|latitude|longitude)(_|\d|$)/.test(lf)) return Number(value.toFixed(5));
+            return Math.abs(value) >= 1 ? Number(value.toFixed(2)) : Number(value.toPrecision(3));
         }
         return value;
     }

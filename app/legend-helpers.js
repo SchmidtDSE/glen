@@ -6,6 +6,7 @@
  */
 
 import { normalizeLegendClasses } from './cog-tiles.js';
+import { valueColour } from './published-styles.js';
 
 /**
  * The paint keys that carry a layer's primary data-driven color, in priority
@@ -45,7 +46,8 @@ export function primaryColorValue(paint) {
  *
  * Only `match` qualifies. `step` is a numeric ramp binned into classes and is
  * already handled as continuous, and `case` carries arbitrary predicates with
- * no value to label a swatch with.
+ * no value to label a swatch with, unless it only gives features with no value
+ * a grey ({@link valueColour}).
  *
  * @param {Object} paint - A MapLibre paint object.
  * @returns {{ classes: Array<{ value: *, color: string }> } | null}
@@ -61,6 +63,7 @@ export function deriveCategoricalLegend(paint) {
     for (const key of COLOR_PAINT_KEYS) {
         if (Array.isArray(paint[key])) { expr = paint[key]; break; }
     }
+    expr = valueColour(expr)?.expr;
     if (!expr || expr[0] !== 'match') return null;
 
     // ["match", <input>, label0, color0, label1, color1, ..., <fallback>]
@@ -113,6 +116,7 @@ export function deriveContinuousLegend(paint) {
     for (const key of COLOR_PAINT_KEYS) {
         if (Array.isArray(paint[key])) { expr = paint[key]; break; }
     }
+    expr = valueColour(expr)?.expr;
     if (!expr) return null;
 
     const op = expr[0];
@@ -173,6 +177,43 @@ export function legendFromPaint(paint) {
     }
     if (deriveContinuousLegend(paint)) return { legendType: 'continuous', legendClasses: null };
     return { legendType: null, legendClasses: null };
+}
+
+/**
+ * A published style's legend: the class names its publisher gives in
+ * `glen:legend`, else what its paint implies ({@link legendFromPaint}).
+ *
+ * The names are used only when every colour they name is in the paint, so the
+ * legend cannot disagree with the map. Each class gets the value it stands for
+ * where the paint's `match` tells: set_legend names a class by its value, and
+ * the agent filters on it.
+ *
+ * @param {{paint: Object, publishedClasses?: Array|null}|null} style - from styleToLayer
+ * @returns {{legendType: string|null, legendClasses: Array|null, legendPublished: boolean}}
+ */
+export function legendForStyle(style) {
+    const classes = publishedClasses(style);
+    return classes
+        ? { legendType: 'categorical', legendClasses: classes, legendPublished: true }
+        : { ...legendFromPaint(style?.paint), legendPublished: false };
+}
+
+function publishedClasses(style) {
+    const given = (style?.publishedClasses || []).filter(c => typeof c?.label === 'string' && c.label && typeof c.color === 'string');
+    if (!given.length || given.length !== style.publishedClasses.length) return null;
+    const key = (c) => c.trim().toLowerCase();
+    const drawn = JSON.stringify(primaryColorValue(style.paint) ?? '').toLowerCase();
+    if (!given.every(c => drawn.includes(`"${key(c.color)}"`))) return null;
+    const byColour = new Map();
+    for (const { value, color } of deriveCategoricalLegend(style.paint)?.classes || []) {
+        byColour.set(key(color), [...(byColour.get(key(color)) || []), ...[].concat(value)]);
+    }
+    const valueOf = (c) => {
+        const values = byColour.get(key(c.color));
+        if (!values || given.filter(o => key(o.color) === key(c.color)).length > 1) return undefined;
+        return values.length === 1 ? values[0] : values;
+    };
+    return normalizeLegendClasses(given.map(c => ({ label: c.label, color: c.color, value: valueOf(c) })));
 }
 
 /** Fewest classes that turn into a stepped colour bar without config asking (SchmidtDSE/glen#602). */

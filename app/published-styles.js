@@ -149,7 +149,7 @@ export function stripGeometryTypeFilter(filter) {
  * @param {string|null} geometryType - 'Polygon' | 'LineString' | 'Point' | null
  * @returns {{renderType: string, paint: Object, outlinePaint: Object|null,
  *            filter: Array|null, sourceLayer: string|null,
- *            tooltipFields: string[]|null}|null}
+ *            tooltipFields: string[]|null, publishedClasses: Array|null}|null}
  */
 export function styleToLayer(style, geometryType = null) {
     const layers = (style?.layers || []).filter(l => ['fill', 'line', 'circle'].includes(l.type));
@@ -187,6 +187,8 @@ export function styleToLayer(style, geometryType = null) {
         filter: stripGeometryTypeFilter(main.filter),
         sourceLayer: main['source-layer'] || null,
         tooltipFields: styleTooltipFields(style),
+        // the publisher's class names; legendForStyle checks them against the paint
+        publishedClasses: Array.isArray(style?.metadata?.['glen:legend']?.classes) ? style.metadata['glen:legend'].classes : null,
     };
 }
 
@@ -208,7 +210,9 @@ export function styleTooltipFields(style) {
  * for that feature and it paints in the fallback colour, black. Vector tiles
  * drop null attributes, so any null in the data does this. Rather than
  * rewrite the colour (the legend reads it), make the opacity zero where the
- * value is not a number.
+ * value is not a number. A style with its own colour for a missing value, or
+ * that converts the value first, draws those features on purpose, so its
+ * opacity is left alone.
  *
  * @param {'fill'|'line'|'circle'} type
  * @param {Object} paint
@@ -217,12 +221,77 @@ export function styleTooltipFields(style) {
 export function guardMissingValues(type, paint) {
     const c = describeColor(paint);
     if (c?.kind !== 'continuous') return paint;
+    const read = valueColour(colourOf(paint));
+    if (read.guarded || !read.plain) return paint;
     const key = `${type}-opacity`;
     const opacity = paint[key] ?? 1;
     return {
         ...paint,
         [key]: ['case', ['==', ['typeof', ['get', c.property]], 'number'], opacity, 0],
     };
+}
+
+/** The colour a paint draws its features with: fill, circle or line. */
+const colourOf = (paint) => paint?.['fill-color'] ?? paint?.['circle-color'] ?? paint?.['line-color'];
+
+const RAMPS = ['interpolate', 'interpolate-hcl', 'interpolate-lab'];
+
+/**
+ * The part of a colour expression that turns a value into a colour: its
+ * `match`, `step` or `interpolate`, with the property that reads.
+ *
+ * Our catalog's styles wrap it in a `case` that gives features with no value
+ * one grey, and most read the property through `to-string` or `to-number`.
+ * The wrapper is taken off when its conditions read that same property alone
+ * and it adds a single neutral colour, which stands for "no value" as a
+ * `match`'s fallback does. Any other `case` says more than its inner
+ * expression, so it is not read.
+ *
+ * @returns {{expr: Array, property: string|null, plain: boolean, guarded: boolean}|null}
+ *   plain - the property is read as it is; guarded - a `case` was taken off
+ */
+export function valueColour(expr) {
+    if (!Array.isArray(expr)) return null;
+    if (expr[0] === 'match' || expr[0] === 'step' || RAMPS.includes(expr[0])) {
+        const input = RAMPS.includes(expr[0]) ? expr[2] : expr[1];
+        return { expr, property: propertyRead(input), plain: input?.[0] === 'get', guarded: false };
+    }
+    if (expr[0] !== 'case') return null;
+    const outputs = [...expr.filter((_, i) => i >= 2 && i % 2 === 0 && i < expr.length - 1), expr[expr.length - 1]];
+    const inner = outputs.filter(Array.isArray);
+    const flat = new Set(outputs.filter(o => !Array.isArray(o)));
+    if (inner.length !== 1 || flat.size !== 1 || !isNeutral([...flat][0])) return null;
+    const read = valueColour(inner[0]);
+    if (!read?.property) return null;
+    const tested = new Set();
+    for (let i = 1; i < expr.length - 1; i += 2) propertiesIn(expr[i], tested);
+    if (tested.size !== 1 || !tested.has(read.property)) return null;
+    return { ...read, guarded: true };
+}
+
+/** The property an input reads, through a conversion with or without a default. */
+function propertyRead(input) {
+    if (!Array.isArray(input)) return null;
+    if (input[0] === 'get') return typeof input[1] === 'string' && input.length === 2 ? input[1] : null;
+    if (['to-string', 'to-number', 'coalesce'].includes(input[0]) && input.slice(2).every(x => !Array.isArray(x))) return propertyRead(input[1]);
+    return null;
+}
+
+/** Every property an expression reads or tests for. */
+function propertiesIn(x, out) {
+    if (!Array.isArray(x)) return;
+    if ((x[0] === 'get' || x[0] === 'has') && typeof x[1] === 'string') out.add(x[1]);
+    else x.forEach(y => propertiesIn(y, out));
+}
+
+/** Whether a colour is a grey, white, black or clear. */
+function isNeutral(colour) {
+    const c = String(colour).trim().toLowerCase();
+    if (/^(transparent|white|black|(light|dark|dim)?gr[ae]y|silver|gainsboro)$/.test(c) || /^rgba\(.*,\s*0(\.0+)?\)$/.test(c)) return true;
+    const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(c)?.[1];
+    if (!hex) return false;
+    const rgb = (hex.length === 3 ? [...hex].map(h => h + h) : hex.match(/../g)).map(h => parseInt(h, 16));
+    return Math.max(...rgb) - Math.min(...rgb) <= 16;
 }
 
 /**
@@ -234,25 +303,24 @@ export function guardMissingValues(type, paint) {
  *           {property: string, kind: 'continuous', range: [number, number]}|null}
  */
 export function describeColor(paint) {
-    const expr = paint?.['fill-color'] ?? paint?.['circle-color'] ?? paint?.['line-color'];
-    if (!Array.isArray(expr)) return null;
-    const prop = (x) => (Array.isArray(x) && x[0] === 'get' && typeof x[1] === 'string' ? x[1] : null);
-    if (expr[0] === 'match' && prop(expr[1])) {
+    const { expr, property } = valueColour(colourOf(paint)) || {};
+    if (!property) return null;
+    if (expr[0] === 'match') {
         const values = [];
         for (let i = 2; i < expr.length - 1; i += 2) {
             const label = expr[i];
             if (Array.isArray(label)) values.push(...label);
             else values.push(label);
         }
-        return { property: prop(expr[1]), kind: 'categorical', values };
+        return { property, kind: 'categorical', values };
     }
-    if ((expr[0] === 'interpolate' || expr[0] === 'interpolate-hcl' || expr[0] === 'interpolate-lab') && prop(expr[2])) {
+    if (RAMPS.includes(expr[0])) {
         const stops = expr.slice(3).filter((_, i) => i % 2 === 0).filter(v => typeof v === 'number');
-        if (stops.length) return { property: prop(expr[2]), kind: 'continuous', range: [Math.min(...stops), Math.max(...stops)] };
+        if (stops.length) return { property, kind: 'continuous', range: [Math.min(...stops), Math.max(...stops)] };
     }
-    if (expr[0] === 'step' && prop(expr[1])) {
+    if (expr[0] === 'step') {
         const stops = expr.slice(3).filter((_, i) => i % 2 === 0).filter(v => typeof v === 'number');
-        if (stops.length) return { property: prop(expr[1]), kind: 'continuous', range: [Math.min(...stops), Math.max(...stops)] };
+        if (stops.length) return { property, kind: 'continuous', range: [Math.min(...stops), Math.max(...stops)] };
     }
     return null;
 }
