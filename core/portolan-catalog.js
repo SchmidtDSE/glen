@@ -32,7 +32,7 @@ import {
 import { findCollections } from '../app/catalog-tree.js';
 import { cogTileUrl, normalizeLegendClasses, MAX_TILE_URL } from '../app/cog-tiles.js';
 import { searchApi, IMAGERY_DEFAULTS } from '../app/stac-imagery.js';
-import { legendFromPaint } from '../app/legend-helpers.js';
+import { legendForStyle } from '../app/legend-helpers.js';
 import { resolveFrameSource } from '../app/raster-frames.js';
 
 const DEFAULT_TITILER = 'https://titiler.nrp-nautilus.io';
@@ -401,7 +401,7 @@ export class PortolanCatalog {
             filter: s.default_filter || chosen?.filter || null,
             paramFilters: Array.isArray(s.param_filters) ? s.param_filters : null,
             ...panelFields(dataset, s),
-            ...vectorLegend(s, s.paint ? null : chosen?.paint),
+            ...vectorLegend(s, s.paint ? null : chosen),
             geojson: !!v.geojson,
             control: s.control && s.control.bind !== 'frame' ? s.control : null,
             animation: animationFor(s.animation, dataset),
@@ -853,9 +853,9 @@ export function exportCatalogView(catalog) {
  * `match`, a colorbar for a ramp). Paint set in config gets a legend only
  * when config asks for one, as in the full app.
  */
-function vectorLegend(s, catalogPaint) {
+function vectorLegend(s, style) {
     const fromConfig = s.legend_type || s.legend_classes;
-    const derived = !fromConfig && catalogPaint ? legendFromPaint(catalogPaint) : { legendType: null, legendClasses: null };
+    const derived = !fromConfig && style ? legendForStyle(style) : { legendType: null, legendClasses: null };
     return {
         legendType: s.legend_type || (s.legend_classes ? 'categorical' : null) || derived.legendType,
         legendClasses: normalizeLegendClasses(s.legend_classes) || derived.legendClasses,
