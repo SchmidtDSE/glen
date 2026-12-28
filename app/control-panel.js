@@ -5,6 +5,8 @@
  * stops, a two-handle range over the same stops, and a menu for long lists.
  * A control that takes several picks is toggle pills, or past eight options
  * a menu with a checklist, grouped, and a filter box past twelve.
+ * A span of numbers (min, max, step) is a slider with no stops, or a box to
+ * type in, which shows base plus difference when the control has a base.
  * It goes first in the layer panel, in the floating and sidebar layouts alike,
  * and shares the section with the map's filter sliders and players
  * (settings-section.js).
@@ -15,7 +17,7 @@
  * drill-down whose `when` stops matching, redraws here from the bus.
  */
 
-import { optionValue, optionLabel, controlKind, paramValueLabel, rangeValue, optionGroups, toggleValue, toggleGroup } from './params.js';
+import { optionValue, optionLabel, controlKind, paramDefault, paramValueLabel, rangeValue, optionGroups, toggleValue, toggleGroup, isNumberParam, numberValue, shownNumber } from './params.js';
 import { settingsList, refreshSettings, SETTING } from './settings-section.js';
 
 /** Past this many stops, label only every few, so the labels do not collide. */
@@ -103,12 +105,14 @@ export class ControlPanel {
         head.append(label, readout);
         row.appendChild(head);
         const set = (v) => this.bus.set(p.id, v);
-        const values = p.options.map(optionValue);
+        const values = (p.options || []).map(optionValue);
         const indexOf = (v) => values.findIndex(x => String(x) === String(v));
         const kind = controlKind(p);
         let sync;
 
-        if (kind === 'pills' || kind === 'menu') {
+        if (isNumberParam(p)) {
+            sync = this._numberControl(p, { row, name, readout, set, box: kind === 'number' });
+        } else if (kind === 'pills' || kind === 'menu') {
             const has = (v, x) => (v || []).some(y => String(y) === String(x));
             const cur = () => this.bus.values[p.id];
             if (kind === 'pills') {
@@ -312,6 +316,57 @@ export class ControlPanel {
             };
         }
         return { row, sync };
+    }
+
+    /** A span of numbers: a slider, or a box to type in. Returns its sync. */
+    _numberControl(p, { row, name, readout, set, box }) {
+        const input = this.doc.createElement('input');
+        input.type = box ? 'number' : 'range';
+        input.setAttribute('aria-label', name);
+        const label = (v) => paramValueLabel(p, v, this.bus.base(p.id));
+        if (!box) {
+            const wrap = this.doc.createElement('div');
+            wrap.className = 'param-slider';
+            wrap.style.setProperty('--n', '1');
+            input.classList.add('param-span-slider');
+            input.min = String(p.min);
+            input.max = String(p.max);
+            input.step = String(p.step);
+            const show = (v) => {
+                readout.textContent = label(v);
+                input.setAttribute('aria-valuetext', readout.textContent);
+            };
+            input.addEventListener('input', () => show(numberValue(p, input.value)));
+            input.addEventListener('change', () => set(input.value));
+            wrap.appendChild(input);
+            row.appendChild(wrap);
+            return (v) => { input.value = String(v); show(v); };
+        }
+        input.className = 'param-number';
+        input.step = String(p.step);
+        row.appendChild(input);
+        const base = () => (p.base ? this.bus.base(p.id) : 0);
+        const sync = (v) => {
+            const b = base();
+            // a base still to come, or none for this subject: nothing to type against
+            input.disabled = b === null;
+            input.value = b === null ? '' : String(shownNumber(p, v, b));
+            input.min = b === null ? '' : String(shownNumber(p, p.min, b));
+            input.max = b === null ? '' : String(shownNumber(p, p.max, b));
+            readout.textContent = label(v);
+        };
+        input.addEventListener('change', () => {
+            const b = base();
+            const typed = input.value.trim();
+            if (b !== null) {
+                // emptied, it goes back to where it starts; past an end, to that end
+                const v = typed === '' || !Number.isFinite(Number(typed)) ? paramDefault(p) : Number((Number(typed) - b).toFixed(12));
+                set(Math.min(p.max, Math.max(p.min, v)));
+            }
+            // a value that came out the same changes no token, so no sync follows
+            sync(this.bus.values[p.id]);
+        });
+        return sync;
     }
 }
 

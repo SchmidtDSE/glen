@@ -24,8 +24,8 @@ explorer in one page, the explorer's SQL read unchanged
 | `{{ID}}`, `{{NAME}}`, `{{CELLS}}` and the list row's columns as tokens | Yes |
 | Sections inline or in their own files | Yes |
 | Cards `number`, `table`, `strip`, `text` and v4's chart types | `number`, `bar`, `strip`, `table` and `text`. `line`, `scatter` and `histogram` cards wait for a page that needs them; v4's chart tool still draws them. |
-| A `map` card drawn as a live hex layer | Not yet (ca-ccca5). |
-| A `number` control with a minimum, maximum and step | Not yet (ca-ccca5). |
+| A `map` card drawn as a live hex layer | As a live hex layer over the report's tokens, with a section's `when` (SchmidtDSE/glen#664), not a card. |
+| A `number` control with a minimum, maximum and step | Yes, with a `base` read from a query (SchmidtDSE/glen#626). |
 | Peers queries, filtered by `id` in the browser | Yes. A subject's cards read the rows with its id, and choosing another subject re-runs nothing. |
 | The Table tab, with weights the reader changes | Yes, with `sections`, `weights` (by section, or `section.variable` with `reverse`), an optional `scope` that ranks a subset, `map` colours and `open`. Values are rounded to 6 significant digits before ranking, so precomputed and live rows give the same scores. |
 | One agent tool to choose a subject | `choose_subject`, and `get_ranking` for the Table tab. Both are defined once in `core/report.js`, and their wording comes from the config. |

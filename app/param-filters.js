@@ -50,7 +50,7 @@ export function paramFilterExpr(entries, params, values, context = null) {
         const keep = [];
         let all = false;
         for (const v of chosen) {
-            const o = p.options.find(x => String(optionValue(x)) === String(v));
+            const o = p.options?.find(x => String(optionValue(x)) === String(v));
             if (e.values) {
                 const field = o && typeof o === 'object' ? o[e.values] : undefined;
                 if (field === undefined || field === null) { all = true; break; }

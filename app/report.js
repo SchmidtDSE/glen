@@ -537,7 +537,7 @@ export class Report {
         } catch (err) {
             return Promise.reject(err);
         }
-        return this._sql(sql);
+        return this.runSql(sql);
     }
 
     /**
@@ -546,7 +546,7 @@ export class Report {
      * all of them share one run, and a subject chosen again is drawn from its
      * earlier rows. A failed run is forgotten, so the next asks again.
      */
-    _sql(sql) {
+    runSql(sql) {
         if (!this._runs.has(sql)) {
             if (this._runs.size > 200) this._runs.clear();
             const p = this.query(sql);
@@ -654,7 +654,7 @@ export class Report {
             const key = `${ref.id}|${section.id}/${q.name}`;
             this.refResults.run(key, {
                 fill: () => expand(q.sql, this.tokens(this._refRow(ref)), `query "${q.name}" for reference "${ref.id}"`),
-                exec: (sql) => this._sql(sql),
+                exec: (sql) => this.runSql(sql),
                 onDone: () => this._renderSection(section),
             });
         }
@@ -1432,7 +1432,7 @@ export class Report {
         }
         const { changed } = this.results.run(key, {
             fill: () => expand(q.sql, this.tokens(), `query "${q.name}" of section "${section.id}"`),
-            exec: (sql) => this._sql(sql),
+            exec: (sql) => this.runSql(sql),
             onDone: () => {
                 this._renderSection(section);
                 this._resultsChanged();

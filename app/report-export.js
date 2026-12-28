@@ -15,7 +15,7 @@
  */
 
 import { escapeHtml } from './chart-format.js';
-import { paramDefault, paramValueLabel } from './params.js';
+import { paramDefault } from './params.js';
 
 /** Rows in a query's output, as many as the export shows. */
 const OUTPUT_ROWS = 20;
@@ -163,7 +163,7 @@ export function reportSettings(params) {
         const v = params.values[p.id];
         const def = paramDefault(p);
         if (String(v) === String(def)) continue;
-        out.push({ id: p.id, label: p.label || p.id, value: paramValueLabel(p, v) });
+        out.push({ id: p.id, label: p.label || p.id, value: params.valueLabel(p) });
     }
     return out;
 }
@@ -194,7 +194,7 @@ function reportVars(report, { appTitle, now, url = '' }) {
         date: now.toISOString().slice(0, 10),
         url,
     };
-    for (const p of report.params?.params || []) vars[p.id] = paramValueLabel(p, report.params.values[p.id]);
+    for (const p of report.params?.params || []) vars[p.id] = report.params.valueLabel(p);
     return vars;
 }
 

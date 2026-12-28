@@ -139,7 +139,9 @@ The parts in bold are the seams that remain.
 4. **New parts in flight.** SchmidtDSE/glen#651's `when: {section}` goes into
    the one matcher's context, and a measure's map is a live hex layer with
    that `when`, not a new hook. SchmidtDSE/glen#626's number control is an
-   ordinary control, with a range and a base read from a query.
+   ordinary control, with a range and a base read from a query. Done: its
+   token is the difference from the base (`app/param-base.js`), so no SQL
+   waits for the base or runs with the last subject's.
 
 ## Rules for new work
 

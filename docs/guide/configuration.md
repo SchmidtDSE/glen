@@ -1528,15 +1528,29 @@ A control is written in the form of a glen-charts param: an id, a label, a token
 | `id` | **Required.** Letters, digits, `_` and `-`. It is the control's key in the [page's link](#links-to-the-current-view); a control called `map`, `layers` or `harness` is left out of the link. |
 | `label` | Text shown on the control. |
 | `token` | The token's name, used as `{{TOKEN}}` in SQL. Defaults to the id in capitals. |
-| `options` | **Required.** The choices: values, or objects with `value`, `label` and `tokens`. The value is always one of these, so it is safe in SQL. |
-| `control` | How it is drawn: `"segmented"` (buttons), `"select"` (a menu), `"slider"` (one of ordered options) or `"range"` (two handles over ordered stops). Without it, five options or fewer are buttons and more are a menu. |
-| `default` | The starting value; two options for a range. Defaults to the first option, or a range's full span. |
+| `options` | **Required**, unless `min` and `max` are given. The choices: values, or objects with `value`, `label` and `tokens`. The value is always one of these, so it is safe in SQL. |
+| `min`, `max`, `step` | A span of numbers in place of `options`; `step` defaults to 1. See [a number in a span](#a-number-in-a-span). |
+| `base` | With `min` and `max`: a number for the report's subject that the control's value is a difference from. See [a number in a span](#a-number-in-a-span). |
+| `control` | How it is drawn: `"segmented"` (buttons), `"select"` (a menu), `"slider"` (one of ordered options) or `"range"` (two handles over ordered stops). Without it, five options or fewer are buttons and more are a menu. With `min` and `max`, `"slider"` (the default) or `"number"` (a box to type in). |
+| `default` | The starting value; two options for a range. Defaults to the first option, a range's full span, or a span's `min` (with a `base`, no difference from it). |
 | `format` | A label for bare option values, with `{}` for the value: `"{} km"`. |
 | `when` | `{ "<control id>": value or [values] }`: show the control only at those settings of the controls before it. Elsewhere it is hidden and held at its default. `kind`, a kind id of the [report's subject](#subject) or `region` or a list of them, shows the control only while the subject is of that kind; there it is hidden but keeps its value, and the agent cannot set it ([#627](https://github.com/SchmidtDSE/glen/issues/627)). `tab` and `not` work as for a [section](#report-and-table) ([#648](https://github.com/SchmidtDSE/glen/issues/648)), and so does `section`, the report's section on show in one-at-a-time mode ([#651](https://github.com/SchmidtDSE/glen/issues/651)). |
 | `tokens` | On a range, the two token names, low then high. Defaults to `{{TOKEN_MIN}}` and `{{TOKEN_MAX}}`. |
 | `all_label` | On a range, what to show when the full span is chosen, such as "All years". |
 
-**In the link.** A control away from its default is in the page's address under its id, `?years=2010,2020&land=soy`, and a link with those keys opens with the controls set, before any chart is drawn. A value that is not one of the control's options is ignored, so a hand-edited link cannot reach the SQL. A control the agent made is written too, but a link opened in a new session has no such control, so its key is ignored.
+**In the link.** A control away from its default is in the page's address under its id, `?years=2010,2020&land=soy`, and a link with those keys opens with the controls set, before any chart is drawn. A value that is not one of the control's options, or not a number in its span, is ignored, so a hand-edited link cannot reach the SQL. A control the agent made is written too, but a link opened in a new session has no such control, so its key is ignored.
+
+#### A number in a span
+
+A control with `min` and `max` in place of `options` takes any number between them, on steps of `step` from `min` ([#626](https://github.com/SchmidtDSE/glen/issues/626)). It is a slider, or with `"control": "number"` a box to type in. A typed number is moved to the nearest step, one past an end to that end, and an emptied box goes back to the default.
+
+```json
+{ "id": "adjust", "label": "Leaf threshold", "token": "ADJUST", "control": "number",
+  "min": -10, "max": 10, "step": 0.01, "format": "{} °C",
+  "base": { "query": "exposure/team", "field": "team_c" } }
+```
+
+In an app with a [report](#report-and-table), `base` names one of a section's queries, as `"section/query"`, and a field of its first row (for a `peers` query, the subject's row). The control then starts at that number for each subject. The reader sees and types absolute numbers, here degrees, while `min`, `max`, `default`, the link and the token are all the **difference** from the base: with a measured value of 45.01 °C, typing 46 sets `{{ADJUST}}` to 0.99, for SQL such as `team_c + {{ADJUST}}`. A new subject keeps the difference and takes its own base. The box waits, empty, until the base is known, and stays so for a subject that has none. Give the base a small query of its own that does not use the control's token, since a query that does would run again for each change.
 
 **An option's `tokens`** are bound while it is chosen, so one choice can set a dataset's path, its value column and a unit label together. They are config text, not reader input, so they are safe in SQL.
 

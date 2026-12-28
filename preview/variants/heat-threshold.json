@@ -1,0 +1,214 @@
+{
+  "view": {
+    "center": [
+      -119.4,
+      37.2
+    ],
+    "zoom": 5.2
+  },
+  "theme": "light",
+  "default_basemap": "plain",
+  "chat": false,
+  "collections": [],
+  "header": {
+    "enabled": true,
+    "mode": "solid",
+    "title": "Plant heat exposure"
+  },
+  "subject": {
+    "label": "Species",
+    "plural": "Species",
+    "pick": [
+      "search"
+    ],
+    "list": "WITH r AS (SELECT species_code, h3_cell_to_lng(h7) AS x, h3_cell_to_lat(h7) AS y FROM read_parquet('s3://public-ca-ccca5/calflora-ranges/hex/h0=*/data_0.parquet', hive_partitioning = true)) SELECT s.species_code AS id, s.scientific_name || ' (' || s.species_code || ')' AS name, min(x) - 0.1 AS xmin, min(y) - 0.1 AS ymin, max(x) + 0.1 AS xmax, max(y) + 0.1 AS ymax FROM r JOIN read_parquet('s3://public-ca-ccca5/calflora-ranges/species.parquet') s USING (species_code) GROUP BY ALL ORDER BY name",
+    "default": "PINPON",
+    "hint": "Type part of a scientific name or a six-letter Calflora code."
+  },
+  "sections": [
+    {
+      "id": "exposure",
+      "label": "Days above threshold",
+      "color": "#c2410c",
+      "blurb": "The mean number of days a year on which the daily maximum air temperature reaches the air threshold, across the species' range.",
+      "method": "Every cell of the species' Calflora range is included, whether or not the species has been recorded there. Each range cell (H3 resolution 8) takes the value of the LOCA2 cell (resolution 7) that contains it. The leaf threshold is the species' Tcrit or T50, the project team's provisional measured mean, plus any change set in the settings. The air threshold is the leaf threshold minus the leaf-to-air offset; a day counts when its maximum air temperature is at or above it. Values are mean days a year over the 30-year period, averaged across three climate models. Day counts are tabulated on a 0.5 °C grid, so the threshold is interpolated linearly between the two grid rows around it. Below 20 °C there is no value. Above 60 °C, which a negative offset reaches, the count is 0 when no range cell has any days at 60 °C, and otherwise there is no value for the whole range. Means and shares are weighted by area over the range cells inside the LOCA2 domain, which ends near 29.6°N, so a few range cells in Baja California are left out; numerator and denominator always use the same cells.",
+      "queries": {
+        "summary": {
+          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/ca-ccca5@57b62ec6c7c4763783d295538d8afd1e01b9ee77/explorer/config/themes/exposure/summary.sql"
+        },
+        "by_period": {
+          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/ca-ccca5@57b62ec6c7c4763783d295538d8afd1e01b9ee77/explorer/config/themes/exposure/by-period.sql"
+        },
+        "by_offset": {
+          "file": "https://cdn.jsdelivr.net/gh/boettiger-lab/ca-ccca5@57b62ec6c7c4763783d295538d8afd1e01b9ee77/explorer/config/themes/exposure/by-offset.sql"
+        },
+        "team": "SELECT CASE '{{METRIC}}' WHEN 'tcrit' THEN Tcrit ELSE T50 END AS team_c FROM read_csv('https://raw.githubusercontent.com/boettiger-lab/ca-ccca5/main/data/species_T50_Tcrit_means.csv') WHERE species_code = '{{ID}}'"
+      },
+      "cards": [
+        {
+          "type": "number",
+          "query": "summary",
+          "field": "leaf_c",
+          "label": "Leaf threshold",
+          "format": "tempC",
+          "detail_field": "team_c",
+          "detail_format": "num1",
+          "detail_template": "The team's value is {} °C."
+        },
+        {
+          "type": "number",
+          "query": "summary",
+          "field": "tau_c",
+          "label": "Air threshold",
+          "format": "tempC",
+          "note": "This is the leaf threshold minus the offset."
+        },
+        {
+          "type": "number",
+          "query": "summary",
+          "field": "mean_days",
+          "label": "Mean days a year above threshold",
+          "format": "num1",
+          "note": "This is the area-weighted mean over the range."
+        },
+        {
+          "type": "number",
+          "query": "summary",
+          "field": "share_1day",
+          "label": "Share of range with at least one day a year",
+          "format": "pct"
+        },
+        {
+          "type": "number",
+          "query": "summary",
+          "field": "share_10days",
+          "label": "Share of range with ten or more days a year",
+          "format": "pct"
+        },
+        {
+          "type": "number",
+          "query": "summary",
+          "field": "max_margin_c",
+          "label": "Largest margin above threshold",
+          "format": "degC",
+          "note": "The hottest range cell's mean annual maximum minus the air threshold. A negative value means no cell reaches it in an average year."
+        },
+        {
+          "type": "bar",
+          "title": "Mean days above threshold by period",
+          "subtitle": "The mean is shown for the whole range and for the cells where the species has been recorded.",
+          "query": "by_period",
+          "category": "period_label",
+          "format": "num1",
+          "label_width": 200,
+          "series": [
+            {
+              "field": "mean_days",
+              "label": "Whole range",
+              "color": "#c2410c"
+            },
+            {
+              "field": "mean_days_observed",
+              "label": "Recorded cells",
+              "color": "#7c8a99"
+            }
+          ]
+        },
+        {
+          "type": "bar",
+          "title": "Mean days above threshold by offset",
+          "subtitle": "The heat tolerance and period are held fixed while the offset varies.",
+          "query": "by_offset",
+          "category": "offset_label",
+          "format": "num1",
+          "label_width": 200,
+          "label_lines": 2,
+          "series": [
+            {
+              "field": "mean_days",
+              "label": "Mean days a year",
+              "color": "#c2410c"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "plugins": [
+    {
+      "url": "core/plugins/mcp.js",
+      "options": {
+        "url": "https://ca-ccca5.nrp-nautilus.io/api/mcp"
+      }
+    },
+    {
+      "url": "core/plugins/controls.js",
+      "options": {
+        "controls": [
+          {
+            "id": "metric",
+            "label": "Heat tolerance",
+            "token": "METRIC",
+            "options": [
+              {
+                "value": "tcrit",
+                "label": "Tcrit"
+              },
+              {
+                "value": "t50",
+                "label": "T50"
+              }
+            ],
+            "default": "tcrit"
+          },
+          {
+            "id": "adjust",
+            "label": "Leaf threshold",
+            "token": "ADJUST",
+            "control": "number",
+            "min": -10,
+            "max": 10,
+            "step": 0.01,
+            "default": 0,
+            "format": "{} °C",
+            "base": {
+              "query": "exposure/team",
+              "field": "team_c"
+            }
+          },
+          {
+            "id": "offset",
+            "label": "Leaf-to-air offset",
+            "token": "OFFSET",
+            "control": "slider",
+            "min": -20,
+            "max": 20,
+            "step": 0.5,
+            "default": 10,
+            "format": "{} °C"
+          },
+          {
+            "id": "period",
+            "label": "Climate period",
+            "token": "PERIOD",
+            "options": [
+              {
+                "value": "hist",
+                "label": "1985–2014"
+              },
+              {
+                "value": "ssp370-mid",
+                "label": "SSP3-7.0 2040–2069"
+              },
+              {
+                "value": "ssp370-end",
+                "label": "SSP3-7.0 2070–2099"
+              }
+            ],
+            "default": "hist"
+          }
+        ]
+      }
+    }
+  ]
+}
