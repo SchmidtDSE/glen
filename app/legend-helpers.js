@@ -183,8 +183,9 @@ export function legendFromPaint(paint) {
  * A published style's legend: the class names its publisher gives in
  * `glen:legend`, else what its paint implies ({@link legendFromPaint}).
  *
- * The names are used only when every colour they name is in the paint, so the
- * legend cannot disagree with the map. Each class gets the value it stands for
+ * The names are used only when every colour they name is in the paint (the
+ * outline's, when the fill is clear), so the legend cannot disagree with the
+ * map. Each class gets the value it stands for
  * where the paint's `match` tells: set_legend names a class by its value, and
  * the agent filters on it.
  *
@@ -202,7 +203,9 @@ function publishedClasses(style) {
     const given = (style?.publishedClasses || []).filter(c => typeof c?.label === 'string' && c.label && typeof c.color === 'string');
     if (!given.length || given.length !== style.publishedClasses.length) return null;
     const key = (c) => c.trim().toLowerCase();
-    const drawn = JSON.stringify(primaryColorValue(style.paint) ?? '').toLowerCase();
+    // A clear fill shows only its outline (SchmidtDSE/glen#573).
+    const clear = style.outlinePaint && style.paint?.['fill-opacity'] === 0;
+    const drawn = JSON.stringify(primaryColorValue(clear ? style.outlinePaint : style.paint) ?? '').toLowerCase();
     if (!given.every(c => drawn.includes(`"${key(c.color)}"`))) return null;
     const byColour = new Map();
     for (const { value, color } of deriveCategoricalLegend(style.paint)?.classes || []) {

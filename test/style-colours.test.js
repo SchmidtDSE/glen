@@ -61,6 +61,14 @@ describe('a publisher\'s legend', () => {
         expect(legendForStyle(null)).toEqual({ legendType: null, legendClasses: null, legendPublished: false });
     });
 
+    it('counts the outline\'s colour when the fill is clear', () => {
+        // as utah/ugs-uranium publishes its area boundaries
+        const publishedClasses = [{ label: 'Uranium area', color: '#6A1B9A' }];
+        const style = { paint: { 'fill-color': '#000000', 'fill-opacity': 0 }, outlinePaint: { 'line-color': '#6A1B9A' }, publishedClasses };
+        expect(legendForStyle(style)).toMatchObject({ legendPublished: true, legendClasses: [{ name: 'Uranium area', 'color-hint': '#6A1B9A' }] });
+        expect(legendForStyle({ ...style, paint: { 'fill-color': '#000000', 'fill-opacity': 0.4 } }).legendPublished).toBe(false);
+    });
+
     it('is read from the style\'s metadata', () => {
         const doc = { metadata: { 'glen:legend': { type: 'categorical', classes: DAC_CLASSES } }, layers: [{ type: 'fill', paint: fill(DAC) }] };
         expect(styleToLayer(doc).publishedClasses).toEqual(DAC_CLASSES);
