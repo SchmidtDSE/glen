@@ -122,7 +122,7 @@ body.theme-dark {
     --panel-bg-strong: rgba(17, 27, 46, 0.97);
     --panel-fg: #e8eef7;
     --panel-fg-muted: rgba(232, 238, 247, 0.62);
-    --panel-fg-faint: rgba(232, 238, 247, 0.4);
+    --panel-fg-faint: rgba(232, 238, 247, 0.55);
     --panel-line: rgba(255, 255, 255, 0.16);
     --panel-hover: rgba(255, 255, 255, 0.1);
     --panel-shadow: rgba(0, 0, 0, 0.5);
@@ -176,7 +176,7 @@ body.theme-dark {
         --panel-bg-strong: rgba(17, 27, 46, 0.97);
         --panel-fg: #e8eef7;
         --panel-fg-muted: rgba(232, 238, 247, 0.62);
-        --panel-fg-faint: rgba(232, 238, 247, 0.4);
+        --panel-fg-faint: rgba(232, 238, 247, 0.55);
         --panel-line: rgba(255, 255, 255, 0.16);
         --panel-hover: rgba(255, 255, 255, 0.1);
         --panel-shadow: rgba(0, 0, 0, 0.5);
@@ -1792,6 +1792,13 @@ body.theme-dark .app-header-logo--dark {
 #sidebar-layers-pane button:focus-visible,
 #sidebar-layers-pane select:focus-visible,
 #sidebar-layers-pane input:focus-visible,
+#sidebar-layers-pane summary:focus-visible,
+.report-card-body:focus-visible,
+.sidebar-resize-handle:focus-visible,
+.sidebar-tab:focus-visible,
+#sidebar-hide:focus-visible,
+#sidebar-show-btn:focus-visible,
+.skip-link:focus-visible,
 #legend button:focus-visible,
 #map-overlay-rail button:focus-visible,
 #map-overlay-rail input:focus-visible {
@@ -1799,6 +1806,21 @@ body.theme-dark .app-header-logo--dark {
     outline-offset: 2px;
     border-radius: 4px;
 }
+
+/* The first tab stop, off screen until it has focus (WCAG 2.4.1). */
+.skip-link {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 10000;
+    padding: 8px 14px;
+    border: 1px solid var(--chrome-line);
+    border-radius: 6px;
+    background: var(--chrome-bg-raised);
+    color: var(--chrome-fg);
+    font: 600 14px/1.3 system-ui, sans-serif;
+}
+.skip-link:not(:focus) { transform: translateY(-200%); }
 
 /* Honour a reduced-motion preference: the transitions here are decorative,
    and the trajectory/slider autoplay is motion the viewer did not start. */
@@ -2520,7 +2542,7 @@ body.theme-dark .app-header-logo--dark {
 .report-number-ref {
     margin-top: 2px;
     font-size: 11.5px;
-    color: var(--text-3);
+    color: var(--text-2);
     font-variant-numeric: tabular-nums;
 }
 .report-strip-ref {

@@ -78,6 +78,7 @@ export class CardFrame {
         this.statusEl.setAttribute('role', 'status');
         this.el.append(this.head, this.subtitleEl, this.body, this.noteEl, this.statusEl);
         this.setText({ title, subtitle, note });
+        scrollByKeyboard(this.body, () => this.titleEl.textContent);
     }
 
     /** The figure type, as the card's report-card--<type> class. */
@@ -173,6 +174,27 @@ export function openEnlarged(doc, { title = '', draw }) {
     const figure = draw({ width, height: Math.round(width * 0.55) });
     if (figure) body.replaceChildren(figure);
     return dialog;
+}
+
+/**
+ * Let the keyboard reach a figure wider than its card, such as a table, while
+ * it scrolls (WCAG 2.1.1, SchmidtDSE/glen#366). Not every browser makes a
+ * scrolling box a tab stop itself, and one that does not scroll is no stop.
+ */
+function scrollByKeyboard(el, name) {
+    const Observer = el.ownerDocument.defaultView?.ResizeObserver;
+    if (!Observer) return;
+    new Observer(() => {
+        const scrolls = el.scrollWidth > el.clientWidth + 1
+            && /auto|scroll/.test(el.ownerDocument.defaultView.getComputedStyle(el).overflowX);
+        if (!scrolls) {
+            for (const a of ['tabindex', 'role', 'aria-label']) el.removeAttribute(a);
+            return;
+        }
+        el.tabIndex = 0;
+        el.setAttribute('role', 'group');
+        el.setAttribute('aria-label', name() || 'Figure');
+    }).observe(el);
 }
 
 function button(doc, className, label, text) {

@@ -2930,6 +2930,7 @@ export class MapManager {
             const select = document.createElement('select');
             select.className = 'version-select';
             select.id = `version-${safeId}`;
+            select.setAttribute('aria-label', `${tg.name}: version`);
             for (const l of labels) {
                 const opt = document.createElement('option');
                 opt.value = l;
@@ -3124,6 +3125,7 @@ export class MapManager {
             const select = document.createElement('select');
             select.className = 'version-select';
             select.id = `version-${safeId}`;
+            select.setAttribute('aria-label', `${state.displayName}: version`);
             for (let i = 0; i < state.versions.length; i++) {
                 const opt = document.createElement('option');
                 opt.value = i;
@@ -3611,7 +3613,7 @@ export class MapManager {
         legend.innerHTML = `
             <div id="legend-header">
                 <h3>Legend</h3>
-                <button id="legend-toggle" title="Toggle legend">−</button>
+                <button id="legend-toggle" title="Toggle legend" aria-label="Show legend" aria-expanded="true" aria-controls="legend-content">−</button>
             </div>
             <div id="legend-content"></div>
         `;
@@ -3621,7 +3623,9 @@ export class MapManager {
 
         legend.querySelector('#legend-toggle').addEventListener('click', () => {
             const collapsed = this._legendContent.classList.toggle('collapsed');
-            legend.querySelector('#legend-toggle').textContent = collapsed ? '+' : '−';
+            const toggle = legend.querySelector('#legend-toggle');
+            toggle.textContent = collapsed ? '+' : '−';
+            toggle.setAttribute('aria-expanded', String(!collapsed));
         });
     }
 
