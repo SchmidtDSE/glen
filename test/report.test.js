@@ -869,7 +869,8 @@ describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
         const land = query.mock.calls.map(c => c[0]).find(s => s.startsWith('LAND OF LAND JOIN ('));
         expect(land).toMatch(/h3_polygon_wkt_to_cells/);
         expect(pane.querySelector('.report-subject').textContent).toBe('parcels');
-        expect(subjectLinkValue(report, row)).toBeNull();
+        // the drawing itself is under the link's `drawn` (SchmidtDSE/glen#506)
+        expect(subjectLinkValue(report, row)).toBe('area:drawn');
     });
 
     it('lists the cells when that is shorter than the polygons, and keeps filling when listing fails', async () => {
@@ -1084,6 +1085,26 @@ describe('a drawn or uploaded area (SchmidtDSE/glen#585)', () => {
         expect(pane.querySelector('.report-hint').textContent).toBe('Draw an area on the map.');
         btn('draw').click();
         expect(draw).toHaveBeenCalled();
+    });
+
+    it('opens a link to a drawn area on the area kind, and waits for the draw plugin to draw it (SchmidtDSE/glen#506)', async () => {
+        const { report } = await make();
+        const choose = vi.spyOn(report, 'choose');
+        await report.start({ initial: 'area:drawn' });
+        expect(report.kind).toBe('area');
+        expect(choose).not.toHaveBeenCalled();
+        const win = new EventTarget();
+        const off = wireShapes({ draw: { getGeometries: () => [SQUARE] } }, report, win);
+        const sources = [];
+        report.subscribe((row, { source }) => sources.push([row?.kind, source]));
+        win.dispatchEvent(new CustomEvent('region-drawn', { detail: { source: 'link' } }));
+        await vi.waitFor(() => expect(report.current.kind).toBe('area'));
+        // as the start's own subject, so a link's view is kept
+        expect(sources.at(-1)).toEqual(['area', 'start']);
+        // an upload is not in the link
+        const row = await report.chooseShape(null, { features: [{ type: 'Feature', properties: {}, geometry: SQUARE }], name: 'parcels' });
+        expect(subjectLinkValue(report, row)).toBeNull();
+        off();
     });
 
     it('takes a drawing or an upload as the subject while the area kind is on show', async () => {

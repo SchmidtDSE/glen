@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    parseMapView, formatMapView, parseLayerList, linkWith, updateLink, linkParams, bindMapLink, RESERVED_LINK_KEYS, freshLink,
+    formatDrawn, parseDrawn, MAX_DRAWN_CORNERS, parseMapView, formatMapView, parseLayerList, linkWith, updateLink, linkParams, bindMapLink, RESERVED_LINK_KEYS, freshLink,
 } from '../app/link-state.js';
 
 beforeEach(() => history.replaceState(null, '', '/app/'));
@@ -145,5 +145,31 @@ describe('freshLink', () => {
             .toBe('https://ex.org/maps/?app=padus');
         expect(freshLink('https://ex.org/maps/?layers=x&c=abc123&config=https%3A%2F%2Fex.org%2Fa.json'))
             .toBe('https://ex.org/maps/?config=https%3A%2F%2Fex.org%2Fa.json&c=abc123');
+    });
+});
+
+describe('a drawn area in the link (SchmidtDSE/glen#506)', () => {
+    const polygon = (ring) => ({ type: 'Polygon', coordinates: [[...ring, ring[0]]] });
+
+    it('goes there and back, to about a metre, and stays readable in the link', () => {
+        const value = formatDrawn(polygon([[-120.5, 37.25], [-120.1234567, 37.25], [-120.1, 37.6]]));
+        expect(value).toBe('-120.5,37.25_-120.12346,37.25_-120.1,37.6');
+        expect(parseDrawn(value)).toEqual(polygon([[-120.5, 37.25], [-120.12346, 37.25], [-120.1, 37.6]]));
+        expect(linkWith('https://app.test/?a=1', { drawn: value })).toBe(`/?a=1&drawn=${value}`);
+        expect(RESERVED_LINK_KEYS.has('drawn')).toBe(true);
+    });
+
+    it('leaves out nothing, holes and drawings of too many corners', () => {
+        const ring = Array.from({ length: MAX_DRAWN_CORNERS + 1 }, (_, i) => [i / 10, 1]);
+        expect(formatDrawn(polygon(ring))).toBeNull();
+        expect(formatDrawn(polygon(ring.slice(1)))).not.toBeNull();
+        expect(formatDrawn(undefined)).toBeNull();
+        expect(formatDrawn({ type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]], [[0, 0], [1, 0], [1, 1], [0, 0]]] })).toBeNull();
+    });
+
+    it('takes only corners on the globe from a link', () => {
+        for (const bad of [null, '', '1,2_3,4', '1,2_3,4_x,5', "1,2_3,4_5,6'); DROP", '1,2_3,4_5,91', '1,2_3,4_5', '1,2_3,4_5,6,7', Array(200).fill('1,2').join('_')]) {
+            expect(parseDrawn(bad), bad).toBeNull();
+        }
     });
 });

@@ -729,7 +729,8 @@ export class Report {
         this._pending = null;
         this._started = true;
         if (kind !== REGION) await this._loadList(kind);
-        if (want && !(want.kind === REGION && region)) this.choose(want.text, { kind: want.kind, source: want.source || 'start' });
+        // a drawn area comes from the draw plugin, once it has drawn it (SchmidtDSE/glen#506)
+        if (want && !(want.kind === REGION && region) && !isShapePick(this.kindOf(want.kind || kind)?.pick)) this.choose(want.text, { kind: want.kind, source: want.source || 'start' });
     }
 
     /**
@@ -960,6 +961,7 @@ export class Report {
         if (!feats.length) return null;
         this.shape = {
             kind: k.id, name: String(name), features: feats,
+            drawn: !Array.isArray(features),   // on the map, so a link can carry it
             columns: Array.isArray(features) && attributes ? featureColumns(feats, attributes) : [],
             filter: null, groupBy: null,
             points: !feats.some(f => isPoly(f.geometry)),

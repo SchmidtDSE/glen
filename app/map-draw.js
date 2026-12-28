@@ -99,7 +99,8 @@ export class MapDraw {
 
         // Wire draw events
         this.map.on('draw.create', (e) => this._onDrawCreate(e));
-        this.map.on('draw.update', () => {}); // silent update — no re-notification
+        // No new notice for a moved corner, but the link follows it.
+        this.map.on('draw.update', () => window.dispatchEvent(new CustomEvent('region-edited')));
         this.map.on('draw.delete', () => this._onDrawDelete());
         this.map.on('draw.modechange', (e) => {
             // If user presses Escape or finishes, update button state
@@ -156,6 +157,20 @@ export class MapDraw {
         this.draw.changeMode('draw_polygon');
         this._drawActive = true;
         this._updateButton();
+    }
+
+    /**
+     * Put an area on the map as if it had just been drawn, such as the one a
+     * link carries (SchmidtDSE/glen#506). The event says it came from there.
+     * @param {Object} geometry - a GeoJSON Polygon
+     */
+    setRegion(geometry) {
+        if (!this.draw) return;
+        this.draw.deleteAll();
+        [this._currentFeatureId] = this.draw.add({ type: 'Feature', properties: {}, geometry });
+        this._zoomAtDraw = this.map.getZoom();
+        this._updateButton();
+        window.dispatchEvent(new CustomEvent('region-drawn', { detail: { source: 'link' } }));
     }
 
     /** Whether a completed polygon exists. */

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('../app/map-draw.js', () => ({
-    MapDraw: class { constructor(map) { this.map = map; } async init() { this.ready = true; } getRegionWKT() { return null; } },
+    MapDraw: class { constructor(map) { this.map = map; } async init() { this.ready = true; } getRegionWKT() { return null; }
+        getGeometries() { return this.geometry ? [this.geometry] : []; } hasRegion() { return Boolean(this.geometry); } setRegion(g) { this.geometry = g; } },
 }));
 vi.mock('../app/upload-manager.js', () => ({
     POINT_CELL_COLUMNS: ['h10'],
@@ -32,6 +33,27 @@ describe('glen core draw and uploads plugins (#441)', () => {
         expect(c.draw).toMatchObject({ ready: true, map: { id: 'maplibre' } });
         expect(c.tools.registered).toEqual(['get_drawn_region']);
         expect(c.hooks).toHaveLength(1);
+    });
+
+    it('keeps the drawn area in the link, and draws a link\'s once the page is ready (SchmidtDSE/glen#506)', async () => {
+        const win = Object.assign(new EventTarget(), {
+            location: { href: 'https://app.test/?drawn=0,0_1,0_1,1', pathname: '/', search: '?drawn=0,0_1,0_1,1', hash: '' },
+            history: { state: null, replaceState: vi.fn() },
+        });
+        vi.stubGlobal('window', win);
+        try {
+            const c = ctx();
+            await draw.setup(c, {});
+            expect(c.draw.geometry).toBeUndefined();
+            c.hooks[0]({ agent: null, ui: null });
+            expect(c.draw.geometry.coordinates[0]).toEqual([[0, 0], [1, 0], [1, 1], [0, 0]]);
+            c.draw.geometry = { type: 'Polygon', coordinates: [[[0, 0], [2, 0], [2, 2], [0, 0]]] };
+            win.dispatchEvent(new Event('region-edited'));
+            expect(win.history.replaceState.mock.calls.at(-1)[2]).toBe('/?drawn=0,0_2,0_2,2');
+            c.draw.geometry = null;
+            win.dispatchEvent(new Event('region-cleared'));
+            expect(win.history.replaceState.mock.calls.at(-1)[2]).toBe('/');
+        } finally { vi.unstubAllGlobals(); }
     });
 
     it('uploads passes its options to the upload manager and adds the tool and notices', async () => {

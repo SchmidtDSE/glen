@@ -205,10 +205,13 @@ export function outlinesShown(report, kind, shown = report.kind) {
 /** The link's value for a subject: none for the region, `kind:id` among several kinds. */
 export function subjectLinkValue(report, row) {
     if (!row || row.kind === REGION) return null;
-    // a drawn or uploaded area lives in the page, not in a link
-    if (isShapePick(report.kindOf(row.kind)?.pick)) return null;
+    // An uploaded area lives in the page, not in a link. A drawn one is under
+    // `drawn` (core/plugins/draw.js), and this says that it is the subject.
+    const shape = isShapePick(report.kindOf(row.kind)?.pick);
+    if (shape && !report.shape?.drawn) return null;
+    const id = shape ? 'drawn' : row.id;
     const several = report.kinds.length > 1 || Boolean(report.spec.subject?.region);
-    return several ? `${row.kind}:${row.id}` : row.id;
+    return several ? `${row.kind}:${id}` : id;
 }
 
 /**
@@ -768,12 +771,12 @@ export function wireShapes(ctx, report, win = window) {
     // an uploaded file's layer shows only the features the report keeps
     if (ctx.map?.setFilter) report.onShapeFilter((layerId, filter) => ctx.map.setFilter(layerId, filter));
     let drawn = null;   // the row a drawing made, so clearing the drawing clears it
-    const onDrawn = async () => {
+    const onDrawn = async (e) => {
         // a drawing the Table's button started limits the table instead (SchmidtDSE/glen#687)
         if (!onShow() || !ctx.draw?.getGeometries || ctx.table?.takes?.('draw') || ctx.table?.limit?.from === 'draw') return;
         const k = report.shapeKinds.find(x => x.id === report.kind && x.pick.includes('draw'));
         if (!k) return;
-        drawn = await report.chooseShape(ctx.draw.getGeometries(), { kind: k.id, name: 'Drawn area', source: 'draw' });
+        drawn = await report.chooseShape(ctx.draw.getGeometries(), { kind: k.id, name: 'Drawn area', source: e?.detail?.source === 'link' ? 'start' : 'draw' });
     };
     const onCleared = () => {
         if (drawn && report.current === drawn) report.clear({ source: 'draw' });

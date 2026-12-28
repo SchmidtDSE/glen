@@ -11,6 +11,8 @@
  *                                        differ from the app's defaults
  *   &years=2005,2020&land=soy            controls not at their defaults
  *                                        (core/plugins/controls.js)
+ *   &drawn=-120.5,37.25_-120.1,37.25_…   the corners of the area drawn on the
+ *                                        map (core/plugins/draw.js)
  *
  * Nothing read from a link is trusted: a view outside the world's bounds is
  * dropped, a layer id must be one of the app's, and a control's value must be
@@ -20,7 +22,7 @@
  */
 
 /** Query keys that belong to core, which a control's id may not use. */
-export const RESERVED_LINK_KEYS = new Set(['map', 'layers', 'harness', 'subject', 'sections', 'sdm']);
+export const RESERVED_LINK_KEYS = new Set(['map', 'layers', 'harness', 'subject', 'sections', 'sdm', 'drawn']);
 
 /**
  * Query keys that say which app a page is, not what the reader chose: a
@@ -77,6 +79,35 @@ export function formatMapView({ center, zoom, bearing = 0, pitch = 0 }) {
     if (b || p) parts.push(String(b));
     if (p) parts.push(String(p));
     return parts.join('/');
+}
+
+/** The most corners a link carries: about 2,000 characters, which every server and chat app takes. */
+export const MAX_DRAWN_CORNERS = 100;
+
+/**
+ * A drawn area as a link's `drawn` value, or null when there is none or it
+ * has too many corners. A drawing is one ring with no holes; five decimals
+ * is about a metre.
+ * @param {Object|null} geometry - a GeoJSON Polygon
+ */
+export function formatDrawn(geometry) {
+    const ring = geometry?.type === 'Polygon' && geometry.coordinates.length === 1 ? geometry.coordinates[0].slice(0, -1) : [];
+    if (ring.length < 3 || ring.length > MAX_DRAWN_CORNERS) return null;
+    return ring.map(p => p.slice(0, 2).map(v => String(Number(v.toFixed(5)))).join(',')).join('_');
+}
+
+/**
+ * The area in a link's `drawn` value as a GeoJSON Polygon, or null when it is
+ * missing or malformed. Only numbers come out of it, so it may reach SQL.
+ * @param {string|null} value
+ */
+export function parseDrawn(value) {
+    if (!value) return null;
+    const corners = String(value).split('_').map(c => c.split(',').map(finite));
+    if (corners.length < 3 || corners.length > MAX_DRAWN_CORNERS) return null;
+    // A drawing across the antimeridian runs past 180.
+    if (corners.some(c => c.length !== 2 || c.includes(null) || Math.abs(c[0]) > 360 || Math.abs(c[1]) > 90)) return null;
+    return { type: 'Polygon', coordinates: [[...corners, [...corners[0]]]] };
 }
 
 /**
