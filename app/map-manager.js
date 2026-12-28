@@ -75,6 +75,13 @@ const BASEMAPS = {
 /** The basemaps' names, as their buttons show them. */
 const BASEMAP_LABELS = { natgeo: 'NatGeo', satellite: 'Satellite', plain: 'Plain' };
 
+/** What each basemap's picture shows, for the agent, which cannot see it (SchmidtDSE/glen#579). */
+const BASEMAP_SHOWS = {
+    natgeo: 'National Geographic reference map: roads, rivers, place names, borders, parks and shaded terrain',
+    satellite: 'satellite and aerial imagery, with no labels',
+    plain: 'light grey land and water with borders, place names and, close up, roads',
+};
+
 /** Text from a credit written with HTML entities (&copy;, &mdash;), never markup. */
 function creditText(html) {
     if (!html) return '';
@@ -145,6 +152,9 @@ export class MapManager {
             this._basemaps.natgeo.source.attribution = customBasemap.attribution || '';
             this._basemaps.natgeo.terrain = false;
         }
+        // What the agent is told a custom basemap shows; ours says nothing about its tiles
+        this._basemapShows = { ...BASEMAP_SHOWS };
+        if (customBasemap?.url || customBasemap?.description) this._basemapShows.natgeo = customBasemap.description || null;
 
         const defaultBasemap = (options.defaultBasemap && this._basemaps[options.defaultBasemap])
             ? options.defaultBasemap
@@ -2357,6 +2367,8 @@ export class MapManager {
             return { success: false, error: `Unknown layer: ${layerId}. Call get_map_state without layer_id for the layer ids.` };
         }
         const out = { success: true };
+        const basemap = layerId == null ? this.describeBasemap() : null;
+        if (basemap) out.basemap = basemap;
         // Plugins' own state, such as the controls and charts (#426).
         for (const [name, fn] of this._stateSections || []) {
             try {
@@ -2602,13 +2614,46 @@ export class MapManager {
     }
 
     /**
+     * The basemaps the reader can choose, with what each shows and its tiles.
+     * @returns {{name: string, label: string, shows: string|null, on: boolean, tiles: string, maxzoom: number}[]}
+     */
+    basemapChoices() {
+        return Object.entries(this._basemaps || {}).map(([name, b]) => ({
+            name,
+            label: this._basemapLabel(name),
+            shows: this._basemapShows?.[name] ?? null,
+            on: name === this._currentBasemap,
+            tiles: b.source.tiles[0],
+            maxzoom: b.source.maxzoom,
+        }));
+    }
+
+    /** The basemap on show, for the agent (SchmidtDSE/glen#579). */
+    describeBasemap() {
+        const b = this.basemapChoices().find(c => c.on);
+        if (!b) return null;
+        const credit = creditText(this._basemaps[b.name].source.attribution);
+        return {
+            name: b.name,
+            label: b.label,
+            ...(b.shows && { shows: b.shows }),
+            ...(credit && { credit }),
+            note: 'A picture with no data behind it: nothing in it can be queried.',
+        };
+    }
+
+    _basemapLabel(name) {
+        return (name === 'natgeo' && this._customBasemapLabel) || BASEMAP_LABELS[name] || name;
+    }
+
+    /**
      * Each basemap with its credit as plain text, for the Data page.
      * @returns {{key: string, label: string, credit: string}[]}
      */
     basemapCredits() {
         return Object.entries(this._basemaps).map(([key, b]) => ({
             key,
-            label: key === 'natgeo' && this._customBasemapLabel ? this._customBasemapLabel : BASEMAP_LABELS[key] || key,
+            label: this._basemapLabel(key),
             credit: creditText(b.source?.attribution),
         })).concat(this._hillshadeOpts ? [{ key: 'hillshade', label: 'Shading', credit: DEM_SOURCE.attribution }] : []);
     }

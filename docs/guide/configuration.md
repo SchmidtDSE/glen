@@ -749,8 +749,9 @@ Valid values: `"natgeo"` (default), `"satellite"`, `"plain"`.
 | `url` | XYZ raster tile URL with `{z}/{x}/{y}` placeholders. |
 | `label` | Button label to show in the basemap toggle group (replaces "NatGeo"). |
 | `attribution` | The tiles' credit, as their provider asks for it. It shows on the Data page. |
+| `description` | What the tiles show, in a few words, such as `"Topographic map with contours, trails and place names"`. The agent cannot see the basemap, so this is how it knows. |
 
-Both fields are optional independently — you can swap the URL without changing the label, or vice versa. Terrain is disabled when a custom URL is set. The two options compose independently:
+Every field is optional: you can swap the URL without changing the label, or vice versa. Terrain is disabled when a custom URL is set. The two options compose independently:
 
 ```json
 {
@@ -758,6 +759,8 @@ Both fields are optional independently — you can swap the URL without changing
   "default_basemap": "plain"
 }
 ```
+
+**The agent and the basemap** ([#579](https://github.com/SchmidtDSE/glen/issues/579)). A basemap is a picture, so the agent cannot see or query the roads, rivers and towns in it. `get_map_state` tells it which basemap is on show and what that basemap shows, so it can say so and offer one of the app's datasets instead. `set_basemap` switches the basemap when a reader asks for the satellite view. `get_basemap_imagery_date` tells a reader when the Satellite basemap's image of a place was taken, with its resolution and source. It sends the point to Esri, which already serves that basemap's tiles, and only while the Satellite basemap is on show. Below about zoom 10.5 Esri gives no date.
 
 **`hillshade`** — shades the terrain's relief over raster layers ([#660](https://github.com/SchmidtDSE/glen/issues/660)). A flat-coloured raster such as NDVI or land cover covers the relief the basemap carries, so mountains look flat even in a tilted view. With `hillshade` on, MapLibre's hillshade layer, drawn from the keyless Terrain Tiles on AWS, sits just above the topmost raster layer on show and below the vector layers above it. With no raster on show it is hidden, since the basemaps carry their own shading. The Basemap section gains a "Shading" button, and the Data page credits the elevation tiles.
 

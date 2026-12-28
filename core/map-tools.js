@@ -11,6 +11,7 @@
 import { describeColor } from './portolan.js';
 import { parquetPath, isQueryableAsset } from '../app/stac-details.js';
 import { resolveHref } from '../app/catalog-tree.js';
+import { createBasemapTools } from '../app/basemap-tools.js';
 import {
     createMapControlTools,
     createProjectionTool,
@@ -58,6 +59,7 @@ export function createCoreMapTools(mapManager, catalog, { geocoder = null } = {}
             },
         }),
         createProjectionTool(mapManager),
+        ...createBasemapTools(mapManager),
         {
             name: 'apply_style',
             description: `Apply one of the styles the data publisher made for a vector layer. describe_layer lists a layer's published styles and what each colours by. Prefer a published style over writing your own paint when one matches the request.

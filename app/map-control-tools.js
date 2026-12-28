@@ -393,7 +393,7 @@ ${h.styleNotes}${pickLayerNudge}`,
 
         {
             name: 'get_map_state',
-            description: 'Get what the page shows now: each map layer with whether it is visible, its filter and its legend, after any sections the app adds. The legend of a hidden layer, or one with many classes, is given as its class count; pass layer_id for that one layer with every class and its label.',
+            description: 'Get what the page shows now: the basemap, and each map layer with whether it is visible, its filter and its legend, after any sections the app adds. The legend of a hidden layer, or one with many classes, is given as its class count; pass layer_id for that one layer with every class and its label. Call it when the user asks about something they see on the map that no layer explains, such as a road, river, town or building: it is probably in the basemap. Then say that it is part of the background picture, which you cannot see or query, and offer a dataset you have that covers the same thing, if there is one.',
             inputSchema: {
                 type: 'object',
                 properties: {
