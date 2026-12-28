@@ -15,10 +15,19 @@ import { classColours, MAX_TILE_URL } from './cog-tiles.js';
 
 export const DEFAULT_TITILER = 'https://titiler.nrp-nautilus.io';
 
-/** `titiler_url` in config, one URL or a list, as a list with no trailing slashes; the default when it names none. */
+/** The backup for apps on the default server that name none themselves. */
+export const DEFAULT_BACKUP = 'https://titiler.carlboettiger.info';
+
+/**
+ * `titiler_url` in config as a list of servers, with no trailing slashes. A
+ * list is taken as given, so a list of one has no backup. The default server,
+ * named or not, gets the default backup.
+ */
 export function titilerUrls(value) {
     const urls = [].concat(value ?? []).filter(u => typeof u === 'string' && u.trim()).map(u => u.trim().replace(/\/+$/, ''));
-    return urls.length ? [...new Set(urls)] : [DEFAULT_TITILER];
+    if (Array.isArray(value) && urls.length) return [...new Set(urls)];
+    const url = urls[0] || DEFAULT_TITILER;
+    return url === DEFAULT_TITILER ? [url, DEFAULT_BACKUP] : [url];
 }
 
 /** How long a server has to answer the health check. */

@@ -13,7 +13,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `catalog` | STAC or Portolan catalog root. Collections named by id are found under it, at any depth. With `catalog` and no `collections`, every collection under the root is loaded, up to `max_collections`. |
 | `collections` | Array of collection specs. See [Collections](#collections). |
 | `max_collections` | Most collections to load from a `catalog` with no `collections` list. Default: `25`. |
-| `titiler_url` | TiTiler server for COG tiles, or a list: the first server, then its backups. See [Backup tile server](#backup-tile-server). Default: `https://titiler.nrp-nautilus.io`. |
+| `titiler_url` | TiTiler server for COG tiles, or a list: the first server, then its backups. Default: `https://titiler.nrp-nautilus.io`, with a backup. See [Backup tile server](#backup-tile-server). |
 | `plugins` | Plugin modules to load, by URL, each with its options. See [Plugins](#plugins). |
 | `system_prompt_url` | The app's prompt, added after glen core's. Default: `system-prompt.md` beside the page. See [System prompt](#system-prompt). |
 | `system_prompt` | The app's prompt as text, in place of a file. When set, no prompt file is read. |
@@ -282,11 +282,13 @@ The agent closes that last gap with `set_legend`, which names the classes (`{"1"
 
 ### Backup tile server
 
-Rasters go blank when the tile server is down. Give `titiler_url` as a list to name backups:
+When the tile server is down, glen draws the rasters from a backup. An app on the default server, `https://titiler.nrp-nautilus.io`, has `https://titiler.carlboettiger.info` as its backup with nothing to set. An app on another server has none unless `titiler_url` is a list, the first server and then its backups:
 
 ```json
-"titiler_url": ["https://titiler.nrp-nautilus.io", "https://titiler.carlboettiger.info"]
+"titiler_url": ["https://titiler.example.org", "https://titiler-backup.example.org"]
 ```
+
+A list is used as given, so `["https://titiler.nrp-nautilus.io"]` turns the backup off.
 
 glen uses the first server while it answers. When the first raster tile is asked for, and when a tile fails with a server error or no answer, glen checks the server's `/healthz`. If that fails too, or takes more than 8 seconds, glen moves to the first other server that answers and draws the rasters again from there. It stays with that server until the page is reloaded, or until that server fails as well.
 

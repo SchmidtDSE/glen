@@ -1,6 +1,6 @@
 // The raster tile server and its backups (SchmidtDSE/glen#449).
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { TileServers, followTileServers, redrawRaster, titilerUrls, DEFAULT_TITILER, HEALTH_FRESH_MS } from '../app/tile-servers.js';
+import { TileServers, followTileServers, redrawRaster, titilerUrls, DEFAULT_BACKUP, DEFAULT_TITILER, HEALTH_FRESH_MS } from '../app/tile-servers.js';
 import { PortolanCatalog } from '../core/portolan-catalog.js';
 
 const A = 'https://a.org', B = 'https://b.org', C = 'https://c.org';
@@ -21,10 +21,12 @@ function servers(up, urls = [A, B], o = {}) {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('titiler_url', () => {
-    it('is one URL or a list, and has a default', () => {
+    it('is one URL or a list, and the default server has a backup unless a list leaves it out', () => {
         expect(titilerUrls(`${A}/`)).toEqual([A]);
         expect(titilerUrls([A, `${B}/`, A, '', 3])).toEqual([A, B]);
-        for (const none of [undefined, null, '', []]) expect(titilerUrls(none)).toEqual([DEFAULT_TITILER]);
+        for (const none of [undefined, null, '', []]) expect(titilerUrls(none)).toEqual([DEFAULT_TITILER, DEFAULT_BACKUP]);
+        expect(titilerUrls(`${DEFAULT_TITILER}/`)).toEqual([DEFAULT_TITILER, DEFAULT_BACKUP]);
+        expect(titilerUrls([DEFAULT_TITILER])).toEqual([DEFAULT_TITILER]);
     });
 });
 
