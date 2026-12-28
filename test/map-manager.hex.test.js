@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { MapManager } from '../app/map-manager.js';
+import { PALETTES } from '../app/hex-layer-helpers.js';
 
 /**
  * Minimal MapLibre Map mock — records calls and exposes inspectable state.
@@ -462,7 +463,7 @@ describe('MapManager.addHexTileLayer (format: geojson)', () => {
         const expr = mm.map._layers.get('hex-gj123').paint['fill-color'];
         // finest res = 9 → domain min 2, max 80
         expect(expr[3]).toEqual(['interpolate', ['linear'], ['get', 'count'],
-            2, '#440154', 41, '#21918c', 80, '#fde725']);
+            ...PALETTES.viridis.flatMap((c, i) => [2 + 78 * i / 16, c])]);
     });
 
     it('errors when format is geojson but geojson_url is missing', () => {

@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { extractHashFromUrl, rewriteValueColumn, metadataUrlFromTileUrl, buildHeightExpression, buildFlatHeightExpression, defaultExtrusionMaxHeight, buildFillColorExpression, buildFlatFillColorExpression, applicableScale, describeHexRange, PALETTES } from '../app/hex-layer-helpers.js';
+import { extractHashFromUrl, rewriteValueColumn, metadataUrlFromTileUrl, buildHeightExpression, buildFlatHeightExpression, defaultExtrusionMaxHeight, buildFillColorExpression, buildFlatFillColorExpression, applicableScale, describeHexRange, PALETTES, RAMP_STOPS, addPalette, middleColor } from '../app/hex-layer-helpers.js';
+
+/** The stops of a palette spread evenly over [lo, hi]. */
+const stops = (name, lo, hi) => PALETTES[name].flatMap((c, i, all) => [i === all.length - 1 ? hi : lo + (hi - lo) * i / (all.length - 1), c]);
 
 describe('extractHashFromUrl', () => {
   it('extracts hash from a valid MCP tile URL template', () => {
@@ -25,15 +28,27 @@ describe('extractHashFromUrl', () => {
   });
 });
 
-import { PALETTES, buildFillColorExpression, buildFlatFillColorExpression } from '../app/hex-layer-helpers.js';
-
 describe('PALETTES', () => {
-  it('exposes three named 3-stop palettes', () => {
+  it('exposes three named palettes, viridis and ylorrd as TiTiler draws them', () => {
     expect(Object.keys(PALETTES).sort()).toEqual(['bluered', 'viridis', 'ylorrd']);
     for (const name of Object.keys(PALETTES)) {
-      expect(PALETTES[name]).toHaveLength(3);
+      expect(PALETTES[name].length % 2).toBe(1);
       PALETTES[name].forEach(c => expect(c).toMatch(/^#[0-9a-fA-F]{6}$/));
     }
+    // /colorMaps/{name} at 0, 128 and 255
+    expect([PALETTES.viridis[0], middleColor(PALETTES.viridis), PALETTES.viridis.at(-1)]).toEqual(['#440154', '#20908c', '#fde724']);
+    expect([PALETTES.ylorrd[0], middleColor(PALETTES.ylorrd), PALETTES.ylorrd.at(-1)]).toEqual(['#ffffcc', '#fc8c3b', '#800026']);
+  });
+
+  it('takes a TiTiler colormap, unless it jumps between colours (SchmidtDSE/glen#540)', () => {
+    const table = (f) => Object.fromEntries(Array.from({ length: 256 }, (_, i) => [i, f(i)]));
+    expect(addPalette('test-greys', table(i => [i, i, i, 255]))).toBe(true);
+    expect(PALETTES['test-greys']).toHaveLength(RAMP_STOPS);
+    expect([PALETTES['test-greys'][0], PALETTES['test-greys'].at(-1)]).toEqual(['#000000', '#ffffff']);
+    delete PALETTES['test-greys'];
+    expect(addPalette('test-classes', table(i => (Math.floor(i / 26) % 2 ? [255, 0, 0, 255] : [0, 0, 255, 255])))).toBe(false);
+    expect(addPalette('test-short', { 0: [0, 0, 0, 255] })).toBe(false);
+    expect(Object.keys(PALETTES)).toHaveLength(3);
   });
 });
 
@@ -53,10 +68,10 @@ describe('buildFillColorExpression', () => {
     // Sorted ascending: res 3, then res 4
     expect(match[2]).toBe(3);
     expect(match[3]).toEqual(['interpolate', ['linear'], ['get', 'count'],
-      1, '#440154', 50.5, '#21918c', 100, '#fde725']);
+      ...stops('viridis', 1, 100)]);
     expect(match[4]).toBe(4);
     expect(match[5]).toEqual(['interpolate', ['linear'], ['get', 'count'],
-      1, '#440154', 10.5, '#21918c', 20, '#fde725']);
+      ...stops('viridis', 1, 20)]);
 
     // Final element of match is the fallback (match length = 2 + 2*n_branches + 1)
     expect(match).toHaveLength(7);
@@ -71,7 +86,7 @@ describe('buildFillColorExpression', () => {
     const idx5 = match.indexOf(5);
     expect(idx5).toBeGreaterThan(0);
     // Collapsed range → literal midpoint color from viridis
-    expect(match[idx5 + 1]).toBe('#21918c');
+    expect(match[idx5 + 1]).toBe(middleColor(PALETTES.viridis));
 
     // Res 3 is still a full interpolate
     const idx3 = match.indexOf(3);
@@ -129,12 +144,12 @@ describe('buildFlatFillColorExpression', () => {
 
     // No `match` / no `['get','res']` — interpolates directly over the value.
     expect(expr[3]).toEqual(['interpolate', ['linear'], ['get', 'count'],
-      1, '#440154', 50.5, '#21918c', 100, '#fde725']);
+      ...stops('viridis', 1, 100)]);
   });
 
   it('collapses a min == max range to the palette top color', () => {
     const expr = buildFlatFillColorExpression('count', { min: 5, max: 5 }, 'viridis');
-    expect(expr[3]).toBe('#fde725');
+    expect(expr[3]).toBe(PALETTES.viridis.at(-1));
     // bluered's midpoint is near-white; the top stop stays visible
     expect(buildFlatFillColorExpression('v', { min: 1, max: 1 }, 'bluered')[3]).toBe('#b2182b');
   });
@@ -287,16 +302,15 @@ describe('log scale ramps (SchmidtDSE/glen#481)', () => {
     const branch = expr[3][expr[3].indexOf(10) + 1];
     expect(branch.slice(0, 3)).toEqual(['interpolate', ['linear'], ['get', 'count']]);
     expect(branch[3]).toBe(1);
-    expect(branch[7]).toBe(220474);
+    expect(branch.at(-2)).toBe(220474);
   });
 
   it('spreads colour over ln(1 + value), with stops at each resolution\'s transformed min, middle and max', () => {
     const expr = buildFillColorExpression('count', stats, 'viridis', 'log');
-    const [c0, c1, c2] = PALETTES.viridis;
     const branch = expr[3][expr[3].indexOf(10) + 1];
     const lo = ln1p(1), hi = ln1p(220474);
-    expect(branch).toEqual(['interpolate', ['linear'], ['ln', ['+', 1, ['get', 'count']]], lo, c0, (lo + hi) / 2, c1, hi, c2]);
-    expect(expr[3][expr[3].indexOf(9) + 1][7]).toBeCloseTo(ln1p(900000));
+    expect(branch).toEqual(['interpolate', ['linear'], ['ln', ['+', 1, ['get', 'count']]], ...stops('viridis', lo, hi)]);
+    expect(expr[3][expr[3].indexOf(9) + 1].at(-2)).toBeCloseTo(ln1p(900000));
     // Nulls stay transparent.
     expect(expr.slice(0, 3)).toEqual(['case', ['==', ['get', 'count'], null], 'rgba(0,0,0,0)']);
   });
@@ -311,14 +325,14 @@ describe('log scale ramps (SchmidtDSE/glen#481)', () => {
     const fill = buildFlatFillColorExpression('v', { min: 0, max: 99 }, 'ylorrd', 'log');
     expect(fill[3][2]).toEqual(['ln', ['+', 1, ['get', 'v']]]);
     expect(fill[3][3]).toBe(0);
-    expect(fill[3][7]).toBeCloseTo(ln1p(99));
+    expect(fill[3].at(-2)).toBeCloseTo(ln1p(99));
     const height = buildFlatHeightExpression('v', { min: 0, max: 99 }, 100, 'log');
     expect(height[3]).toEqual(['interpolate', ['linear'], ['ln', ['+', 1, ['get', 'v']]], 0, 0, ln1p(99), 100]);
   });
 
   it('leaves a collapsed range flat on either scale', () => {
     const one = { by_res: { '10': { min: 1, max: 1 } } };
-    expect(buildFillColorExpression('n', one, 'viridis', 'log')[3][3]).toBe(PALETTES.viridis[1]);
+    expect(buildFillColorExpression('n', one, 'viridis', 'log')[3][3]).toBe(middleColor(PALETTES.viridis));
     expect(buildHeightExpression('n', one, 100, 'log')[3][3]).toBe(50);
   });
 

@@ -15,7 +15,7 @@
 import { coerceFilter, fieldKind, filterFields } from './filter-types.js';
 import { filterUsesTokens } from './filter-tokens.js';
 import { numericStyleValue, numericStyleNote } from './style-numbers.js';
-import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpression, rewriteValueColumn, PALETTES, buildHeightExpression, buildFlatHeightExpression, defaultExtrusionMaxHeight, applicableScale, describeHexRange } from './hex-layer-helpers.js';
+import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpression, rewriteValueColumn, PALETTES, addPalette, middleColor, buildHeightExpression, buildFlatHeightExpression, defaultExtrusionMaxHeight, applicableScale, describeHexRange } from './hex-layer-helpers.js';
 import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue, steppedLegend } from './legend-helpers.js';
 import { TileServers, followTileServers, titilerUrls } from './tile-servers.js';
 import { mountOverlay, SLOT } from './overlay-rail.js';
@@ -1529,7 +1529,7 @@ export class MapManager {
             legendLabel: null,
             legendType: 'hex',
             legendClasses: null,
-            // Legend inputs (#316): the per-res value domain + the fixed 3-stop
+            // Legend inputs (#316): the per-res value domain + the layer's
             // palette drive a zoom-reactive colorbar. `hexCurrentRes` caches
             // the resolution last rendered so relabeling has a fallback.
             hexValueStats: valueStats,
@@ -3499,7 +3499,7 @@ export class MapManager {
 
     /**
      * Resolve a hex layer's colorbar for the resolution currently on screen:
-     * the fixed 3-stop palette (min→max) plus that resolution's value domain
+     * the layer's palette (min→max) plus that resolution's value domain
      * from `hexValueStats.by_res`. Mirrors the map's `buildFillColorExpression`
      * ramp. Returns null only when no resolution stats exist.
      *
@@ -3538,7 +3538,7 @@ export class MapManager {
         if (state.legendType !== 'hex' || this._colorPaintChanged(state)) return null;
         const hex = this._hexLegend(state);
         if (!hex || hex.range[0] !== hex.range[1]) return null;
-        return hex.colors[state.hexFlat ? hex.colors.length - 1 : 1] ?? null;
+        return (state.hexFlat ? hex.colors.at(-1) : middleColor(hex.colors)) ?? null;
     }
 
     /**
@@ -3623,6 +3623,37 @@ export class MapManager {
             const collapsed = this._legendContent.classList.toggle('collapsed');
             legend.querySelector('#legend-toggle').textContent = collapsed ? '+' : '−';
         });
+    }
+
+    /**
+     * The colour ramp a raster is drawn with, for a hex layer that should
+     * match it (SchmidtDSE/glen#540). Its colormap becomes one of the hex
+     * PALETTES.
+     * @param {string} layerId
+     * @returns {Promise<{palette?: string, range?: number[], error?: string}>}
+     */
+    async rasterRamp(layerId) {
+        const state = this.layers.get(layerId);
+        if (!state) return { error: `there is no layer '${layerId}'; get_map_state lists the layer ids` };
+        if (state.type !== 'raster') return { error: `'${layerId}' is not a raster layer` };
+        if (state.legendType === 'categorical') return { error: `'${layerId}' is coloured by class, so it has no range to match` };
+        const range = String(state.rescale || '').split(',').map(Number);
+        if (state.rgb || !state.colormap || range.length !== 2 || !range.every(Number.isFinite) || !(range[0] < range[1])) {
+            return { error: `'${layerId}' has no colour map and range to match` };
+        }
+        const palette = state.colormap;
+        if (!Object.hasOwn(PALETTES, palette)) {
+            let table;
+            try {
+                const resp = await this.tileServers.fetch(`/colorMaps/${palette}`);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                table = await resp.json();
+            } catch (err) {
+                return { error: `the colour map '${palette}' of '${layerId}' could not be read (${err.message})` };
+            }
+            if (!addPalette(palette, table)) return { error: `the colour map '${palette}' of '${layerId}' jumps between colours, so a hex layer cannot draw it` };
+        }
+        return { palette, range };
     }
 
     async _getColormapGradient(colormap) {

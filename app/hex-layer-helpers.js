@@ -38,17 +38,58 @@ export function metadataUrlFromTileUrl(url) {
     return m ? `${m[1]}metadata.json` : null;
 }
 
+/** Stops in a ramp taken from a TiTiler colormap: enough to look the same as its 256 colours. */
+export const RAMP_STOPS = 17;
+
 /**
- * Named 3-stop color palettes for hex-layer fill-color ramps.
+ * Named colour ramps for hex layers: evenly spaced stops, an odd number of
+ * them so there is a middle one.
  *   viridis — sequential, perceptually uniform (default)
  *   ylorrd  — sequential, warm
  *   bluered — diverging (white midpoint)
+ * viridis and ylorrd are TiTiler's, so a hex layer and a raster of the same
+ * name, range and opacity show a value in the same colour
+ * (SchmidtDSE/glen#540). A layer matched to a raster adds that raster's
+ * colormap ({@link addPalette}).
  */
 export const PALETTES = {
-    viridis: ['#440154', '#21918c', '#fde725'],
-    ylorrd:  ['#ffffb2', '#fd8d3c', '#bd0026'],
+    viridis: ['#440154', '#47186a', '#472c7b', '#424085', '#3a528b', '#32628d', '#2c728e', '#26818e', '#20908c',
+        '#1e9e88', '#27ad80', '#3dbb74', '#5bc862', '#81d34c', '#aadb32', '#d4e11a', '#fde724'],
+    ylorrd: ['#ffffcc', '#fff5b5', '#feec9f', '#fee28a', '#fed875', '#fec560', '#fdb14b', '#fd9e43', '#fc8c3b',
+        '#fc6e33', '#fc4e2a', '#ef3423', '#e31a1c', '#d00d20', '#bd0025', '#9e0026', '#800026'],
     bluered: ['#2166ac', '#f7f7f7', '#b2182b'],
 };
+
+/** A ramp's middle colour. */
+export const middleColor = (colors) => colors[(colors.length - 1) / 2];
+
+/** The most a ramp may stray from its colormap, in any channel of 255. */
+const MAX_RAMP_ERROR = 25;
+
+/**
+ * Add a TiTiler colormap to {@link PALETTES} under its own name, read off its
+ * 256 colours. A colormap that jumps between colours (tab10, flag) cannot be
+ * drawn as a ramp and is left out.
+ * @param {string} name
+ * @param {Object<string, number[]>} table - `/colorMaps/{name}`: 0-255 → [r, g, b, a]
+ * @returns {boolean} whether hex layers can now draw it
+ */
+export function addPalette(name, table) {
+    if (Object.hasOwn(PALETTES, name)) return true;
+    const at = (i) => table?.[i];
+    for (let i = 0; i < 256; i++) if (!Array.isArray(at(i))) return false;
+    const stops = Array.from({ length: RAMP_STOPS }, (_, i) => at(Math.round(i * 255 / (RAMP_STOPS - 1))));
+    for (let i = 0; i < 256; i++) {
+        const p = i / 255 * (RAMP_STOPS - 1);
+        const k = Math.min(Math.floor(p), RAMP_STOPS - 2);
+        for (let c = 0; c < 3; c++) {
+            const drawn = stops[k][c] + (stops[k + 1][c] - stops[k][c]) * (p - k);
+            if (Math.abs(drawn - at(i)[c]) > MAX_RAMP_ERROR) return false;
+        }
+    }
+    PALETTES[name] = stops.map(s => '#' + s.slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join(''));
+    return true;
+}
 
 /**
  * The scales a hex ramp can spread over (SchmidtDSE/glen#481).
@@ -100,11 +141,13 @@ function rampStop(v, scale) {
     return scale === 'log' ? Math.log1p(v) : v;
 }
 
-/** Three colour stops over [min, max]: low, middle and high on the input axis. */
-function colorRamp(valueColumn, min, max, [c0, c1, c2], scale) {
+/** The palette's colours over [min, max], evenly spaced on the input axis. */
+function colorRamp(valueColumn, min, max, colors, scale) {
     const lo = rampStop(min, scale);
     const hi = rampStop(max, scale);
-    return ['interpolate', ['linear'], rampInput(valueColumn, scale), lo, c0, (lo + hi) / 2, c1, hi, c2];
+    const last = colors.length - 1;
+    const stops = colors.flatMap((c, i) => [i === last ? hi : lo + (hi - lo) * i / last, c]);
+    return ['interpolate', ['linear'], rampInput(valueColumn, scale), ...stops];
 }
 
 /** Height from 0 at min to maxHeight at max, on the input axis. */
@@ -148,7 +191,7 @@ export function buildFillColorExpression(valueColumn, valueStats, palette, scale
     const branches = [];
     for (const resStr of resKeys) {
         const { min, max } = byRes[resStr];
-        const branch = (min < max) ? colorRamp(valueColumn, min, max, colors, scale) : colors[1];
+        const branch = (min < max) ? colorRamp(valueColumn, min, max, colors, scale) : middleColor(colors);
         branches.push(Number(resStr), branch);
     }
 
@@ -235,7 +278,7 @@ export function buildFlatFillColorExpression(valueColumn, stats, palette, scale 
         // buildFillColorExpression, where the neutral midpoint stays. Paint it
         // the top stop: the middle can vanish (bluered's is near-white) or
         // blend into an overlay beneath.
-        : colors[2];
+        : colors.at(-1);
 
     return [
         'case',
