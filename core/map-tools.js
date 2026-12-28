@@ -11,6 +11,7 @@
 import { describeColor } from './portolan.js';
 import { styleTooltip } from './portolan-catalog.js';
 import { legendForStyle } from '../app/legend-helpers.js';
+import { redrawRaster } from '../app/tile-servers.js';
 import { parquetPath, isQueryableAsset } from '../app/stac-details.js';
 import { resolveHref } from '../app/catalog-tree.js';
 import { createBasemapTools } from '../app/basemap-tools.js';
@@ -188,28 +189,11 @@ export function setRasterColormap(mapManager, catalog, layerId, { colormap, resc
     if (rescale) l.rescale = rescale;
     const state = mapManager.layers.get(layerId);
     if (!state || !mapManager.map.getSource(state.sourceId)) return { success: false, error: `Raster source for ${layerId} is missing.` };
-    replaceRasterTiles(mapManager.map, state.sourceId, state.mapLayerId, catalog.rasterTileUrl(l));
+    redrawRaster(mapManager.map, state.sourceId, [catalog.rasterTileUrl(l)]);
     state.colormap = l.colormap;
     state.rescale = l.rescale;
     mapManager._refreshLegend?.(layerId);
     return { success: true, layer: layerId, colormap: l.colormap, range: l.rescale };
-}
-
-/**
- * Point a raster layer at a new tile URL. RasterTileSource#setTiles throws
- * inside the renderer in MapLibre 5.22 while tiles are in flight, so remove
- * the layer and source and add them back at the same place in the stack.
- */
-function replaceRasterTiles(map, sourceId, mapLayerId, tileUrl) {
-    const style = map.getStyle();
-    const idx = style.layers.findIndex(x => x.id === mapLayerId);
-    const def = style.layers[idx];
-    const beforeId = style.layers[idx + 1]?.id;
-    const src = style.sources[sourceId];
-    map.removeLayer(mapLayerId);
-    map.removeSource(sourceId);
-    map.addSource(sourceId, { ...src, tiles: [tileUrl] });
-    map.addLayer(def, beforeId);
 }
 
 /**
