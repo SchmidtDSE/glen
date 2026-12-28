@@ -148,7 +148,8 @@ export function stripGeometryTypeFilter(filter) {
  * @param {Object} style - MapLibre style (version 8)
  * @param {string|null} geometryType - 'Polygon' | 'LineString' | 'Point' | null
  * @returns {{renderType: string, paint: Object, outlinePaint: Object|null,
- *            filter: Array|null, sourceLayer: string|null}|null}
+ *            filter: Array|null, sourceLayer: string|null,
+ *            tooltipFields: string[]|null}|null}
  */
 export function styleToLayer(style, geometryType = null) {
     const layers = (style?.layers || []).filter(l => ['fill', 'line', 'circle'].includes(l.type));
@@ -185,7 +186,19 @@ export function styleToLayer(style, geometryType = null) {
         outlinePaint,
         filter: stripGeometryTypeFilter(main.filter),
         sourceLayer: main['source-layer'] || null,
+        tooltipFields: styleTooltipFields(style),
     };
+}
+
+/**
+ * The hover fields a publisher names for a style, in its metadata's
+ * `glen:tooltip_fields` (SchmidtDSE/glen#573), or null when it names none.
+ */
+export function styleTooltipFields(style) {
+    const fields = style?.metadata?.['glen:tooltip_fields'];
+    if (!Array.isArray(fields)) return null;
+    const names = [...new Set(fields.filter(f => typeof f === 'string' && f))];
+    return names.length ? names : null;
 }
 
 /**

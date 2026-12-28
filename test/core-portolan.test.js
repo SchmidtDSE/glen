@@ -6,7 +6,7 @@ import {
     portolanVersion, providerSummary, agentsLink, FAINT_OUTLINE, collectionColumns,
     styleSourceFile, stylesForFile, selectAssets, layerSettings, itemHref, itemDate, itemMirrorUrl, framesFromItems,
 } from '../core/portolan.js';
-import { PortolanCatalog, titilerTileUrl, defaultTooltip, topLevelColumns, firstSentence } from '../core/portolan-catalog.js';
+import { PortolanCatalog, titilerTileUrl, defaultTooltip, styleTooltip, topLevelColumns, firstSentence } from '../core/portolan-catalog.js';
 import { describeLayer } from '../core/map-tools.js';
 
 const BASE = 'https://example.org/cat/roads/collection.json';
@@ -270,6 +270,14 @@ describe('metadata helpers', () => {
         expect(resolveHref('../x.json', BASE)).toBe('https://example.org/cat/x.json');
     });
 
+    it('names the feature too when a style lists only the property it colours by', () => {
+        const fields = { ACCESS: 'String', UNIT_NAME: 'String', acres: 'Number' };
+        const paint = { 'fill-color': ['case', ['==', ['get', 'ACCESS'], 'Open'], '#0a0', '#aaa'] };
+        expect(styleTooltip(fields, true, { paint, tooltipFields: ['ACCESS'] })).toEqual(['UNIT_NAME', 'ACCESS', 'acres']);
+        // a single field that is not the colour's was chosen
+        expect(styleTooltip(fields, true, { paint, tooltipFields: ['UNIT_NAME'] })).toEqual(['UNIT_NAME']);
+    });
+
     it('picks tooltip fields: a name, then the styled property', () => {
         const fields = { adm0_name: 'String', adm1_name: 'String', code: 'String', T_TL: 'Number' };
         const paint = { 'fill-color': ['interpolate', ['linear'], ['get', 'T_TL'], 0, '#a', 1, '#b'] };
@@ -311,6 +319,28 @@ describe('PortolanCatalog', () => {
         expect(c.getAll()[0]._rawStac.id).toBe('roads');
         // the STAC asset behind the layer, found under the link's alias, for a subject kind's table:primary_key and glen:hex
         expect(c.layers.get('roads').assetKey).toBe('visual');
+    });
+
+    it('takes hover fields from the published style it draws (SchmidtDSE/glen#573)', async () => {
+        const url = 'https://example.org/cat/roads/styles/categorical.json';
+        const load = async (fields, entry = {}, metadata = deps.pmtilesMetadata) => {
+            const doc = { ...docs[url], metadata: { 'glen:tooltip_fields': fields } };
+            const c = new PortolanCatalog({ fetchJson: async (u) => (u === url ? structuredClone(doc) : deps.fetchJson(u)), pmtilesMetadata: metadata });
+            await c.load({ collections: [{ url: BASE, style: 'categorical', ...entry }] });
+            return c.getMapLayerConfigs()[0].tooltipFields;
+        };
+        expect(await load(['country'])).toEqual(['country']);
+        expect(await load(['gone', 'country'])).toEqual(['country']);
+        // nothing usable: the guess
+        for (const bad of [['gone'], [], 'country', null]) expect(await load(bad)).toEqual(['Damage', 'country']);
+        // only the property it colours by: the guess, which has it
+        expect(await load(['Damage'])).toEqual(['Damage', 'country']);
+        // the app's own fields, or its own paint
+        expect(await load(['country'], { tooltip: ['Damage'] })).toEqual(['Damage']);
+        expect(await load(['country'], { tooltip: [] })).toEqual([]);
+        expect(await load(['country'], { paint: { 'circle-color': '#f00' } })).toEqual(['Damage', 'country']);
+        // an archive that does not list its fields cannot rule any out
+        expect(await load(['gone'], {}, async () => { throw new Error('no metadata'); })).toEqual(['gone']);
     });
 
     it('marks the columns as the tiles\' own only when the archive lists its fields (SchmidtDSE/glen#527)', async () => {

@@ -2211,16 +2211,17 @@ export class MapManager {
 
     /**
      * Swap in one of the catalog's published styles for a vector layer (#440):
-     * its paint, its outline, its filter and the legend its colours imply,
-     * together. A filter the previous published style brought is dropped
+     * its paint, its outline, its filter, its hover fields and the legend its
+     * colours imply, together. Hover fields set since with set_tooltip are kept. A filter the previous published style brought is dropped
      * unless the agent has changed it since. reset_style returns to what boot
      * drew, legend, outline and filter included.
      *
      * @param {string} layerId
      * @param {{paint: Object, outlinePaint?: Object|null, filter?: Array|null,
-     *          legendType?: string|null, legendClasses?: Array|null}} style
+     *          legendType?: string|null, legendClasses?: Array|null,
+     *          tooltipFields?: string[]|null}} style - no tooltipFields leaves them be
      */
-    applyPublishedStyle(layerId, { paint, outlinePaint = null, filter = null, legendType = null, legendClasses = null }) {
+    applyPublishedStyle(layerId, { paint, outlinePaint = null, filter = null, legendType = null, legendClasses = null, tooltipFields = null }) {
         const state = this.layers.get(layerId);
         if (!state) return { success: false, error: `Unknown layer: ${layerId}` };
         if (state.type !== 'vector') return { success: false, error: `${layerId} is not a vector layer.` };
@@ -2230,6 +2231,7 @@ export class MapManager {
                 legendType: state.legendType, legendTypeAuto: state.legendTypeAuto || false,
                 legendClasses: state.legendClasses, legendRange: state.legendRange, legendGradient: state.legendGradient,
                 styleFilter: state.styleFilter || null,
+                tooltipFields: state.defaultTooltipFields || null,
             };
         }
         // The legend follows the style, declared rather than promoted, so a
@@ -2243,6 +2245,7 @@ export class MapManager {
         const result = this.setStyle(layerId, paint, { promoteLegend: false });
         this._setOutlinePaint(state, outlinePaint || state.defaultOutlinePaint);
         this._swapStyleFilter(layerId, state, filter || null);
+        if (tooltipFields) this._swapDefaultTooltip(state, tooltipFields);
         this._refreshLegend(layerId);
         return result;
     }
@@ -2271,6 +2274,17 @@ export class MapManager {
     }
 
     /**
+     * Change the hover fields reset_tooltip returns to, and the ones on show
+     * unless set_tooltip has changed them (SchmidtDSE/glen#573). @private
+     */
+    _swapDefaultTooltip(state, next) {
+        const list = (f) => (f?.length ? [...f] : null);
+        const untouched = JSON.stringify(list(state.tooltipFields)) === JSON.stringify(list(state.defaultTooltipFields));
+        state.defaultTooltipFields = list(next);
+        if (untouched) state.tooltipFields = list(next);
+    }
+
+    /**
      * Reset a layer's paint to defaults.
      */
     resetStyle(layerId) {
@@ -2287,6 +2301,7 @@ export class MapManager {
             });
             this._setOutlinePaint(state, state.defaultOutlinePaint);
             this._swapStyleFilter(layerId, state, boot.styleFilter);
+            this._swapDefaultTooltip(state, boot.tooltipFields);
         }
 
         // Drop any legend a restyle promoted into existence before re-applying,
