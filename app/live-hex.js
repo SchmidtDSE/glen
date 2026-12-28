@@ -28,7 +28,7 @@
  */
 
 import { tokensIn } from './params.js';
-import { chooseHexScale, hexColourStats } from './hex-tools.js';
+import { chooseHexScale, hexColourStats, matchRaster } from './hex-tools.js';
 
 export const DEBOUNCE_MS = 800;
 
@@ -88,6 +88,11 @@ export class LiveHexLayers {
         if (!spec?.sql) return { success: false, error: 'A live hex layer needs sql.' };
         if (spec.layer_id == null || !/^[A-Za-z0-9_-]+$/.test(String(spec.layer_id))) {
             return { success: false, error: 'layer_id takes letters, digits, "_" and "-".' };
+        }
+        if (spec.match_layer) {
+            const match = await matchRaster(this.map, spec);
+            if (match.error) return { success: false, error: match.error };
+            spec = match.args;
         }
         const id = liveHexId(spec.layer_id);
         const used = tokensIn(spec.sql);

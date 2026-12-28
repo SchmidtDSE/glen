@@ -277,6 +277,20 @@ export async function readGeoJson(url, fetchFn) {
 }
 
 /**
+ * add_hex_tile_layer's arguments with `match_layer` turned into the raster's
+ * palette and range (SchmidtDSE/glen#540). Tiles are coloured on a linear
+ * scale, so the match is too unless the call says otherwise.
+ * @returns {Promise<{args?: Object, error?: string}>}
+ */
+export async function matchRaster(mapManager, args = {}) {
+    const { match_layer: layerId, ...rest } = args;
+    if (!layerId) return { args: rest };
+    const { error, palette, range } = await mapManager.rasterRamp(layerId);
+    if (error) return { error: `add_hex_tile_layer: match_layer: ${error}. Leave out match_layer and pass palette and range instead.` };
+    return { args: { ...rest, palette: rest.palette ?? palette, range: rest.range ?? range, scale: rest.scale ?? 'linear' } };
+}
+
+/**
  * The two hex tile tools.
  * @param {import('./map-manager.js').MapManager} mapManager
  * @param {Object} [options]
@@ -336,6 +350,7 @@ The returned layer_id works with show_layer, hide_layer, set_style, set_filter, 
                         items: { type: 'number' },
                         description: 'Optional [min, max]: one colour range for every H3 level, as when matching another layer\'s legend. Omit to colour COUNT and SUM tilesets per level and AVG, MIN and MAX tilesets over their finest level\'s range.'
                     },
+                    match_layer: { type: 'string', description: 'Optional: the id of a raster layer whose colour map and range this layer takes, so the two can be compared by colour. Use it in place of palette and range; either one, if also given, wins.' },
                     opacity: { type: 'number', description: 'Fill opacity 0..1 (default 0.7)' },
                     fit_bounds: { type: 'boolean', description: 'Fly the camera to fit bounds (default true)' },
                     extrude: { type: 'boolean', description: 'Render as 3D extruded hexes — value encoded as height as well as color — and tilt the camera. Default false (flat 2D fill). Use when the user asks for a 3D / extruded / "height" view.' },
@@ -343,12 +358,14 @@ The returned layer_id works with show_layer, hide_layer, set_style, set_filter, 
                     scale: {
                         type: 'string',
                         enum: HEX_SCALES,
-                        description: 'How color (and height when extruded) spreads over the values. Omit to use the tileset\'s suggested_scale, or pass the color_scale you gave register_hex_tiles, which this tool does not see.'
+                        description: 'How color (and height when extruded) spreads over the values. Omit to use the tileset\'s suggested_scale (linear with match_layer), or pass the color_scale you gave register_hex_tiles, which this tool does not see.'
                     },
                 },
                 required: ['tile_url'],
             },
-            execute: async (args) => {
+            execute: async (given) => {
+                const { args, error } = await matchRaster(mapManager, given);
+                if (error) return JSON.stringify({ success: false, error });
                 let geojson = null;
                 if (args.format === 'geojson') {
                     if (!args.geojson_url) return JSON.stringify({ success: false, error: 'format "geojson" requires geojson_url from the producing tool\'s result' });
