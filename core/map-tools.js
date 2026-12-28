@@ -9,6 +9,8 @@
  */
 
 import { describeColor } from './portolan.js';
+import { styleTooltip } from './portolan-catalog.js';
+import { legendFromPaint } from '../app/legend-helpers.js';
 import { parquetPath, isQueryableAsset } from '../app/stac-details.js';
 import { resolveHref } from '../app/catalog-tree.js';
 import { createBasemapTools } from '../app/basemap-tools.js';
@@ -54,6 +56,7 @@ export function createCoreMapTools(mapManager, catalog, { geocoder = null } = {}
             // Rasters are TiTiler tiles; their "style" is the colour map in the URL.
             resetStyle: (id) => {
                 const l = catalog.layers.get(id);
+                if (l) delete l.activeStyle;   // a published style is undone by MapManager
                 if (l?.kind !== 'raster') return undefined;
                 return setRasterColormap(mapManager, catalog, id, { colormap: l.defaultColormap, rescale: l.defaultRescale });
             },
@@ -147,15 +150,16 @@ export function applyPublishedStyle(mapManager, catalog, layerId, name) {
     if (s.renderType !== l.renderType) {
         return { success: false, error: `Style "${name}" draws ${s.renderType} layers but ${layerId} is drawn as ${l.renderType}.` };
     }
-    const result = mapManager.setStyle(layerId, s.paint);
+    // Paint, outline, filter, legend and hover fields together, which
+    // reset_style undoes together.
+    const result = mapManager.applyPublishedStyle(layerId, {
+        paint: s.paint,
+        outlinePaint: s.outlinePaint,
+        filter: s.filter,
+        ...legendFromPaint(s.paint),
+        tooltipFields: l.tooltipFromApp ? null : styleTooltip(l.fields, l.fieldsFromTiles, s),
+    });
     if (!result.success) return result;
-    // A style may carry its own filter. Swap it in, and drop the previous
-    // style's filter rather than leaving it applied under the new style.
-    const state = mapManager.layers.get(layerId);
-    const prev = l.activeStyleFilter ?? l.filter;
-    if (s.filter) mapManager.setFilter(layerId, s.filter);
-    else if (prev && JSON.stringify(state?.filter) === JSON.stringify(prev)) mapManager.clearFilter(layerId);
-    l.activeStyleFilter = s.filter || null;
     l.activeStyle = name;
     return { success: true, layer: layerId, style: name, colours_by: describeColor(s.paint) };
 }

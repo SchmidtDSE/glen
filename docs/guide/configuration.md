@@ -130,7 +130,7 @@ Collections may be in [Portolan](https://www.portolan-sdi.org/) form (`catalog.j
 | `items` | all | Items of the collection to draw: item ids, or objects with an `id` and any of these settings for that item alone. See [Items](#items). |
 | `style` | vector | Name of the published style to start with. Default: the one with the `default` role. See [Styles from the catalog](#styles-from-the-catalog). |
 | `paint`, `default_filter` | vector | MapLibre paint and filter to use instead of the published style's. v3's `default_style` is read as `paint`. |
-| `tooltip` | vector | Properties shown on hover. v3's `tooltip_fields` also works. |
+| `tooltip` | vector | Properties shown on hover; `[]` for none. Default: the ones the published style names. See [Styles from the catalog](#styles-from-the-catalog). v3's `tooltip_fields` also works. |
 | `colormap`, `rescale`, `opacity` | raster | TiTiler colour map, display range `"min,max"`, and opacity (default 0.7). |
 | `bidx` | raster | Band of a multi-band COG to draw. Default: 1. Three bands, `[1, 2, 3]`, draw a true-colour image. |
 | `control` | raster, vector | A slider or a time series. See [Reactive-parameter controls](#reactive-parameter-controls-sliders) and [Raster time series](#raster-time-series). |
@@ -197,7 +197,7 @@ Each entry in `assets` may be a **bare string** (the STAC asset key, loaded with
 | `outline_style` | object | MapLibre **line** paint for an auto-added outline on top of the fill. Use this — not `layer_type` — to draw polygon borders. |
 | `layer_type` | `"line"` or `"circle"` | `"line"` for LineString/MultiLineString features; `"circle"` for Point/MultiPoint features. |
 | `default_filter` | array | MapLibre filter expression applied at load time. |
-| `tooltip_fields` | array | Feature property names shown in the hover tooltip. |
+| `tooltip_fields` | array | Feature property names shown in the hover tooltip. Default: the ones the published style names. |
 | `group` | string | Overrides the collection-level `group` for this specific layer. |
 | `sidebar` | boolean | Overrides the collection-level `sidebar` for this specific layer. Default: inherited, which is `true` unless the collection sets otherwise — see [Layers outside the panel](#layers-outside-the-panel). |
 | `toggle_group` | string | Layers sharing this value get **one** panel row whose checkbox drives all of them. The value is the row's label. See [Toggle groups](#toggle-groups). |
@@ -217,7 +217,9 @@ Since v3.46, a PMTiles layer without `default_style` starts from a MapLibre styl
 
 An app on an earlier release ignores the catalog's styles, so remove a layer's `default_style` only in the change that moves the app to v3.46.1 or later. (v3.46.0 gave every layer of a collection with several PMTiles files the collection's one default style.)
 
-**The agent can switch styles (since v3.47).** Every PMTiles layer with published styles, including one styled by config, offers them to the agent: `describe_layer` lists them, with what each colours by, and the `apply_style` tool switches a layer to one, with its outline, filter and legend. `reset_style` returns to the layer's starting look. A layer whose only published style is already on the map lists nothing, and an app with no published styles has no `apply_style` tool.
+**Hover fields** ([#573](https://github.com/SchmidtDSE/glen/issues/573)). A layer drawn from a published style shows the hover fields that style names in its `metadata`, under `glen:tooltip_fields`, leaving out any its tiles do not carry. Switching styles switches them. `tooltip` in the app's config wins over every style's, so leave it out unless the app needs other fields. A style that names none, or only the property it colours by, or a layer with the app's own `paint`, gets a guess: a name, the property the colours read, then other text fields, up to four.
+
+**The agent can switch styles (since v3.47).** Every PMTiles layer with published styles, including one styled by config, offers them to the agent: `describe_layer` lists them, with what each colours by, and the `apply_style` tool switches a layer to one, with its outline, filter, legend and hover fields. `reset_style` returns to the layer's starting look. A layer whose only published style is already on the map lists nothing, and an app with no published styles has no `apply_style` tool.
 
 ### Continuous (graduated) vector legends
 

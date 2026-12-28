@@ -262,7 +262,7 @@ ${pickLayerNudge}`,
 
         {
             name: 'reset_tooltip',
-            description: `Reset a layer's tooltip fields to its config default (the fields it had when the app loaded). If the layer had no default tooltip, this disables the tooltip. Use when the user asks to "reset the tooltip", "restore the default hover", or "go back to how it was".`,
+            description: `Reset a layer's tooltip fields to its default (the app's, or those of the published style on show). If the layer had no default tooltip, this disables the tooltip. Use when the user asks to "reset the tooltip", "restore the default hover", or "go back to how it was".`,
             inputSchema: {
                 type: 'object',
                 properties: {

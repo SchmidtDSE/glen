@@ -405,7 +405,12 @@ export class PortolanCatalog {
             geojson: !!v.geojson,
             control: s.control && s.control.bind !== 'frame' ? s.control : null,
             animation: animationFor(s.animation, dataset),
-            tooltip: s.tooltip || defaultTooltip(info.fields, paint),
+            // The app's fields win, whichever style is drawn (SchmidtDSE/glen#573);
+            // an app's own paint is no published style, so takes no style's fields.
+            tooltip: s.tooltip || styleTooltip(info.fields, fieldsFromTiles, s.paint ? { paint } : { ...chosen, paint }),
+            tooltipFromApp: !!s.tooltip,
+            // the filter on the map is the style's own, so another style replaces it
+            styleFilter: s.default_filter ? null : chosen?.filter || null,
             styles: namedStyles,
             defaultStyle: chosenName || null,
         });
@@ -690,6 +695,7 @@ export class PortolanCatalog {
                         paint: l.paint,
                         outlinePaint: l.outlinePaint,
                         defaultFilter: l.filter,
+                        styleFilter: l.styleFilter || null,
                         paramFilters: l.paramFilters || null,
                         columns: Object.entries(l.fields).map(([name, type]) => ({ name, type })),
                         columnsFromTiles: l.fieldsFromTiles === true,
@@ -904,11 +910,31 @@ function panelFields(dataset, s) {
 }
 
 /**
- * Hover fields when config names none: a name-like field to say which
- * feature this is, then the property the style colours by, then other text
- * fields, up to four.
+ * The hover fields a layer takes with a style: the ones its publisher names
+ * (SchmidtDSE/glen#573), less any its tiles do not carry, else a guess. A
+ * style that names only the property it colours by says no more than its paint
+ * does, and most such lists were written from the paint: the guess has that
+ * property too, after the feature's name.
  */
-export function defaultTooltip(fields, paint) {
+export function styleTooltip(fields, fieldsFromTiles, style) {
+    const named = (style?.tooltipFields || []).filter(f => !fieldsFromTiles || f in (fields || {}));
+    const colourOnly = named.length === 1 && colourReads(style.paint, named[0]);
+    return named.length && !colourOnly ? named : defaultTooltip(fields, style?.paint, named[0]);
+}
+
+/** Whether a paint's colour, in any form of expression, reads a property. */
+function colourReads(paint, name) {
+    const reads = (x) => Array.isArray(x) && ((x[0] === 'get' && x[1] === name) || x.some(reads));
+    return ['fill-color', 'circle-color', 'line-color'].some(k => reads(paint?.[k]));
+}
+
+/**
+ * Hover fields when neither config nor the style names any: a name-like field to say which
+ * feature this is, then the property the style colours by, then other text
+ * fields, up to four. `coloured` is that property for a colour
+ * describeColor cannot read, such as a `case`.
+ */
+export function defaultTooltip(fields, paint, coloured = null) {
     const names = Object.keys(fields || {});
     const isText = (n) => /string/i.test(String(fields[n]));
     const out = [];
@@ -917,7 +943,7 @@ export function defaultTooltip(fields, paint) {
     const level = (n) => Number(/adm(\d)/i.exec(n)?.[1] ?? -1);
     push(names.filter(n => isText(n) && /(^|_)(name|title|label)(_|$)|name$/i.test(n))
         .sort((a, b) => level(b) - level(a))[0]);
-    push(describeColor(paint)?.property);
+    push(describeColor(paint)?.property ?? coloured);
     for (const n of names.filter(isText)) push(n);
     for (const n of names) push(n);
     return out;

@@ -1,0 +1,32 @@
+{
+  "welcome": {
+    "message": "Hover fields from the catalog's published styles (SchmidtDSE/glen#573): this app sets none. Hover a tract or a park, then try asking:",
+    "examples": [
+      "Which published styles do the CPAD units have?",
+      "Switch the CPAD units to their other published style",
+      "Reset the style of the CPAD units"
+    ]
+  },
+  "sidebar": {
+    "title": "Hover fields from published styles"
+  },
+  "view": {
+    "center": [
+      -122.2,
+      37.88
+    ],
+    "zoom": 10.5
+  },
+  "collections": [
+    {
+      "url": "https://s3-west.nrp-nautilus.io/public-calenviroscreen/collection.json",
+      "display_name": "CalEnviroScreen 5.0",
+      "visible": true
+    },
+    {
+      "url": "https://s3-west.nrp-nautilus.io/public-cpad/cpad-units/collection.json",
+      "display_name": "CPAD units",
+      "visible": true
+    }
+  ]
+}

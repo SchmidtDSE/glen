@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { MapManager } from '../app/map-manager.js';
 import { applyPublishedStyle, setRasterColormap, layerExtent, createCoreMapTools } from '../core/map-tools.js';
 import { flyTo } from '../app/map-control-tools.js';
 
@@ -53,20 +54,70 @@ function setup() {
 }
 
 describe('apply_style', () => {
-    it('applies a published style and swaps its filter in and out', () => {
-        const { mapManager, catalog, states } = setup();
-        expect(applyPublishedStyle(mapManager, catalog, 'roads', 'jamaica')).toMatchObject({ success: true, style: 'jamaica' });
-        expect(states.get('roads').filter).toEqual(['==', ['get', 'country'], 'Jamaica']);
-        applyPublishedStyle(mapManager, catalog, 'roads', 'default');
-        expect(states.get('roads').filter).toBeNull();
-        expect(mapManager.setStyle).toHaveBeenLastCalledWith('roads', { 'circle-color': '#0aa' });
+    // Over the real MapManager: core hands it everything a style brings, and reset_style undoes it all.
+    const JAM = ['==', ['get', 'country'], 'Jamaica'];
+    function onMap({ tooltipFromApp = false } = {}) {
+        const { catalog } = setup();
+        const roads = catalog.layers.get('roads');
+        Object.assign(roads, { fields: { country: 'String', name: 'String', len: 'Number' }, fieldsFromTiles: true, tooltipFromApp, defaultStyle: 'default' });
+        Object.assign(roads.styles.get('default'), { paint: { 'circle-color': '#0aa' }, tooltipFields: ['name'] });
+        Object.assign(roads.styles.get('jamaica'), { outlinePaint: { 'line-color': '#f0f' }, tooltipFields: ['country', 'len', 'gone'] });
+        const painted = {};
+        const mm = Object.create(MapManager.prototype);
+        mm.layers = new Map([['roads', {
+            layerId: 'roads', mapLayerId: 'm', outlineLayerId: 'o', displayName: 'Roads', visible: true, type: 'vector',
+            defaultPaint: { 'circle-color': '#0aa' }, defaultOutlinePaint: { 'line-color': '#000' },
+            filter: null, defaultFilter: null, styleFilter: null, tooltipFields: ['name'], defaultTooltipFields: ['name'],
+        }]]);
+        mm._refreshLegend = () => {};
+        mm.map = { setPaintProperty: (id, p, v) => { painted[`${id}:${p}`] = v; }, getLayer: () => ({ type: 'circle' }), setFilter: () => {}, queryRenderedFeatures: () => [] };
+        const tools = createCoreMapTools(mm, catalog);
+        const run = (name, args = {}) => JSON.parse(tools.find(t => t.name === name).execute({ layer_id: 'roads', ...args }));
+        return { run, painted, state: mm.layers.get('roads'), catalog };
+    }
+
+    it('swaps paint, outline, filter and hover fields together, and reset_style undoes them', () => {
+        const { run, painted, state } = onMap();
+        expect(run('apply_style', { style: 'jamaica' })).toMatchObject({ success: true, style: 'jamaica' });
+        expect(painted).toEqual({ 'm:circle-color': '#f00', 'o:line-color': '#f0f' });
+        expect(state.filter).toEqual(JAM);
+        expect(state.tooltipFields).toEqual(['country', 'len']);     // "gone" is not in the tiles
+        expect(run('describe_layer').active_style).toBe('jamaica');
+        run('reset_style');
+        expect(painted).toEqual({ 'm:circle-color': '#0aa', 'o:line-color': '#000' });
+        expect(state.filter).toBeNull();
+        expect(state.tooltipFields).toEqual(['name']);
+        expect(run('describe_layer').active_style).toBe('default');
     });
 
-    it('leaves a filter the user set when the style has none', () => {
-        const { mapManager, catalog, states } = setup();
-        states.get('roads').filter = ['==', ['get', 'Damage'], 'road_damage'];
-        applyPublishedStyle(mapManager, catalog, 'roads', 'default');
-        expect(states.get('roads').filter).toEqual(['==', ['get', 'Damage'], 'road_damage']);
+    it('drops the previous style\'s filter, but not one the user set', () => {
+        const { run, state } = onMap();
+        run('apply_style', { style: 'jamaica' });
+        run('apply_style', { style: 'default' });
+        expect(state.filter).toBeNull();
+        const own = ['==', ['get', 'Damage'], 'road_damage'];
+        state.filter = own;
+        run('apply_style', { style: 'default' });
+        expect(state.filter).toEqual(own);
+    });
+
+    it('keeps the hover fields the app set, and those set since with set_tooltip', () => {
+        const app = onMap({ tooltipFromApp: true });
+        app.run('apply_style', { style: 'jamaica' });
+        expect(app.state.tooltipFields).toEqual(['name']);
+        const { run, state } = onMap();
+        run('set_tooltip', { fields: ['len'] });
+        run('apply_style', { style: 'jamaica' });
+        expect(state.tooltipFields).toEqual(['len']);
+        run('reset_tooltip');
+        expect(state.tooltipFields).toEqual(['country', 'len']);     // the style on show's
+    });
+
+    it('guesses for a style that names none', () => {
+        const { run, state, catalog } = onMap();
+        catalog.layers.get('roads').styles.get('jamaica').tooltipFields = null;
+        run('apply_style', { style: 'jamaica' });
+        expect(state.tooltipFields).toEqual(['name', 'country', 'len']);
     });
 
     it('names the styles that exist when asked for one that does not', () => {
