@@ -353,7 +353,7 @@ export function scoreFill(idProp, rows, ramp) {
     return ['match', ['to-string', ['get', idProp]], ...pairs, 'rgba(0,0,0,0)'];
 }
 
-const DEFAULT_RAMP = ['#f0f921', '#fca636', '#e16462', '#b12a90', '#6a00a8'];
+export const DEFAULT_RAMP = ['#f0f921', '#fca636', '#e16462', '#b12a90', '#6a00a8'];
 
 export class PeersTable {
     /**
