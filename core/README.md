@@ -182,6 +182,7 @@ When the first server is on another origin from the page and its entry sets no `
 | `ctx.chat` | Whether the app has a chat. With `"chat": false` the tools still serve `ctx.query` and the page, but no agent calls them |
 | `ctx.query(sql)` | Runs a SELECT through the registered `query` tool and resolves to its rows, outside the chat; see below |
 | `ctx.addPrompt(text)` | Adds a section to the system prompt |
+| `ctx.addToolNote(name, text)` | Adds a note to a tool's description, whoever registers the tool and whenever. Use it to tell the agent of something on the page that has no tool, such as the download buttons under a `query` result. `text` may be a function of `has(toolName)` |
 | `ctx.onReady(fn)` | Runs `fn({ agent, ui })` once start-up is done: after the agent and chat exist, or with both `null` in an app with no chat |
 | `ctx.callTool(name, args)` | Calls a tool another plugin registered, such as an MCP server's, outside the chat, and resolves to its text; waits up to 15 s for an optional server's tool. See `docs/design/v5-extensions.md` |
 | `ctx.loadH3()` | h3-js, the page's one SRI-pinned copy, loaded on first use |

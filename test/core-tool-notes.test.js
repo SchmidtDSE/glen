@@ -1,0 +1,80 @@
+import { describe, it, expect, vi } from 'vitest';
+import { createToolNotes } from '../core/tool-notes.js';
+import { downloadsNote } from '../core/plugins/downloads.js';
+import downloads from '../core/plugins/downloads.js';
+import controls from '../core/plugins/controls.js';
+
+/** The parts of glen-harness's ToolRegistry the notes use. */
+function registry(...names) {
+    const tools = new Map();
+    const reg = {
+        tools,
+        registerLocal: (t) => tools.set(t.name, t),
+        getToolsForLLM: () => [...tools.values()].map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: {} } })),
+    };
+    for (const name of names) reg.registerLocal({ name, description: `${name}.` });
+    return reg;
+}
+const said = (reg, name) => reg.getToolsForLLM().find(t => t.function.name === name)?.function.description;
+
+describe('notes on tools (SchmidtDSE/glen#716)', () => {
+    it('adds a note to the description the agent gets, and leaves the tool as registered', () => {
+        const reg = registry('query', 'fly_to');
+        const add = createToolNotes(reg);
+        add('query', 'One.');
+        add('query', 'Two.');
+        expect(said(reg, 'query')).toBe('query.\n\nOne.\n\nTwo.');
+        expect(said(reg, 'query')).toBe('query.\n\nOne.\n\nTwo.');
+        expect(said(reg, 'fly_to')).toBe('fly_to.');
+        expect(reg.tools.get('query').description).toBe('query.');
+    });
+
+    it('keeps the note when a server registers the tool later, or again', () => {
+        const reg = registry();
+        createToolNotes(reg)('query', 'Buttons.');
+        expect(reg.getToolsForLLM()).toEqual([]);
+        reg.registerLocal({ name: 'query', description: 'v1' });
+        expect(said(reg, 'query')).toBe('v1\n\nButtons.');
+        reg.registerLocal({ name: 'query', description: 'v2' });
+        expect(said(reg, 'query')).toBe('v2\n\nButtons.');
+    });
+
+    it('offers the server\'s hex tile tools only beside the tool that draws them', () => {
+        const reg = registry('query', 'register_hex_tiles', 'get_hex_tile_status');
+        createToolNotes(reg);
+        const names = () => reg.getToolsForLLM().map(t => t.function.name);
+        expect(names()).toEqual(['query']);
+        expect(reg.tools.has('register_hex_tiles')).toBe(true);
+        reg.registerLocal({ name: 'add_hex_tile_layer', description: 'x' });
+        expect(names()).toEqual(['query', 'register_hex_tiles', 'get_hex_tile_status', 'add_hex_tile_layer']);
+    });
+
+    it('the downloads plugin tells the agent of its buttons, with the app\'s limit', async () => {
+        const reg = registry('query');
+        const hooks = [];
+        const ctx = { tools: reg, addToolNote: createToolNotes(reg), onReady: (fn) => hooks.push(fn) };
+        await downloads.setup(ctx, { max_rows: 5000 });
+        vi.stubGlobal('document', {});
+        try {
+            hooks[0]({ ui: {} });   // a harness with no buttons
+            expect(said(reg, 'query')).toBe('query.');
+            hooks[0]({ ui: { addResultAction: vi.fn() } });
+        } finally { vi.unstubAllGlobals(); }
+        expect(said(reg, 'query')).toBe(`query.\n\n${downloadsNote(5000)}`);
+        expect(downloadsNote(5000)).toMatch(/CSV and GeoJSON buttons.*5,000/);
+    });
+
+    it('create_control and remove_widget speak of charts only when the app has them', async () => {
+        const reg = registry();
+        const ctx = { tools: reg, addToolNote: createToolNotes(reg), addPrompt: vi.fn(), config: {}, onReady: () => {} };
+        await controls.setup(ctx, { controls: [{ id: 'year', label: 'Year', options: [2020, 2021] }] });
+        expect(said(reg, 'create_control')).not.toMatch(/chart/i);
+        expect(JSON.stringify(reg.getToolsForLLM())).not.toMatch(/render_chart|chart_id/);
+        expect(reg.tools.get('remove_widget').inputSchema.properties.id.description).not.toMatch(/chart/);
+        expect(ctx.addPrompt.mock.calls[0][0]).not.toMatch(/chart/);
+        // the charts plugin may come after
+        reg.registerLocal({ name: 'render_chart', description: 'Draw.' });
+        expect(said(reg, 'create_control')).toMatch(/render_chart .*re-runs/);
+        expect(said(reg, 'remove_widget')).toMatch(/chart_id/);
+    });
+});

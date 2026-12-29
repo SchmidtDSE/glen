@@ -13,6 +13,8 @@
  *     { "url": "…/core/plugins/downloads.js", "options": { "max_rows": 100000 } }
  *   ]
  *
+ * The agent hears of the buttons in the `query` tool's description (SchmidtDSE/glen#716).
+ *
  * GeoJSON needs a GEOMETRY column in the result; the button says so when there
  * is none. The buttons need glen-harness v0.6.0 or later (ChatUI.addResultAction).
  */
@@ -68,6 +70,20 @@ export function downloadButtons(result, { tools, lib, doc, save, limit, now = ()
     return [button('csv', 'CSV'), button('geojson', 'GeoJSON'), note];
 }
 
+/**
+ * What the agent is told of the buttons, in the `query` tool's description.
+ * It says outright not to use COPY: the server's own description tells the
+ * model to write files to a public bucket, and a milder note lost to it.
+ */
+export function downloadsNote(limit) {
+    const n = limit.toLocaleString('en-US');
+    return '## Giving the user data\n\nIn this app, do not write a file with COPY when the user asks to export, download or save data. '
+        + 'Under each result of this tool the user already has CSV and GeoJSON buttons, which download all of that query\'s rows '
+        + `(up to ${n}), not only those you see. If a result in this conversation already holds what they want, point them to its buttons; `
+        + 'otherwise run a SELECT that returns it, then point them to the buttons under it. GeoJSON needs a GEOMETRY column. '
+        + `Use COPY only when they need more than ${n} rows, another format, or a link to share.`;
+}
+
 /** "query-2026-11-24-1830": the file name, from the time of the download. */
 export function fileStem(date) {
     const p = (n) => String(n).padStart(2, '0');
@@ -100,6 +116,7 @@ const plugin = {
             }
             const doc = typeof document !== 'undefined' ? document : null;
             if (!doc) return;
+            ctx.addToolNote?.('query', downloadsNote(limit));
             ui.addResultAction((result) => downloadButtons(result, {
                 tools: ctx.tools, lib, doc, limit, save: (text, name, mime) => saveText(text, name, mime, doc),
             }));

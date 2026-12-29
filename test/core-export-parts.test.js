@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createExportParts } from '../core/export-parts.js';
+import { createExportParts, exportPrompt } from '../core/export-parts.js';
 
 const turn = (prompt) => ({ origin: 'app', prompt, steps: [] });
 const report = { sections: async () => [turn('report')], css: () => '.r{}' };
@@ -46,5 +46,16 @@ describe('plugins\' parts of the export (core/export-parts.js)', () => {
         off();
         expect(await parts.sections()).toEqual([]);
         expect(() => parts.add({})).toThrow(/sections/);
+    });
+});
+
+describe('what the agent is told of the export buttons (SchmidtDSE/glen#716)', () => {
+    it('names the buttons the page has, and nothing with the export off', () => {
+        expect(exportPrompt({ export: true })).toMatch(/a button .*"Export session".* It saves one HTML document/);
+        expect(exportPrompt({ export: true })).not.toContain('Save report');
+        expect(exportPrompt({ export: true }, { actions: {} })).toMatch(/"Export session".*"Save report".* Each saves/);
+        // a report with nowhere to put the button has none
+        expect(exportPrompt({ export: true }, { actions: null })).not.toContain('Save report');
+        for (const off of [undefined, false, 'false', { enabled: false }]) expect(exportPrompt({ export: off }, { actions: {} })).toBe('');
     });
 });

@@ -15,6 +15,25 @@
  * The report's own part (ctx.reportExport, core/report.js) always comes first.
  */
 
+/** Whether the app's export is on: `true`, or a block not turned off. */
+export function exportOn(config) {
+    const e = config?.export;
+    if (e === true || e === 'true') return true;
+    return Boolean(e && typeof e === 'object' && e.enabled !== false && e.enabled !== 'false');
+}
+
+/**
+ * What the prompt says of the page's export buttons, or '' when the export is
+ * off (SchmidtDSE/glen#716). They belong to no tool, so no tool can say it.
+ */
+export function exportPrompt(config, report = null) {
+    if (!exportOn(config)) return '';
+    const buttons = ['"Export session" saves this conversation, with its maps, charts and the SQL behind them'];
+    if (report?.actions) buttons.push('"Save report" saves the report on show');
+    return `The page has ${buttons.length > 1 ? 'buttons' : 'a button'} that the user can press, and you cannot: ${buttons.join('; ')}. `
+        + `${buttons.length > 1 ? 'Each saves' : 'It saves'} one HTML document to share or print.`;
+}
+
 export function createExportParts() {
     const parts = [];
     return {
