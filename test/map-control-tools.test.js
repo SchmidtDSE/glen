@@ -3,12 +3,14 @@ import { createMapControlTools, createProjectionTool, DEFAULT_HINTS } from '../a
 
 const SQL_WORDS = /get_stac_details|get_schema|SELECT DISTINCT|read_parquet|\bSQL\b/;
 
+const bounds = (w, s, e, n) => ({ getWest: () => w, getSouth: () => s, getEast: () => e, getNorth: () => n });
+
 function stubMap() {
     return {
         flyTo: vi.fn(() => ({ success: true })),
         resetStyle: vi.fn(() => ({ success: true, reset: 'map' })),
         getMapState: vi.fn(() => ({ layers: {} })),
-        map: { fitBounds: vi.fn(), getCenter: () => ({ lng: -77.123456, lat: 18.5 }), getZoom: () => 8.123 },
+        map: { fitBounds: vi.fn(), getCenter: () => ({ lng: -77.123456, lat: 18.5 }), getZoom: () => 8.123, getBounds: () => bounds(-78.00001, 18, -76.5, 19) },
     };
 }
 
@@ -56,7 +58,23 @@ describe('createMapControlTools', () => {
 
     it('adds the view to get_map_state on request', () => {
         const state = createMapControlTools(stubMap(), { reportView: true }).find(t => t.name === 'get_map_state');
-        expect(JSON.parse(state.execute({})).view).toEqual({ center: [-77.1235, 18.5], zoom: 8.12 });
+        expect(JSON.parse(state.execute({})).view).toEqual({ center: [-77.1235, 18.5], zoom: 8.12, bounds: [-78, 18, -76.5, 19] });
+    });
+
+    it('keeps the bounds within ±180, west past east across the antimeridian (SchmidtDSE/glen#715)', () => {
+        const mm = stubMap();
+        const state = createMapControlTools(mm, { reportView: true }).find(t => t.name === 'get_map_state');
+        const seen = (...b) => { mm.map.getBounds = () => bounds(...b); return JSON.parse(state.execute({})).view.bounds; };
+        expect(seen(170, -10, 195, 10)).toEqual([170, -10, -165, 10]);
+        expect(seen(-190, -10, -170, 10)).toEqual([170, -10, -170, 10]);
+        expect(seen(-300, -80, 300, 80)).toEqual([-180, -80, 180, 80]);
+        expect(seen(150, -10, 180, 10)).toEqual([150, -10, 180, 10]);
+    });
+
+    it('says what the view is for only where get_map_state reports it', () => {
+        const text = (o) => createMapControlTools(stubMap(), o).find(t => t.name === 'get_map_state').description;
+        expect(text({ reportView: true })).toMatch(/zoom.*bounds.*"here"/s);
+        expect(text({})).not.toMatch(/zoom|bounds|"here"/);
     });
 
     it('puts the view before the layers and passes layer_id on (SchmidtDSE/glen#695)', () => {

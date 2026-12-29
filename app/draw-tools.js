@@ -33,7 +33,7 @@ export function createDrawnRegionTool(mapDraw) {
             if (!wkt) {
                 return JSON.stringify({
                     success: false,
-                    error: 'No region drawn. Ask the user to draw a polygon on the map first.',
+                    error: 'No region drawn. If the user means the area on screen, get_map_state gives its bounds; otherwise ask them to draw a polygon on the map.',
                 });
             }
             return JSON.stringify({

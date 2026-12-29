@@ -173,7 +173,7 @@ describe('createCoreMapTools', () => {
         const { mapManager, catalog } = setup();
         const tools = createCoreMapTools(mapManager, catalog);
         const names = tools.map(t => t.name);
-        for (const n of ['show_layer', 'set_filter', 'set_style', 'create_slider', 'fly_to', 'set_projection', 'apply_style', 'set_raster_colormap', 'describe_layer']) {
+        for (const n of ['show_layer', 'move_layer', 'set_filter', 'set_style', 'create_slider', 'fly_to', 'set_projection', 'apply_style', 'set_raster_colormap', 'describe_layer']) {
             expect(names).toContain(n);
         }
         const text = tools.map(t => t.description).join('\n');
