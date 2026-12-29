@@ -63,6 +63,9 @@ describe('notes on tools (SchmidtDSE/glen#716)', () => {
         expect(said(reg, 'query')).toBe(`query.\n\n${downloadsNote(5000)}`);
         expect(downloadsNote(5000)).toMatch(/CSV and GeoJSON buttons.*5,000/);
         expect(downloadsNote(5000)).not.toMatch(/export_results/);
+        // query writes no files for an app with private data, so COPY is never the way out
+        expect(downloadsNote(5000)).toMatch(/more than 5,000 rows, offer a filtered/);
+        expect(downloadsNote(5000)).not.toMatch(/use COPY/i);
         // a server with geo-query's export tool, connecting late (SchmidtDSE/geo-query#388)
         reg.registerLocal({ name: 'export_results', description: 'export.' });
         expect(said(reg, 'query')).toBe(`query.\n\n${downloadsNote(5000, true)}`);

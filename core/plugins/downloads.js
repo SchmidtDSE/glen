@@ -20,6 +20,8 @@
  */
 
 import { runQuery } from '../run-query.js';
+import { withAbsoluteHrefs } from '../portolan.js';
+import { datasetRead, readsRows, restrictedDatasets } from '../../app/download-terms.js';
 
 /**
  * The buttons for one tool result, or null when it is not a query with rows.
@@ -32,10 +34,15 @@ import { runQuery } from '../run-query.js';
  * @param {(text: string, filename: string, mime: string) => void} deps.save
  * @param {number} [deps.limit]
  * @param {() => Date} [deps.now]
+ * @param {(sql: string) => boolean|Promise<boolean>} [deps.mayDownload] - whether
+ *   the data's terms allow it. False gives no buttons; while a promise is
+ *   pending they are hidden, and they are taken away when it says no.
  * @returns {Element[]|null}
  */
-export function downloadButtons(result, { tools, lib, doc, save, limit, now = () => new Date() }) {
+export function downloadButtons(result, { tools, lib, doc, save, limit, now = () => new Date(), mayDownload = () => true }) {
     if (!lib.isDownloadable(result)) return null;
+    const allowed = mayDownload(result.sqlQuery);
+    if (allowed === false) return null;
     const queryTool = tools.tools?.get?.('query');
     if (!queryTool) return null;
     const fetchRows = lib.rowFetcher(queryTool, (sql, extra) => runQuery(tools, sql, extra), result.args || {});
@@ -59,6 +66,10 @@ export function downloadButtons(result, { tools, lib, doc, save, limit, now = ()
             if (res.tooLarge) {
                 note.textContent = 'A large result: saving it as a file…';
                 const file = await saveOnServer(tools, result.sqlQuery, kind);
+                if (file?.refused) {
+                    note.textContent = file.refused;
+                    return;
+                }
                 if (file) {
                     b.disabled = false;
                     const a = doc.createElement('a');
@@ -85,7 +96,18 @@ export function downloadButtons(result, { tools, lib, doc, save, limit, now = ()
         });
         return b;
     };
-    return [button('csv', 'CSV'), button('geojson', 'GeoJSON'), note];
+    const els = [button('csv', 'CSV'), button('geojson', 'GeoJSON'), note];
+    if (typeof allowed?.then === 'function') {
+        for (const el of els) el.style.display = 'none';
+        allowed.then((yes) => {
+            for (const el of els) el.style.display = '';
+            if (yes) return;
+            // the bar the chat put them in goes too, with its label
+            (els[0].closest('.tool-result-actions') || note).remove();
+            for (const el of els) el.remove();
+        });
+    }
+    return els;
 }
 
 /**
@@ -110,12 +132,14 @@ export function canHandOver(tools, args = {}) {
 /**
  * Save a query's result with the server's export tool (geo-query's
  * export_results, SchmidtDSE/geo-query#388).
- * @returns {Promise<{url: string, rows: ?string, expires: ?string}|null>} null
- *   when the tool refuses or fails, as it does for an app with private data
+ * @returns {Promise<{url: string, rows: ?string, expires: ?string}|{refused: string}|null>}
+ *   `refused` when the data's terms do not allow it; null when the tool fails
+ *   or refuses for another reason, as for an app with private data
  */
 export async function saveOnServer(tools, sql, format) {
     const res = await tools.execute('export_results', { sql, format, title: 'query results' }).catch(() => null);
     const text = res?.success && typeof res.result === 'string' ? res.result : '';
+    if (/\bterms do not allow downloads\b/.test(text)) return { refused: text.replace(/^SQL Error:\s*/, '') };
     const url = /^Saved\b[^\n]*?(https?:\/\/[^\s<>"]+)/.exec(text)?.[1];
     if (!url) return null;
     return { url, rows: /^Saved ([\d,]+ rows?)/.exec(text)?.[1] ?? null, expires: /expires in ([^.\n]+)/.exec(text)?.[1] ?? null };
@@ -128,15 +152,18 @@ export async function saveOnServer(tools, sql, format) {
  * SchmidtDSE/geo-query#388), and a milder note lost to it.
  * @param {number} limit
  * @param {boolean} [exportTool] - whether the server has export_results
+ * @param {string[]} [restricted] - titles of datasets whose terms allow no download
  */
-export function downloadsNote(limit, exportTool = false) {
+export function downloadsNote(limit, exportTool = false, restricted = []) {
     const n = limit.toLocaleString('en-US');
-    const other = exportTool ? 'export_results' : 'COPY';
     return `## Giving the user data\n\nIn this app, do not ${exportTool ? 'call export_results or write a file with COPY' : 'write a file with COPY'} when the user asks to export, download or save data. `
         + 'Under each result of this tool the user already has CSV and GeoJSON buttons, which download all of that query\'s rows '
         + `(up to ${n}), not only those you see. If a result in this conversation already holds what they want, point them to its buttons; `
         + 'otherwise run a SELECT that returns it, then point them to the buttons under it. GeoJSON needs a GEOMETRY column. '
-        + `Use ${other} only when they need more than ${n} rows, another format, or a link to share.`;
+        + (exportTool ? `Use export_results only when they need more than ${n} rows, another format, or a link to share.`
+            : `When they need more than ${n} rows, offer a filtered or summarised result, or several smaller ones.`)
+        + (restricted.length ? ` The terms of ${restricted.join(' and ')} do not allow downloading ${restricted.length > 1 ? 'their' : 'its'} records, so a result that lists them has no buttons: `
+            + 'say so if asked. A summary, such as counts or areas by country, has them.' : '');
 }
 
 /** The same in export_results' own description, which asks to be used for any file. */
@@ -179,10 +206,20 @@ const plugin = {
             }
             const doc = typeof document !== 'undefined' ? document : null;
             if (!doc) return;
-            ctx.addToolNote?.('query', (has) => downloadsNote(limit, has('export_results')));
+            const s3Sources = ctx.config?.s3_sources;
+            const restricted = restrictedDatasets((ctx.catalog?.getAll?.() || []).map(d => withAbsoluteHrefs(d._rawStac, d.url)), s3Sources);
+            const asked = new Map();   // a result's buttons are made twice, under it and under the answer
+            const mayDownload = (sql) => {
+                if (!datasetRead(sql, restricted, s3Sources)) return true;
+                if (readsRows(sql)) return false;
+                if (!ctx.checkExport) return true;
+                if (!asked.has(sql)) asked.set(sql, ctx.checkExport(sql));
+                return asked.get(sql);
+            };
+            ctx.addToolNote?.('query', (has) => downloadsNote(limit, has('export_results'), restricted.map(d => d.title)));
             ctx.addToolNote?.('export_results', exportToolNote(limit));
             ui.addResultAction((result) => downloadButtons(result, {
-                tools: ctx.tools, lib, doc, limit, save: (text, name, mime) => saveText(text, name, mime, doc),
+                tools: ctx.tools, lib, doc, limit, mayDownload, save: (text, name, mime) => saveText(text, name, mime, doc),
             }));
         });
     },

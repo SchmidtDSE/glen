@@ -76,6 +76,7 @@ import { createStyleByQueryTool } from '../../app/query-style-tool.js';
 import { PICK_LAYER_NUDGE } from '../../app/map-control-tools.js';
 import { runQuery } from '../run-query.js';
 import { createUploadTable, uploadsUrl } from '../../app/upload-table.js';
+import { createExportCheck, exportCheckUrl } from '../../app/download-terms.js';
 import { harnessUrl } from '../harness.js';
 import { scopeOf, offersTokens, fillSqlArgs, takesSql } from '../../app/scope.js';
 
@@ -199,6 +200,13 @@ export function workerUrl(server, base) {
     return url;
 }
 
+/**
+ * What `query` says in an app with `"downloads": false`: the server's own
+ * description may tell the agent how to write a file (SchmidtDSE/glen#716).
+ */
+export const NO_FILES_NOTE = '## Giving the user data\n\nThis app does not offer its data as files, so do not write one with COPY. '
+    + 'When the user asks to export or download data, tell them so, and answer with a summary or a short table in the chat.';
+
 export default {
     name: 'mcp',
 
@@ -292,6 +300,7 @@ export default {
         // beyond this app's collections.
         // `"downloads": false` leaves out geo-query's export tool, as
         // plugins/downloads.js leaves out its buttons (SchmidtDSE/geo-query#388).
+        if (ctx.config?.downloads === false) ctx.addToolNote?.('query', NO_FILES_NOTE);
         const leftOut = [...MCP_CATALOG_TOOLS, ...(ctx.config?.downloads === false ? ['export_results'] : [])];
         const computeOnly = (tools) => tools.filter((t) => !leftOut.includes(t.name));
         // In an app with controls or a report, a server tool's SQL takes the
@@ -328,6 +337,9 @@ export default {
         if (storeUrl) {
             ctx.uploadTable = createUploadTable({ url: storeUrl, headers: () => primary.client?.headers || servers[0].headers });
         }
+        // Whether a result may be downloaded, for plugins/downloads.js (SchmidtDSE/geo-query#388).
+        const checkUrl = servers[0].worker ? null : exportCheckUrl(servers[0].url);
+        if (checkUrl) ctx.checkExport = createExportCheck({ url: checkUrl, headers: () => primary.client?.headers || servers[0].headers });
         const required = await Promise.all(servers.map(async (server, rank) => {
             const filters = { rank, include: server.include, exclude: server.exclude };
             const client = clients[rank];

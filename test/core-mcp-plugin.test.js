@@ -4,6 +4,7 @@ import { createCatalogTools } from '../app/catalog-tools.js';
 import { readFileSync } from 'node:fs';
 import mcpPlugin, {
     resolveServers, workerUrl, HARNESS_MCP_CLIENT, connectWithRetry, retryDelay, QUERY_STAND_IN, SQL_UNAVAILABLE_NOTICE, matchSqlArg, SQL_TOKENS_NOTE,
+    NO_FILES_NOTE,
 } from '../core/plugins/mcp.js';
 import { Scope } from '../app/scope.js';
 import { ParamBus } from '../app/params.js';
@@ -282,7 +283,9 @@ describe('mcp plugin setup', () => {
         clients[0].onReconnect([tool('query'), tool('export_results')]);
         expect(names()).toEqual(['query', 'export_results']);
         ctx.config = { downloads: false };
+        ctx.addToolNote = vi.fn();
         await plugin.setup(ctx, { url: 'https://a/mcp' });
+        expect(ctx.addToolNote).toHaveBeenCalledWith('query', NO_FILES_NOTE);
         clients.at(-1).onReconnect([tool('query'), tool('export_results')]);
         expect(names()).toEqual(['query']);
     });
