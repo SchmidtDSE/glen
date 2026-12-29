@@ -72,16 +72,26 @@ export function downloadButtons(result, { tools, lib, doc, save, limit, now = ()
 
 /**
  * What the agent is told of the buttons, in the `query` tool's description.
- * It says outright not to use COPY: the server's own description tells the
- * model to write files to a public bucket, and a milder note lost to it.
+ * It says outright what they replace: a server's own description tells the
+ * model to write files (with COPY, or with geo-query's export_results,
+ * SchmidtDSE/geo-query#388), and a milder note lost to it.
+ * @param {number} limit
+ * @param {boolean} [exportTool] - whether the server has export_results
  */
-export function downloadsNote(limit) {
+export function downloadsNote(limit, exportTool = false) {
     const n = limit.toLocaleString('en-US');
-    return '## Giving the user data\n\nIn this app, do not write a file with COPY when the user asks to export, download or save data. '
+    const other = exportTool ? 'export_results' : 'COPY';
+    return `## Giving the user data\n\nIn this app, do not ${exportTool ? 'call export_results or write a file with COPY' : 'write a file with COPY'} when the user asks to export, download or save data. `
         + 'Under each result of this tool the user already has CSV and GeoJSON buttons, which download all of that query\'s rows '
         + `(up to ${n}), not only those you see. If a result in this conversation already holds what they want, point them to its buttons; `
         + 'otherwise run a SELECT that returns it, then point them to the buttons under it. GeoJSON needs a GEOMETRY column. '
-        + `Use COPY only when they need more than ${n} rows, another format, or a link to share.`;
+        + `Use ${other} only when they need more than ${n} rows, another format, or a link to share.`;
+}
+
+/** The same in export_results' own description, which asks to be used for any file. */
+export function exportToolNote(limit) {
+    return 'In this app, each `query` result already has CSV and GeoJSON buttons for the user, so do not use this tool for a file they can make: '
+        + `point them to the buttons. Use it only for more than ${limit.toLocaleString('en-US')} rows, another format, or a link to share.`;
 }
 
 /** "query-2026-11-24-1830": the file name, from the time of the download. */
@@ -116,7 +126,8 @@ const plugin = {
             }
             const doc = typeof document !== 'undefined' ? document : null;
             if (!doc) return;
-            ctx.addToolNote?.('query', downloadsNote(limit));
+            ctx.addToolNote?.('query', (has) => downloadsNote(limit, has('export_results')));
+            ctx.addToolNote?.('export_results', exportToolNote(limit));
             ui.addResultAction((result) => downloadButtons(result, {
                 tools: ctx.tools, lib, doc, limit, save: (text, name, mime) => saveText(text, name, mime, doc),
             }));

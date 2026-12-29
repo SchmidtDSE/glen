@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createToolNotes } from '../core/tool-notes.js';
-import { downloadsNote } from '../core/plugins/downloads.js';
+import { downloadsNote, exportToolNote } from '../core/plugins/downloads.js';
 import downloads from '../core/plugins/downloads.js';
 import controls from '../core/plugins/controls.js';
 
@@ -62,6 +62,12 @@ describe('notes on tools (SchmidtDSE/glen#716)', () => {
         } finally { vi.unstubAllGlobals(); }
         expect(said(reg, 'query')).toBe(`query.\n\n${downloadsNote(5000)}`);
         expect(downloadsNote(5000)).toMatch(/CSV and GeoJSON buttons.*5,000/);
+        expect(downloadsNote(5000)).not.toMatch(/export_results/);
+        // a server with geo-query's export tool, connecting late (SchmidtDSE/geo-query#388)
+        reg.registerLocal({ name: 'export_results', description: 'export.' });
+        expect(said(reg, 'query')).toBe(`query.\n\n${downloadsNote(5000, true)}`);
+        expect(downloadsNote(5000, true)).toMatch(/Use export_results only when they need more than 5,000/);
+        expect(said(reg, 'export_results')).toBe(`export.\n\n${exportToolNote(5000)}`);
     });
 
     it('create_control and remove_widget speak of charts only when the app has them', async () => {
