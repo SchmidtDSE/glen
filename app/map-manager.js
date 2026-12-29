@@ -2005,7 +2005,9 @@ export class MapManager {
                 return { success: false, error: 'units must be a string (or null to clear)' };
             }
             if (state.defaultLegendLabel === undefined) state.defaultLegendLabel = state.legendLabel ?? null;
-            state.legendLabel = units || null;
+            const query = this._queryStyle(state);
+            if (query) query.label = units || null;
+            else state.legendLabel = units || null;
         }
 
         if (visible !== undefined) {
@@ -2048,6 +2050,7 @@ export class MapManager {
         if (!state) return { error: `Unknown layer: ${layerId}` };
 
         const type = this._resolvedLegendType(state);
+        const query = this._queryStyle(state);
         // A raster's classes too, so the agent can name a class's colour (#602)
         const categorical = type === 'categorical' || type === 'raster' ? this._categoricalLegend(state) : null;
         const stepped = categorical && this._steppedLegend(state, categorical);
@@ -2056,7 +2059,8 @@ export class MapManager {
             legend: {
                 type,
                 rendered: !!type && state.visible && !state.legendHidden,
-                ...(state.legendLabel && { units: state.legendLabel }),
+                ...((query?.label || state.legendLabel) && { units: query?.label || state.legendLabel }),
+                ...(query?.range && { range: query.range }),
                 // Drawn as one stepped bar; every class is still listed (#602)
                 ...(stepped && { display: 'stepped' }),
                 ...(categorical && {
@@ -2254,6 +2258,86 @@ export class MapManager {
         if (tooltipFields) this._swapDefaultTooltip(state, tooltipFields);
         this._refreshLegend(layerId);
         return result;
+    }
+
+    /**
+     * Why a layer cannot be coloured by a query's values, or null when it can.
+     * @param {string} layerId
+     * @param {string} idProperty - the feature property the query's ids match
+     */
+    queryStyleProblem(layerId, idProperty) {
+        const state = this.layers.get(layerId);
+        if (!state) return `Unknown layer: ${layerId}`;
+        if (state.type !== 'vector' || state.legendType === 'hex' || !this._queryColorKey(state)) {
+            return `Layer '${layerId}' cannot be colored by a query: only vector layers of polygons, lines or points can.`;
+        }
+        const names = (state.columns || []).map(c => c.name);
+        if (state.columnsFromTiles && names.length && !names.includes(idProperty)) {
+            return `The features of '${layerId}' have no "${idProperty}" property, so no value could be matched to them. They carry: ${names.slice(0, 100).join(', ')}.`;
+        }
+        return null;
+    }
+
+    /** The paint property that colours a layer, or null. @private */
+    _queryColorKey(state) {
+        const type = this.map.getLayer?.(state.mapLayerId)?.type;
+        return ['fill', 'line', 'circle'].includes(type) ? `${type}-color` : null;
+    }
+
+    /**
+     * Colour a layer's features by the values a query gave them
+     * (`style_by_query`, SchmidtDSE/glen#159). The legend and the hover value
+     * come from `style`, for as long as its colour is the one on the map:
+     * set_style, apply_style and reset_style all end it.
+     *
+     * @param {string} layerId
+     * @param {Object} style - from buildQueryStyle (query-style-tool.js)
+     */
+    applyQueryStyle(layerId, style) {
+        const state = this.layers.get(layerId);
+        const key = this._queryColorKey(state);
+        const paint = { [key]: style.color };
+        // A layer drawn as outlines has a clear fill, which would hide the colours.
+        const opacity = this._effectivePaint(state)?.['fill-opacity'];
+        if (key === 'fill-color' && opacity !== undefined && !(typeof opacity === 'number' && opacity >= 0.3)) paint['fill-opacity'] = 0.7;
+        const errors = this._mapErrorsDuring(() => {
+            for (const [prop, value] of Object.entries(paint)) this.map.setPaintProperty(state.mapLayerId, prop, value);
+        });
+        if (errors.length) return { success: false, layer: layerId, error: `MapLibre rejected the colors: ${errors.join('; ')}` };
+        state.currentPaint = { ...this._effectivePaint(state), ...paint };
+        state.queryStyle = style;
+        this._refreshLegend(layerId);
+
+        // Ids that never meet the tiles' (6001 against "06001") would leave
+        // the layer grey while the call reported success.
+        const loaded = this._countLoadedMatches(state, state.filter);
+        const matched = this._countLoadedMatches(state,
+            bothFilters(state.filter, ['match', style.input, [...style.values.keys()], true, false]));
+        const missed = loaded > 0 && matched === 0;
+        return {
+            success: true,
+            layer: layerId,
+            displayName: state.displayName,
+            ...(loaded ? { featuresInView: loaded, featuresInViewWithValue: matched } : {}),
+            ...(missed ? {
+                warning: 'No feature in view has a value. If the ids below are written differently, change the SQL to match the layer; otherwise the colored features are outside the view.',
+                layerIdExamples: this._loadedValues(state, style.input[1][1]),
+                queryIdExamples: [...style.values.keys()].slice(0, 5),
+            } : {}),
+            ...(state.visible ? {} : { note: 'The layer is hidden; show_layer shows it.' }),
+        };
+    }
+
+    /** A few values of a property among a layer's loaded features. @private */
+    _loadedValues(state, property) {
+        const opts = state.sourceLayer ? { sourceLayer: state.sourceLayer } : {};
+        return [...new Set(this.map.querySourceFeatures(state.sourceId, opts).map(f => f.properties?.[property]))].slice(0, 5);
+    }
+
+    /** The query style whose colours are on the map now, or null. @private */
+    _queryStyle(state) {
+        const q = state?.queryStyle;
+        return q && primaryColorValue(this._effectivePaint(state)) === q.color ? q : null;
     }
 
     /** Set an outline layer's paint, where the layer has one. @private */
@@ -3290,6 +3374,7 @@ export class MapManager {
         if (!state.currentPaint) return false;
         const now = primaryColorValue(state.currentPaint);
         const before = primaryColorValue(state.defaultPaint);
+        if (this._queryStyle(state)) return true;   // no need to compare up to 100,000 ids
         return JSON.stringify(now ?? null) !== JSON.stringify(before ?? null);
     }
 
@@ -3381,6 +3466,8 @@ export class MapManager {
      */
     _resolvedLegendType(state) {
         if (state.type === 'raster') return state.rgb || state.tileError ? null : 'raster';
+        const query = this._queryStyle(state);
+        if (query) return query.kind;
         if (this._categoricalLegend(state)) return 'categorical';
         if (state.legendType === 'continuous' && this._continuousVectorLegend(state)) return 'continuous';
         if (state.legendType === 'hex' && this._hexLegend(state)) return 'hex';
@@ -3403,6 +3490,13 @@ export class MapManager {
      *   are in the shape `_showLegend` renders (`name` + `color-hint`).
      */
     _categoricalLegend(state) {
+        const query = this._queryStyle(state);
+        if (query) {
+            return query.kind !== 'categorical' ? null : {
+                classes: query.classes.map(c => ({ value: c.value, name: this._legendClassLabel(state, c.value) ?? c.value, 'color-hint': c.color })),
+                derived: true,
+            };
+        }
         // Derivation is vector-only — a raster's colors come from its TiTiler
         // colormap, never a paint expression — so a categorical raster always
         // takes the config path below (STAC `classification:classes`).
@@ -3581,6 +3675,8 @@ export class MapManager {
      */
     _continuousVectorLegend(state) {
         if (state.type !== 'vector') return null;
+        const query = this._queryStyle(state);
+        if (query) return query.kind === 'continuous' ? { colors: query.colors, range: query.range } : null;
         const derived = deriveContinuousLegend(this._effectivePaint(state));
         const configWins = !this._colorPaintChanged(state);
         const colors = (configWins && Array.isArray(state.legendGradient) && state.legendGradient.length >= 2)
@@ -3894,7 +3990,8 @@ export class MapManager {
             item.appendChild(heading);
         }
 
-        const continuousVector = state.legendType === 'continuous'
+        const query = this._queryStyle(state);
+        const continuousVector = state.legendType === 'continuous' || query
             ? this._continuousVectorLegend(state)
             : null;
 
@@ -3937,7 +4034,7 @@ export class MapManager {
             const gradient = safe.length >= 2
                 ? `linear-gradient(to right, ${safe.join(', ')})`
                 : 'linear-gradient(to right, #eee, #333)';
-            const [minVal, maxVal] = continuousVector.range;
+            const [minVal, maxVal] = query ? continuousVector.range.map(v => this._fmtLegendValue(v)) : continuousVector.range;
             const bar = document.createElement('div');
             bar.className = 'legend-colorbar';
             bar.style.background = gradient;
@@ -4006,6 +4103,13 @@ export class MapManager {
             item.appendChild(labels);
         }
 
+        if (query) {
+            const note = document.createElement('div');
+            note.className = 'legend-hex-res';
+            note.textContent = [query.scale === 'log' && 'log scale', 'grey: no value'].filter(Boolean).join(' · ');
+            item.appendChild(note);
+        }
+
         // Decided after the await above, so a sibling shown meanwhile counts.
         const share = this._legendShare(layerId);
         const heading = item.querySelector('h4');
@@ -4023,13 +4127,14 @@ export class MapManager {
      * of `_showLegend`.
      */
     _legendSignature(state) {
-        const unit = state.legendLabel || null;
+        const query = this._queryStyle(state);
+        const unit = query?.label || state.legendLabel || null;
         const categorical = this._categoricalLegend(state);
         if (categorical) {
             return JSON.stringify(['categorical', unit, categorical.classes.map(c =>
                 [c.name || `Class ${c.value}`, c['color-hint'] || c.color_hint || null])]);
         }
-        if (state.legendType === 'continuous') {
+        if (state.legendType === 'continuous' || query) {
             const cv = this._continuousVectorLegend(state);
             if (cv) return JSON.stringify(['continuous', unit, cv.colors, cv.range]);
         }
@@ -4052,6 +4157,9 @@ export class MapManager {
      * repeated; rows of classes show no unit, as before.
      */
     _legendHeading(state, title) {
+        const query = this._queryStyle(state);
+        // A query's label is a phrase, often with a unit in brackets of its own.
+        if (query?.label) return `${title}: ${query.label}`;
         const unit = state?.legendLabel;
         if (!unit || this._categoricalLegend(state) || this._singleValueHexColor(state)) return title;
         if (String(title || '').toLowerCase().includes(String(unit).toLowerCase())) return title;
@@ -4126,22 +4234,28 @@ export class MapManager {
 
     _wireTooltip(mapLayerId, layerId) {
         this.map.on('mousemove', mapLayerId, (e) => {
-            const fields = this.layers.get(layerId)?.tooltipFields;
-            if (!fields || fields.length === 0) return;
+            const state = this.layers.get(layerId);
+            const query = this._queryStyle(state);
+            const fields = state?.tooltipFields || [];
+            if (fields.length === 0 && !query) return;
             if (!e.features || e.features.length === 0) return;
             const props = e.features[0].properties;
             const present = fields
-                .filter(f => props[f] !== undefined && props[f] !== null && props[f] !== '');
-            if (present.length === 0) return;
+                .filter(f => props[f] !== undefined && props[f] !== null && props[f] !== '')
+                .map(f => [f, this._formatTooltipValue(f, props[f])]);
+            // The value a query coloured this feature by (SchmidtDSE/glen#159).
+            const value = query?.values.get(String(props[query.input[1][1]]));
+            if (value !== undefined) present.push([query.label || 'Value', this._fmtLegendValue(value)]);
+            if (present.length === 0) { this._tooltip.style.display = 'none'; return; }
             // Field names and feature values are untrusted (LLM-chosen /
             // dataset-supplied) — build the table via textContent, never HTML.
             const table = document.createElement('table');
-            for (const f of present) {
+            for (const [name, text] of present) {
                 const tr = document.createElement('tr');
                 const th = document.createElement('th');
-                th.textContent = f;
+                th.textContent = name;
                 const td = document.createElement('td');
-                td.textContent = String(this._formatTooltipValue(f, props[f]));
+                td.textContent = String(text);
                 tr.appendChild(th);
                 tr.appendChild(td);
                 table.appendChild(tr);
