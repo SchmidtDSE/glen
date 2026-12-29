@@ -16,14 +16,15 @@
  *   - On a server that stores uploads (geo-query's PUT /uploads,
  *     SchmidtDSE/geo-query#586): the file is stored there, private to the
  *     app's token, as parquet rows with H3 cells, and SQL reads it by path.
- *   - On another server: the file is PUT to a public S3 bucket and SQL reads
- *     its URL, as in the full app.
+ *   - In a public S3 bucket, where SQL reads it by URL, only for an app whose
+ *     options ask for it: `storage: "s3"`, or a `bucket_url` to use when the
+ *     server cannot store the file. Never otherwise: a visitor of a private
+ *     app must not have a file made public because its server has no store.
  *
  * `storage` chooses: "browser", "server" (the query server's store and
- * nothing else, for an app whose uploads must stay private), "s3", or, by
- * default, the browser when plugins/mcp.js runs a worker server, else the
- * query server's store when plugins/mcp.js offers one (`ctx.uploadTable`),
- * falling back to S3. The other options are
+ * nothing else), "s3", or, by default, the browser when plugins/mcp.js runs a
+ * worker server, else the query server's store (`ctx.uploadTable`). An upload
+ * that cannot be stored is refused with the reason. The other options are
  * the full app's upload settings (bucket, prefix, size caps, ingest link), and
  * `geo_query_wasm`, the geo-query-wasm release whose file helpers to load
  * (match the worker's); see docs/guide/configuration.md.
@@ -39,12 +40,13 @@ import { DEFAULT_GEO_QUERY_WASM, geoQueryWasmUrl } from '../geo-query-wasm.js';
  * runs a worker server.
  */
 export function chooseStore(ctx, options, { s3UploadStore, workerUploadStore, serverUploadStore, cfg, loadFiles }) {
-    const storage = options.storage || (ctx.sqlWorker ? 'browser' : ctx.uploadTable ? 'auto' : 's3');
+    const storage = options.storage
+        || (ctx.sqlWorker ? 'browser' : ctx.uploadTable || !options.bucket_url ? 'server' : 's3');
     if (storage === 's3') return s3UploadStore(cfg);
-    if (storage === 'auto') return serverUploadStore(ctx.uploadTable, s3UploadStore(cfg));
     if (storage === 'server') {
         if (!ctx.uploadTable) throw new Error('this app\'s query server stores no uploads');
-        return serverUploadStore(ctx.uploadTable);
+        const bucket = !options.storage && options.bucket_url;
+        return serverUploadStore(ctx.uploadTable, bucket ? s3UploadStore(cfg) : null);
     }
     if (storage !== 'browser') throw new Error(`uploads plugin: storage must be "browser", "server" or "s3", not "${storage}"`);
     if (!ctx.sqlWorker) throw new Error('this app runs no SQL in the browser to give the file to');

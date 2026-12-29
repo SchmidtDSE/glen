@@ -312,7 +312,7 @@ describe('a file stored on the query server (SchmidtDSE/geo-query#586)', () => {
         expect(await serverUploadStore(async () => { throw new Error('HTTP 500'); }, fallback).put({ text: '{}', hash: 'x' })).toEqual({ url: 'https://s3/x' });
         expect(warn).toHaveBeenCalledTimes(1);
         warn.mockRestore();
-        // with no fallback (storage: "server") the upload fails
+        // with no fallback (no bucket named in the options) the upload fails
         await expect(serverUploadStore(async () => { throw new Error('HTTP 500'); }).put({ text: '{}' })).rejects.toThrow(/HTTP 500/);
     });
 

@@ -14,9 +14,9 @@ export { validateUploadGeoJSON, explodeMultiPoints, allPropertyKeys, toLonLat } 
  *   2. handed to a store, which puts it where the SQL can read it:
  *      - serverUploadStore stores it on the query server (geo-query's
  *        PUT /uploads, SchmidtDSE/geo-query#586), private to the app's token,
- *        as a parquet file whose rows already carry H3 cells; a server
- *        without that store falls back to s3UploadStore;
- *      - s3UploadStore PUTs it to the public-output S3 bucket (browser → S3,
+ *        as a parquet file whose rows already carry H3 cells;
+ *      - s3UploadStore PUTs it to a public S3 bucket, for an app whose
+ *        options ask for it (browser → S3,
  *        a plain fetch PUT — NOT an SDK chunked upload, which the anonymous
  *        endpoint corrupts), for SQL that runs on a server;
  *      - workerUploadStore gives it to the geo-query-wasm worker the page's
@@ -183,7 +183,8 @@ export function storedTableSql(path) {
 /**
  * Store the file on the query server (ctx.uploadTable, app/upload-table.js).
  * A server without the store, or one that fails, hands the file to
- * `fallback` (the public bucket) when there is one.
+ * `fallback` when there is one: the bucket an app's options name, and only
+ * then, because files there are public.
  * @param {(text: string) => Promise<{path: string, rows: number, columns: Object[]}>} uploadTable
  * @param {{verb: string, put: Function}|null} [fallback]
  */
@@ -196,7 +197,7 @@ export function serverUploadStore(uploadTable, fallback = null) {
                 return { url: table.path, table };
             } catch (err) {
                 if (!fallback) throw err;
-                if (err?.name !== 'UploadUnsupported') console.warn('[upload] The query server could not store the file; using the public bucket:', err?.message || err);
+                if (err?.name !== 'UploadUnsupported') console.warn('[upload] The query server could not store the file; using the bucket in the options:', err?.message || err);
                 return fallback.put(args);
             }
         },
