@@ -77,7 +77,7 @@ export function downloadButtons(result, { tools, lib, doc, save, limit, now = ()
                     a.target = '_blank';
                     a.rel = 'noopener';
                     a.textContent = `Download the ${label} file${file.rows ? ` (${file.rows})` : ''}`;
-                    note.replaceChildren(a, `. Anyone with this link can open it${file.expires ? `; it expires in ${file.expires}` : ''}.`);
+                    note.replaceChildren(a, `. ${file.signedIn ? 'Only people signed in to this app' : 'Anyone with this link'} can open it${file.expires ? `; it expires in ${file.expires}` : ''}.`);
                     return;
                 }
                 note.textContent = 'Preparing…';
@@ -132,7 +132,7 @@ export function canHandOver(tools, args = {}) {
 /**
  * Save a query's result with the server's export tool (geo-query's
  * export_results, SchmidtDSE/geo-query#388).
- * @returns {Promise<{url: string, rows: ?string, expires: ?string}|{refused: string}|null>}
+ * @returns {Promise<{url: string, signedIn: boolean, rows: ?string, expires: ?string}|{refused: string}|null>}
  *   `refused` when the data's terms do not allow it; null when the tool fails
  *   or refuses for another reason, as for an app with private data
  */
@@ -142,7 +142,8 @@ export async function saveOnServer(tools, sql, format) {
     if (/\bterms do not allow downloads\b/.test(text)) return { refused: text.replace(/^SQL Error:\s*/, '') };
     const url = /^Saved\b[^\n]*?(https?:\/\/[^\s<>"]+)/.exec(text)?.[1];
     if (!url) return null;
-    return { url, rows: /^Saved ([\d,]+ rows?)/.exec(text)?.[1] ?? null, expires: /expires in ([^.\n]+)/.exec(text)?.[1] ?? null };
+    // a private app's file is served behind its sign-in (SchmidtDSE/geo-query#388)
+    return { url, signedIn: /\bonly people signed in\b/i.test(text), rows: /^Saved ([\d,]+ rows?)/.exec(text)?.[1] ?? null, expires: /expires in ([^.\n]+)/.exec(text)?.[1] ?? null };
 }
 
 /**
