@@ -569,6 +569,15 @@ body.sidebar-mode .tool-result-actions .download-note {
     opacity: 0.75;
 }
 
+/* a link stands at full strength beside its faded note */
+body.sidebar-mode .tool-result-actions .download-note:has(a) {
+    opacity: 1;
+}
+
+body.sidebar-mode .tool-result-actions .download-note a {
+    color: var(--chat-accent-fg);
+}
+
 body.sidebar-mode .query-summary-btn::before {
     border-left-color: var(--chat-accent-fg);
 }
