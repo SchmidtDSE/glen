@@ -1148,6 +1148,7 @@ export class MapManager {
 
     /** The result of showLayer or hideLayer, after the layer's row and every listener follow. */
     _visibilityChanged(layerId, visible) {
+        if (this._mapKey) this._stepBack();   // a layer added or switched to another version under the key
         this._syncRow(layerId);
         for (const fn of [...(this._visibilityListeners || [])]) {
             try { fn(layerId, visible); } catch (err) { console.error('[Map] visibility listener failed:', err); }
@@ -3879,6 +3880,7 @@ export class MapManager {
     setLegendInline(on) {
         this._legendInline = Boolean(on);
         this._rehomeLegends();
+        this._syncLegendPanel();
     }
 
     /** Put every legend section where it now belongs. */
@@ -4001,6 +4003,8 @@ export class MapManager {
      */
     _syncLegendPanel() {
         if (!this._legendEl) return;
+        // the phone sheet shows the key beside what it explains
+        if (this._mapKeyEl) this._mapKeyEl.style.display = this._legendInline ? 'none' : '';
         const showing = el => el.style.display !== 'none';
         for (const wrapper of this._legendGroups?.values() || []) {
             const any = [...wrapper.querySelectorAll('.legend-section')].some(showing);
@@ -4010,9 +4014,84 @@ export class MapManager {
         this._legendEl.style.display = any ? '' : 'none';
     }
 
+    /**
+     * The colours of something drawn over the layers, as the report's Table
+     * draws its scores (SchmidtDSE/glen#722): a titled ramp first in the
+     * map's legend. A layer that fills the same features (the same tiles as
+     * `over`) steps back meanwhile: no legend, and its fill transparent, so
+     * the colours on the map are the ramp's and its hover still works. It
+     * stays on, and null brings it back.
+     * @param {{title: string, colors: string[], ends: string[], over: string}|null} key
+     *   `over` is the id of the map layer the colours are drawn on
+     */
+    setMapKey(key) {
+        this._mapKey = key || null;
+        this._mapKeyEl?.remove();
+        this._mapKeyEl = null;
+        if (key) {
+            this._ensureLegend();
+            const item = document.createElement('div');
+            item.className = 'legend-section';
+            const heading = document.createElement('h4');
+            heading.textContent = key.title;
+            const bar = document.createElement('div');
+            bar.className = 'legend-colorbar';
+            bar.style.background = `linear-gradient(to right, ${key.colors.map(c => this._safeColorHint(c)).filter(Boolean).join(', ')})`;
+            const labels = document.createElement('div');
+            labels.className = 'legend-labels';
+            for (const end of key.ends) {
+                const span = document.createElement('span');
+                span.textContent = end;
+                labels.appendChild(span);
+            }
+            item.append(heading, bar, labels);
+            this._legendContent.prepend(item);
+            this._mapKeyEl = item;
+        }
+        this._stepBack();
+        this._syncLegendPanel();
+    }
+
+    /** Whether the map key's colours are drawn on the features this layer fills. */
+    _underMapKey(state) {
+        const over = this._mapKey && this.map.getLayer(this._mapKey.over);
+        const own = over && state?.mapLayerId && this.map.getLayer(state.mapLayerId);
+        if (!own || !['fill', 'circle'].includes(own.type)) return false;
+        if ((own.sourceLayer || null) !== (over.sourceLayer || null)) return false;
+        if (own.source === over.source) return true;
+        const url = id => this.map.getSource(id)?.url || null;
+        return url(own.source) !== null && url(own.source) === url(over.source);
+    }
+
+    /** Make the layers under the map key transparent and drop their legends, and give back those no longer under it. */
+    _stepBack() {
+        const held = (this._heldOpacity ||= new Map());   // map layer id → [layerId, { property: value before }]
+        const under = new Set();
+        for (const [layerId, state] of this.layers) {
+            if (!this._underMapKey(state)) continue;
+            const id = state.mapLayerId;
+            under.add(id);
+            if (held.has(id)) continue;
+            const before = {};
+            for (const p of this.map.getLayer(id).type === 'circle' ? ['circle-opacity', 'circle-stroke-opacity'] : ['fill-opacity']) {
+                before[p] = this.map.getPaintProperty(id, p);
+                this.map.setPaintProperty(id, p, 0);
+            }
+            held.set(id, [layerId, before]);
+            this._hideLegend(layerId);
+        }
+        for (const [id, [layerId, before]] of held) {
+            if (under.has(id)) continue;
+            held.delete(id);
+            // a style set meanwhile stays
+            for (const [p, v] of Object.entries(before)) if (this.map.getLayer(id) && this.map.getPaintProperty(id, p) === 0) this.map.setPaintProperty(id, p, v);
+            this._showLegendIfVisible(layerId);
+        }
+    }
+
     async _showLegend(layerId) {
         const state = this.layers.get(layerId);
-        if (!state) return;
+        if (!state || this._underMapKey(state)) return;
 
         this._ensureLegend();
         this._legendEl.style.display = '';
@@ -4183,7 +4262,7 @@ export class MapManager {
 
         this._legendParentFor(state, layerId).appendChild(item);
         this._legendItems.set(layerId, item);
-        if (share.owner !== layerId) this._hideLegend(layerId);
+        if (share.owner !== layerId || this._underMapKey(state)) this._hideLegend(layerId);
         this._syncLegendPanel();
     }
 

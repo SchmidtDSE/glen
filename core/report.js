@@ -670,7 +670,7 @@ function mountReportExport(ctx, report) {
 }
 
 async function startTable(ctx, report, tableSpec, pane) {
-    const [{ PeersTable, scoreFill }, { BOUNDARY_LAYERS }, { sidebarHooks }, { storedTab }] = await Promise.all([
+    const [{ PeersTable, scoreFill, DEFAULT_RAMP }, { BOUNDARY_LAYERS }, { sidebarHooks }, { storedTab }] = await Promise.all([
         import('../app/peers-table.js'),
         import('../app/subject-map.js'),
         import('../app/layout-manager.js'),
@@ -678,17 +678,21 @@ async function startTable(ctx, report, tableSpec, pane) {
     ]);
     const map = ctx.map?.map;
     const boundary = report.spec.subject?.boundary;
+    const ramp = tableSpec.map ? tableSpec.map.ramp || DEFAULT_RAMP : null;
     let scores = [];
     const views = pane._glenViews;
     // The subjects are coloured by their score while the Table tab is on show.
     const paint = () => {
         if (!map || !boundary || !map.getLayer?.(BOUNDARY_LAYERS.fill)) return;
         const on = views && views.view === 'table' && !views.covered;
-        map.setPaintProperty(BOUNDARY_LAYERS.fill, 'fill-color', on ? scoreFill(boundary.id_prop, scores, tableSpec.map?.ramp || undefined) : (boundary.style?.line || '#7cc4f0'));
+        map.setPaintProperty(BOUNDARY_LAYERS.fill, 'fill-color', on ? scoreFill(boundary.id_prop, scores, ramp) : (boundary.style?.line || '#7cc4f0'));
         map.setPaintProperty(BOUNDARY_LAYERS.fill, 'fill-opacity', on ? 0.6 : 0.01);
+        // the map's legend says so, in place of a layer drawing the same subjects (SchmidtDSE/glen#722)
+        const drawn = on && ramp && scores.some(r => r.inView && r.overall != null) && map.getLayoutProperty(BOUNDARY_LAYERS.fill, 'visibility') !== 'none';
+        ctx.map.setMapKey(drawn ? { title: tableSpec.map.label || 'Score', colors: ramp, ends: ['0', '100'], over: BOUNDARY_LAYERS.fill } : null);
         // a boundary of points is coloured the same way (SchmidtDSE/glen#692)
         if (map.getLayer(BOUNDARY_LAYERS.point)) {
-            map.setPaintProperty(BOUNDARY_LAYERS.point, 'circle-color', on ? scoreFill(boundary.id_prop, scores, tableSpec.map?.ramp || undefined) : (boundary.style?.line || '#7cc4f0'));
+            map.setPaintProperty(BOUNDARY_LAYERS.point, 'circle-color', on ? scoreFill(boundary.id_prop, scores, ramp) : (boundary.style?.line || '#7cc4f0'));
             map.setPaintProperty(BOUNDARY_LAYERS.point, 'circle-opacity', on ? 0.85 : (boundary.outline === false ? 0.01 : (boundary.style?.line_opacity ?? 0.5)));
         }
     };
