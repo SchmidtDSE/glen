@@ -10,6 +10,7 @@ These modules are **independent and composable** — use whichever subset your a
 | Private query data (S3 parquet) | Credential injection into system prompt | S3 keys for MCP/DuckDB queries |
 | Private visual data (S3 PMTiles) | rclone sidecar + nginx proxy | S3 tiles served without exposing creds |
 | Restricted user access | oauth2-proxy | Only authorized users see the app |
+| Private uploads and downloads | Query server's private store + nginx proxy | Visitors' files, and files made from private data |
 
 Each module is independent. A common combination: private source code + private visual data + restricted access, while query parquet remains on a public bucket. Or: public source, public tiles, private parquet (analytics only over restricted data), no auth wall. Any combination works.
 
@@ -334,6 +335,59 @@ If your STAC catalog is served from the same pod and must be reachable by the MC
 
 ---
 
+## Module 5: Private uploads and downloads
+
+A visitor's uploaded boundary is often the sensitive part of the work, and so is a file made from private data. This module keeps both behind the app's sign-in. It needs Module 4, because the proxy below adds the app's token for whoever reaches it.
+
+### Uploads
+
+The query server can store a visitor's file in its own private bucket, where only the app's token can read it. The browser sends the file to the app, nginx adds the token, and the agent's queries read the file by its path. No bucket has to accept anonymous writes, and the browser and the agent never see a credential.
+
+The server needs a private tile bucket and upload keys; see geo-query's README. Then:
+
+1. **Give the app its own token.** Apps that share a token share the place their files are stored.
+2. **Proxy `/api/uploads`** beside `/api/mcp`, with the same token. Keep it out of `--skip-auth-regex`.
+
+   ```nginx
+   location = /api/uploads {
+       limit_except PUT { deny all; }
+       client_max_body_size 25m;          # at least the uploads plugin's max_bytes
+       proxy_request_buffering off;
+       proxy_pass http://<mcp-server>:8000/uploads;
+       proxy_http_version 1.1;
+       proxy_set_header Authorization "Bearer ${MCP_AUTH_TOKEN}";
+       proxy_read_timeout 600s;
+       proxy_send_timeout 600s;
+   }
+   ```
+
+3. **Set `storage` to `server`** in the uploads plugin's options, so that no bucket is ever used:
+
+   ```json
+   { "url": "https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<tag>/core/plugins/uploads.js",
+     "options": { "storage": "server" } }
+   ```
+
+::: warning Never name a bucket in a private app
+With `bucket_url` or `"storage": "s3"`, the browser writes to a bucket that anyone can read. Before v5.19.0 a file that the server could not store went to the public bucket even with neither set, so on earlier releases `"storage": "server"` is required.
+:::
+
+To check it, upload a small file and ask about it. The browser's network panel should show one `PUT /api/uploads` to the app's own address, and no request to a storage host.
+
+### Downloads
+
+`downloads`, at the top level of `layers-input.json`, says what readers may take away from query results:
+
+| Value | What it does |
+|---|---|
+| `"private"` | Every result has download buttons, with the [downloads plugin](./configuration), including data whose record says `"glen:download": false`. Only for an app behind a sign-in. |
+| not set | The same, except that rows of data marked `"glen:download": false` have no buttons. |
+| `false` | No buttons and no export tool, and the agent says that the app offers no files. |
+
+The buttons make the file in the reader's browser. A large result is instead saved by a query server that offers the app its export tool. For an app with private data, that file goes to the private store, and its link opens only through the app's own proxy ([SchmidtDSE/geo-query#388](https://github.com/SchmidtDSE/geo-query/issues/388)).
+
+---
+
 ## Security summary
 
 | Module | Where credentials live | What the browser sees |
@@ -342,12 +396,13 @@ If your STAC catalog is served from the same pod and must be reachable by the MC
 | Private parquet | k8s Secret → env var → rendered into system prompt at startup | LLM passes creds per SQL call; never in HTML/JS |
 | Private PMTiles | k8s Secret → rclone sidecar env var | Proxied tile URLs only; no S3 creds |
 | oauth2-proxy | k8s Secret (OAuth app credentials + cookie secret) | OAuth login flow; session cookie |
+| Private uploads | k8s Secret → nginx adds the server's token | `PUT /api/uploads` to the app itself |
 
 ---
 
 ## Putting it all together
 
-A fully private deployment uses all four modules. The apply order matters — Secrets and ConfigMaps before Deployments:
+A fully private deployment uses all five modules. The last is nginx and app config, with no workload of its own. The apply order matters — Secrets and ConfigMaps before Deployments:
 
 ```bash
 # Secrets (create manually — never committed)

@@ -65,13 +65,13 @@ describe('the server\'s check', () => {
 });
 
 describe('the download buttons', () => {
-    const start = async (checkExport) => {
+    const start = async (checkExport, config) => {
         let ready, action;
         const notes = {};
         const ctx = {
             tools: { tools: new Map([['query', { inputSchema: { properties: {} } }]]), execute: vi.fn() },
             catalog: { getAll: () => [{ _rawStac: KBA, url: 'https://c/collection.json' }] },
-            checkExport, onReady: (fn) => { ready = fn; }, addToolNote: (n, t) => { notes[n] = t; },
+            config, checkExport, onReady: (fn) => { ready = fn; }, addToolNote: (n, t) => { notes[n] = t; },
         };
         await plugin.setup(ctx, {});
         ready({ ui: { addResultAction: (fn) => { action = fn; } } });
@@ -110,6 +110,21 @@ describe('the download buttons', () => {
         const { make } = await start(async () => false);
         const bar = make(summary);
         await vi.waitFor(() => expect(bar.isConnected).toBe(false));
+    });
+
+    it('appear on every result of a private app, with nothing said of terms', async () => {
+        const check = vi.fn();
+        const { make, note } = await start(check, { downloads: 'private' });
+        expect(make(`SELECT * FROM ${HEX}`).querySelector('button').style.display).toBe('');
+        expect(check).not.toHaveBeenCalled();
+        expect(note).not.toMatch(/terms/);
+    });
+
+    it('stay restricted for any other value of the setting', async () => {
+        for (const downloads of [true, 'Private', 'all', undefined]) {
+            const { make } = await start(vi.fn(), { downloads });
+            expect(make(`SELECT * FROM ${HEX}`)).toBeNull();
+        }
     });
 
     it('appear on a summary where no server can be asked', async () => {

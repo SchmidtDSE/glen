@@ -208,7 +208,10 @@ const plugin = {
             const doc = typeof document !== 'undefined' ? document : null;
             if (!doc) return;
             const s3Sources = ctx.config?.s3_sources;
-            const restricted = restrictedDatasets((ctx.catalog?.getAll?.() || []).map(d => withAbsoluteHrefs(d._rawStac, d.url)), s3Sources);
+            // A private app's readers may save any of its data, as geo-query lets
+            // them (SchmidtDSE/geo-query#671). The app says so itself: a wrong
+            // guess would offer restricted data in a public app.
+            const restricted = ctx.config?.downloads === 'private' ? [] : restrictedDatasets((ctx.catalog?.getAll?.() || []).map(d => withAbsoluteHrefs(d._rawStac, d.url)), s3Sources);
             const asked = new Map();   // a result's buttons are made twice, under it and under the answer
             const mayDownload = (sql) => {
                 if (!datasetRead(sql, restricted, s3Sources)) return true;
