@@ -36,6 +36,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `subject`, `sections`, `tokens`, `references`, `report`, `table` | A report on one subject the reader chooses, and every subject ranked. See [Report and table](#report-and-table). |
 | `geocoder` | Place-name search. See [Geocoding](#geocoding-optional). |
 | `chat` | `false` for an app with no chat: the map, its layers and plugins, with no agent and no LLM code loaded. Default: `true`. See [Apps with no chat](#apps-with-no-chat). |
+| `downloads` | `false` for an app whose data must not be taken away as files: no CSV and GeoJSON buttons, and the server's `export_results` tool is not offered. Default: `true`. See [Query result downloads](#query-result-downloads). |
 | `export` | The saved session report. Off by default, on for an app with a report. See [Chat export](#chat-export). |
 | `max_queries_in_flight` | Most of the page's own queries (report sections, a plugin's `ctx.query`) sent to the SQL server at once; the rest wait their turn. The agent's queries are not counted. From 1 to 16. Default: `3`. Raise it for a report of many slow queries, bearing in mind that a shared server runs 16 at once for every app. |
 | `s3_sources` | Extra https → `s3://` rules for the catalog tools. See [Dataset metadata tools](#dataset-metadata-tools). |
@@ -1753,7 +1754,11 @@ The [`geocode` tool](#geocoding-optional) is on by default, but `get_user_locati
 
 | Option | Default | Description |
 |---|---|---|
-| `max_rows` | `100000` | The most rows a file holds. A larger result keeps its first rows, and the note beside the buttons says so. |
+| `max_rows` | `100000` | The most rows a file built in the browser holds. Without the server's export tool, a larger result keeps its first rows, and the note beside the buttons says so. |
+
+**Large results.** A result of more than `max_rows` rows or about 5 MB is saved by the query server where it has an export tool (geo-query's `export_results`, [SchmidtDSE/geo-query#388](https://github.com/SchmidtDSE/geo-query/issues/388)), and the note beside the buttons gives its link. The file holds every row. Anyone with the link can open it, and it expires after the server's limit (30 days). Where there is no such tool, or it refuses, as it does for apps with private data, the file is built in the browser at any size.
+
+**Turning downloads off.** `"downloads": false` at the top level of `layers-input.json` leaves out both the buttons and the export tool, for the reader and the agent. It respects a data provider's terms; it is not access control, as the agent can still show rows in the chat. The [chat export](#chat-export) has its own setting.
 
 The CSV has every column, with geometry as WKT and lists or structs as JSON. GeoJSON takes the result's first GEOMETRY column as each feature's geometry and the other columns as its properties; a result with no GEOMETRY column has no GeoJSON, and the button says so. 64-bit integers such as H3 cell ids are written in full.
 
