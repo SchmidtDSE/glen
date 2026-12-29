@@ -70,11 +70,18 @@ export function downloadButtons(result, { tools, lib, doc, save, limit, now = ()
     return [button('csv', 'CSV'), button('geojson', 'GeoJSON'), note];
 }
 
-/** What the agent is told of the buttons, in the `query` tool's description. */
+/**
+ * What the agent is told of the buttons, in the `query` tool's description.
+ * It says outright not to use COPY: the server's own description tells the
+ * model to write files to a public bucket, and a milder note lost to it.
+ */
 export function downloadsNote(limit) {
-    return 'Under each result the user has CSV and GeoJSON buttons that download all of that query\'s rows, not only those you '
-        + `see, up to ${limit.toLocaleString('en-US')}; GeoJSON needs a GEOMETRY column. When the user wants data to keep, run the query `
-        + 'that returns it and point them to the buttons, rather than writing a file, unless they need more rows or another format.';
+    const n = limit.toLocaleString('en-US');
+    return '## Giving the user data\n\nIn this app, do not write a file with COPY when the user asks to export, download or save data. '
+        + 'Under each result of this tool the user already has CSV and GeoJSON buttons, which download all of that query\'s rows '
+        + `(up to ${n}), not only those you see. If a result in this conversation already holds what they want, point them to its buttons; `
+        + 'otherwise run a SELECT that returns it, then point them to the buttons under it. GeoJSON needs a GEOMETRY column. '
+        + `Use COPY only when they need more than ${n} rows, another format, or a link to share.`;
 }
 
 /** "query-2026-11-24-1830": the file name, from the time of the download. */
