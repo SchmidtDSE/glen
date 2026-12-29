@@ -2,7 +2,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Report } from '../app/report.js';
 import { reportTurns, rowsMarkdown, subjectSql, classesIn, rulesFor, figureCss, LIGHT_TOKENS, reportOpening, reportTitle, reportSettings } from '../app/report-export.js';
-import { createReportExport, exportOn, reportReady } from '../core/report.js';
+import { createReportExport, reportReady } from '../core/report.js';
+import { exportOn } from '../core/export-parts.js';
 import { ParamBus } from '../app/params.js';
 import { loadReport } from '../app/report-config.js';
 

@@ -46,6 +46,7 @@ import { sidebarHooks } from '../app/layout-manager.js';
 import { TAB_EVENT } from '../app/sidebar-tabs.js';
 import { rewriteHref, DEFAULT_S3_SOURCES } from '../app/stac-details.js';
 import { loadExportBuilder } from './chat.js';
+import { exportOn } from './export-parts.js';
 
 /** The link key that holds the chosen subject. */
 export const SUBJECT_LINK_KEY = 'subject';
@@ -547,13 +548,6 @@ export function wireLayerKinds(mapManager, report) {
             if (next != null && next !== k.id) report.showKind(next);
         }
     });
-}
-
-/** Whether the app's export is on: `true`, or a block not turned off. */
-export function exportOn(config) {
-    const e = config?.export;
-    if (e === true || e === 'true') return true;
-    return Boolean(e && typeof e === 'object' && e.enabled !== false && e.enabled !== 'false');
 }
 
 /** Whether the report has something to export: a chosen subject in the tab on show, or no subject to choose. */

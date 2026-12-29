@@ -33,7 +33,7 @@ const CONTROL_FIELDS = ['id', 'label', 'token', 'tokens', 'options', 'control', 
 export function controlsPrompt(bus) {
     if (!bus.params.length) return '';
     const lines = bus.describe().map(c => `- ${c.label} (\`${c.id}\`): ${c.tokens.map(t => `{{${t}}}`).join(', ')}`);
-    return `## Controls\n\nThe reader's settings, which chart SQL can use as tokens:\n${lines.join('\n')}`;
+    return `## Controls\n\nThe reader's settings, which SQL can use as tokens:\n${lines.join('\n')}`;
 }
 
 /** create_control and remove_widget, over a ParamBus, its panel, the map and the charts. */
@@ -42,7 +42,7 @@ export function createControlTools({ bus, panel, map, charts }) {
         name: 'create_control',
         description: `Add a control to the Settings section of the layer panel, change one, or set its value.
 
-bind "param" (default): a setting whose value enters SQL as a {{TOKEN}}. A chart drawn with render_chart whose sql uses the token re-runs whenever the reader changes the control. Give id, label, token and options; an option is a value or {"value", "label", "tokens"}, and an option's "tokens" are bound while it is chosen, so one choice can set a dataset path and its column together. control "range" takes ordered options and binds {{TOKEN_MIN}} and {{TOKEN_MAX}}; "slider" picks one of ordered options; "segmented" and "select" pick one. For any number in a span, give min, max and step in place of options, with control "slider" or "number" (a box to type in). "when": {"<control id>": value} shows a control only at that setting of another.
+bind "param" (default): a setting whose value enters SQL as a {{TOKEN}}. Give id, label, token and options; an option is a value or {"value", "label", "tokens"}, and an option's "tokens" are bound while it is chosen, so one choice can set a dataset path and its column together. control "range" takes ordered options and binds {{TOKEN_MIN}} and {{TOKEN_MAX}}; "slider" picks one of ordered options; "segmented" and "select" pick one. For any number in a span, give min, max and step in place of options, with control "slider" or "number" (a box to type in). "when": {"<control id>": value} shows a control only at that setting of another.
 
 bind "filter": a slider that filters one vector layer by a numeric feature property, such as a year, with no query. Give layer_id, field, min and max. mode "range" (default) has two handles and shows features between them; ">=" and "<=" have one handle and show features at or above, or at or below, it; "==" shows only features equal to it. "value" sets where the handles start, as "low,high" for a range.
 
@@ -122,11 +122,11 @@ Call again with the same id to change a control you made: fields you pass replac
 
     const removeWidget = {
         name: 'remove_widget',
-        description: 'Remove a control from Settings (by its id), a chart (by its chart_id), or a layer\'s filter slider (by its layer_id). Charts that used a removed control\'s tokens stop updating.',
+        description: 'Remove a control from Settings (by its id) or a layer\'s filter slider (by its layer_id).',
         inputSchema: {
             type: 'object',
             properties: {
-                id: { type: 'string', description: 'A control id, a chart_id, or the layer_id of a layer with a filter slider' },
+                id: { type: 'string', description: 'The id of what to remove' },
             },
             required: ['id'],
         },
@@ -203,6 +203,12 @@ const plugin = {
         // create_control takes over from create_slider.
         ctx.tools.tools?.delete?.('create_slider');
         for (const t of createControlTools({ bus, panel, map: ctx.map, charts: () => ctx.charts || null })) ctx.tools.registerLocal(t);
+
+        // charts are another plugin, which may be set up after this one or not at all (SchmidtDSE/glen#716)
+        ctx.addToolNote?.('create_control', (has) => has('render_chart')
+            && 'A chart drawn with render_chart whose sql uses a control\'s token re-runs whenever the reader changes the control.');
+        ctx.addToolNote?.('remove_widget', (has) => has('render_chart')
+            && 'It also removes a chart, by its chart_id. Charts that used a removed control\'s tokens stop updating.');
 
         ctx.map?.addStateSection?.('controls', () => (bus.params.length ? bus.describe() : null));
         const state = ctx.tools.tools?.get?.('get_map_state');

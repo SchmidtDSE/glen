@@ -13,6 +13,8 @@
  *     { "url": "…/core/plugins/downloads.js", "options": { "max_rows": 100000 } }
  *   ]
  *
+ * The agent hears of the buttons in the `query` tool's description (SchmidtDSE/glen#716).
+ *
  * GeoJSON needs a GEOMETRY column in the result; the button says so when there
  * is none. The buttons need glen-harness v0.6.0 or later (ChatUI.addResultAction).
  */
@@ -68,6 +70,13 @@ export function downloadButtons(result, { tools, lib, doc, save, limit, now = ()
     return [button('csv', 'CSV'), button('geojson', 'GeoJSON'), note];
 }
 
+/** What the agent is told of the buttons, in the `query` tool's description. */
+export function downloadsNote(limit) {
+    return 'Under each result the user has CSV and GeoJSON buttons that download all of that query\'s rows, not only those you '
+        + `see, up to ${limit.toLocaleString('en-US')}; GeoJSON needs a GEOMETRY column. When the user wants data to keep, run the query `
+        + 'that returns it and point them to the buttons, rather than writing a file, unless they need more rows or another format.';
+}
+
 /** "query-2026-11-24-1830": the file name, from the time of the download. */
 export function fileStem(date) {
     const p = (n) => String(n).padStart(2, '0');
@@ -100,6 +109,7 @@ const plugin = {
             }
             const doc = typeof document !== 'undefined' ? document : null;
             if (!doc) return;
+            ctx.addToolNote?.('query', downloadsNote(limit));
             ui.addResultAction((result) => downloadButtons(result, {
                 tools: ctx.tools, lib, doc, limit, save: (text, name, mime) => saveText(text, name, mime, doc),
             }));

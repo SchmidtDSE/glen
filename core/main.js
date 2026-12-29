@@ -37,7 +37,8 @@ import { loadPrompts } from './prompt.js';
 import { ensurePanelActions } from '../app/panel-actions.js';
 import { initialView, loadHighlighter, loadStylesheets, addScripts, addStylesheets, addFavicon, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, withAgentDefaults, resolveModels, runReadyHooks } from './boot.js';
 import { createBootProgress } from '../app/boot-progress.js';
-import { createExportParts } from './export-parts.js';
+import { createExportParts, exportPrompt } from './export-parts.js';
+import { createToolNotes } from './tool-notes.js';
 import { bindMapLink, linkParams, parseMapView } from '../app/link-state.js';
 
 // glen-harness comes from jsDelivr at the release tag in harness.js, as apps
@@ -263,6 +264,7 @@ async function boot(extraPlugins, progress, given = {}) {
 
     /* ── 4. Plugins ────────────────────────────────────────────────────── */
     const promptParts = [];
+    const addToolNote = createToolNotes(tools);
     const readyHooks = [];
     const reportExt = { cards: new Map(), tokens: new Map() };
     const exportParts = createExportParts();
@@ -282,6 +284,12 @@ async function boot(extraPlugins, progress, given = {}) {
         layout: layoutRefs,
         /** Add a section to the system prompt (keep it static per deployment). */
         addPrompt: (text) => { if (text) promptParts.push(String(text)); },
+        /**
+         * Add a note to a tool's description, whichever plugin or server
+         * registers it and whenever (tool-notes.js): for a part of the page
+         * the agent should know of and that has no tool of its own.
+         */
+        addToolNote,
         /** Run once start-up is done: fn({ agent, ui }), both null with no chat. */
         onReady: (fn) => readyHooks.push(fn),
         /**
@@ -374,7 +382,7 @@ async function boot(extraPlugins, progress, given = {}) {
         console.log(`[core] Ready, with no chat: ${catalog.layers.size} layers, ${tools.getNames().length} tools`);
         return ctx;
     }
-    const systemPrompt = [await promptP, catalog.generatePrompt(), ...promptParts].join('\n\n');
+    const systemPrompt = [await promptP, catalog.generatePrompt(), ...promptParts, exportPrompt(appConfig, ctx.report)].filter(Boolean).join('\n\n');
     const models = await modelsP;
     if (models.tier) console.log(`[core] Models from the proxy (${models.tier} tier): ${appConfig.llm_models.length}`);
     progress.step(null, 0.95);
