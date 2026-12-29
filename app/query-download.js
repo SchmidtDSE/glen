@@ -12,6 +12,12 @@
  * are cast to text, because a JavaScript number would change the last digits
  * of one such as an H3 cell id, and those small enough become numbers again. A
  * GEOMETRY column becomes GeoJSON geometry, or WKT in a CSV.
+ *
+ * The rows come packed: each as an array without its column names, which
+ * about halves a wide table, beside their count and size. A result over the
+ * size the caller allows comes back as those two numbers alone, from the same
+ * query, so the caller can save it another way (the server's export tool,
+ * SchmidtDSE/geo-query#388).
  */
 
 import { extractJsonArray } from './chart-tool.js';
@@ -97,6 +103,32 @@ export function downloadSql(sql, columns, kind, limit = DOWNLOAD_ROW_LIMIT) {
 }
 
 /**
+ * downloadSql's rows as one JSON object in a column named `packed`:
+ * `{ n, bytes, rows }`, with `rows` as arrays in the columns' order. With
+ * `maxBytes`, `rows` is null when they are more than `limit` or larger than that.
+ */
+export function packedSql(sql, columns, kind, limit = DOWNLOAD_ROW_LIMIT, maxBytes = null) {
+    const row = `json_array(${columns.map(c => quoteId(c.column_name)).join(', ')})`;
+    const rows = 'to_json(list(__j))';
+    const bytes = 'coalesce(sum(strlen(__j::VARCHAR)), 0)';
+    const kept = maxBytes == null ? rows
+        : `CASE WHEN count(*) <= ${Math.floor(limit)} AND ${bytes} <= ${Math.floor(maxBytes)} THEN ${rows} END`;
+    return `SELECT json_object('n', count(*), 'bytes', ${bytes}, 'rows', ${kept}) AS packed `
+        + `FROM (SELECT ${row} AS __j ${from(downloadSql(sql, columns, kind, limit), '__e')}) __p`;
+}
+
+/** packedSql's answer as `{ n, bytes, rows }`, its rows objects again, or null for too many. */
+export function unpackRows(answer, columns) {
+    let p = answer?.[0]?.packed;
+    if (typeof p === 'string') p = JSON.parse(p);
+    if (!p || typeof p !== 'object') throw new Error('the query returned nothing');
+    const n = Number(p.n) || 0;
+    const names = columns.map(c => c.column_name);
+    const rows = n === 0 ? [] : p.rows && p.rows.map(r => Object.fromEntries(names.map((c, i) => [c, r[i]])));
+    return { n, bytes: Number(p.bytes) || 0, rows: rows ?? null };
+}
+
+/**
  * 64-bit integers come back as text (downloadSql). Those a JavaScript number
  * holds exactly, such as counts, become numbers again; larger ones, such as
  * H3 cell ids, stay text so no digit changes.
@@ -145,10 +177,14 @@ export function toGeoJson(rows, geometry) {
  * @param {(sql: string) => Promise<Object[]>} fetchRows - from rowFetcher
  * @param {string} sql - the query the agent ran
  * @param {'csv'|'geojson'} kind
+ * @param {Object} [opts]
+ * @param {number} [opts.limit] - the most rows the file holds
+ * @param {number|null} [opts.maxBytes] - with this, a result larger than it or
+ *   longer than `limit` is not fetched: the answer is `tooLarge`
  * @returns {Promise<{ok: true, text: string, rows: number, truncated: boolean, mime: string, ext: string}
- *   | {ok: false, error: string}>}
+ *   | {ok: false, error: string, tooLarge?: true, rows?: number, bytes?: number}>}
  */
-export async function buildDownload(fetchRows, sql, kind, { limit = DOWNLOAD_ROW_LIMIT } = {}) {
+export async function buildDownload(fetchRows, sql, kind, { limit = DOWNLOAD_ROW_LIMIT, maxBytes = null } = {}) {
     try {
         const columns = await fetchRows(`DESCRIBE SELECT * ${from(sql, '__d')}`);
         if (!columns.length) return { ok: false, error: 'The query has no columns.' };
@@ -156,7 +192,8 @@ export async function buildDownload(fetchRows, sql, kind, { limit = DOWNLOAD_ROW
         if (kind === 'geojson' && !geometry) {
             return { ok: false, error: 'This result has no geometry column, so it cannot be GeoJSON. The CSV has every column.' };
         }
-        const rows = await fetchRows(downloadSql(sql, columns, kind, limit));
+        const { n, bytes, rows } = unpackRows(await fetchRows(packedSql(sql, columns, kind, limit, maxBytes)), columns);
+        if (!rows) return { ok: false, tooLarge: true, rows: n, bytes, error: 'This result is too large to download here.' };
         const truncated = rows.length > limit;
         if (truncated) rows.length = limit;
         restoreSafeIntegers(rows, columns.filter(c => WIDE_INTS.test(c.column_type)).map(c => c.column_name));

@@ -290,7 +290,10 @@ export default {
         if (ctx.map && ctx.query) ctx.tools.registerLocal(createStyleByQueryTool(ctx.map, ctx.query, PICK_LAYER_NUDGE));
         // A server's own catalog tools would replace the local ones and reach
         // beyond this app's collections.
-        const computeOnly = (tools) => tools.filter((t) => !MCP_CATALOG_TOOLS.includes(t.name));
+        // `"downloads": false` leaves out geo-query's export tool, as
+        // plugins/downloads.js leaves out its buttons (SchmidtDSE/geo-query#388).
+        const leftOut = [...MCP_CATALOG_TOOLS, ...(ctx.config?.downloads === false ? ['export_results'] : [])];
+        const computeOnly = (tools) => tools.filter((t) => !leftOut.includes(t.name));
         // In an app with controls or a report, a server tool's SQL takes the
         // same {{TOKEN}}s as a chart's, filled in from the page's scope before
         // it is sent (app/scope.js, SchmidtDSE/glen#668).

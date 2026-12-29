@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
 import * as lib from '../app/query-download.js';
-import plugin, { downloadButtons, fileStem } from '../core/plugins/downloads.js';
+import plugin, { downloadButtons, fileStem, canHandOver, saveOnServer } from '../core/plugins/downloads.js';
 
-const { rowFetcher, parseJsonRows, parseCellRows, downloadSql, toCsv, toGeoJson, buildDownload, isDownloadable, restoreSafeIntegers } = lib;
+const { rowFetcher, parseJsonRows, parseCellRows, downloadSql, toCsv, toGeoJson, buildDownload, isDownloadable, restoreSafeIntegers, packedSql, unpackRows } = lib;
+
+/** Rows as packedSql's query answers them. */
+const packed = (rows, columns) => [{ packed: { n: rows.length, bytes: 9, rows: rows.map(r => columns.map(c => r[c.column_name] ?? null)) } }];
 
 const COLUMNS = [
     { column_name: 'name', column_type: 'VARCHAR' },
@@ -83,7 +86,7 @@ describe('files', () => {
 });
 
 describe('buildDownload', () => {
-    const fetcher = (rows) => vi.fn(async (sql) => (sql.startsWith('DESCRIBE') ? COLUMNS : rows));
+    const fetcher = (rows) => vi.fn(async (sql) => (sql.startsWith('DESCRIBE') ? COLUMNS : packed(rows, COLUMNS)));
 
     it('describes the query, then fetches its rows with the columns converted', async () => {
         const fetchRows = fetcher([{ name: 'x', h8: '617700169958293503', geom: { type: 'Point', coordinates: [0, 0] }, outline: 'POINT (0 0)' }]);
@@ -96,7 +99,7 @@ describe('buildDownload', () => {
     it('keeps 64-bit integers that a number cannot hold as text, and the rest as numbers', async () => {
         const columns = [{ column_name: 'n', column_type: 'BIGINT' }, { column_name: 'h8', column_type: 'UBIGINT' }, { column_name: 's', column_type: 'VARCHAR' }];
         const fetchRows = vi.fn(async (sql) => (sql.startsWith('DESCRIBE') ? columns
-            : [{ n: '42', h8: '617700169958293503', s: '7' }, { n: '-9007199254740993', h8: null, s: 'x' }]));
+            : packed([{ n: '42', h8: '617700169958293503', s: '7' }, { n: '-9007199254740993', h8: null, s: 'x' }], columns)));
         const res = await buildDownload(fetchRows, 'SELECT 1', 'csv');
         expect(res.text).toBe('n,h8,s\r\n42,617700169958293503,7\r\n-9007199254740993,,x\r\n');
         expect(restoreSafeIntegers([{ n: '42', s: '7' }], ['n'])).toEqual([{ n: 42, s: '7' }]);
@@ -114,6 +117,76 @@ describe('buildDownload', () => {
         expect(noGeom).toHaveBeenCalledTimes(1);
         const failing = async () => { throw new Error('HTTP 500'); };
         expect(await buildDownload(failing, 'SELECT 1', 'csv')).toEqual({ ok: false, error: 'HTTP 500' });
+    });
+});
+
+describe('packed rows', () => {
+    it('asks for the rows as arrays, and leaves them out over a size or row limit only when told to', () => {
+        const cols = [{ column_name: 'a "b"', column_type: 'VARCHAR' }];
+        const sql = packedSql('SELECT 1;', cols, 'csv', 5);
+        expect(sql).toContain('json_array("a ""b""")');
+        expect(sql).toMatch(/LIMIT 6/);
+        expect(sql).not.toMatch(/CASE/);
+        expect(packedSql('SELECT 1', cols, 'csv', 5, 1000)).toMatch(/CASE WHEN count\(\*\) <= 5 AND .* <= 1000 THEN/);
+    });
+
+    it('reads them back as objects, from an object or its text, with none or too many told apart', () => {
+        const cols = [{ column_name: 'a' }, { column_name: 'b' }];
+        const p = { n: 1, bytes: 5, rows: [[1, null]] };
+        expect(unpackRows([{ packed: p }], cols)).toEqual({ n: 1, bytes: 5, rows: [{ a: 1, b: null }] });
+        expect(unpackRows([{ packed: JSON.stringify(p) }], cols).rows).toEqual([{ a: 1, b: null }]);
+        expect(unpackRows([{ packed: { n: 0, bytes: 0, rows: null } }], cols).rows).toEqual([]);
+        expect(unpackRows([{ packed: { n: 9, bytes: 99, rows: null } }], cols)).toEqual({ n: 9, bytes: 99, rows: null });
+        expect(() => unpackRows([], cols)).toThrow(/returned nothing/);
+    });
+});
+
+describe('a result too large for the page, saved by the server (SchmidtDSE/geo-query#388)', () => {
+    const client = {};
+    const result = { name: 'query', success: true, sqlQuery: 'SELECT * FROM t', result: '| a |', args: { sql_query: 'SELECT * FROM t' } };
+    const setup = (exported) => {
+        const calls = [];
+        const execute = vi.fn(async (name, args) => {
+            calls.push([name, args]);
+            if (name === 'export_results') return exported;
+            if (args.sql_query.includes('DESCRIBE')) return { success: true, result: '[{"column_name":"a","column_type":"INTEGER"}]' };
+            const rows = args.sql_query.includes('CASE WHEN') ? null : [[1], [2]];
+            return { success: true, result: JSON.stringify([{ packed: { n: 2, bytes: 5e7, rows } }]) };
+        });
+        const query = { mcpClient: client, inputSchema: { properties: { sql_query: {}, format: { enum: ['json'] } } } };
+        const tools = { tools: new Map([['query', query], ['export_results', { mcpClient: client }]]), execute };
+        const save = vi.fn();
+        return { calls, save, tools, els: downloadButtons(result, { tools, lib, doc: document, save }) };
+    };
+
+    it('gives the server\'s link in place of a file', async () => {
+        const { els, save, calls } = setup({ success: true, result: 'Saved 45,811 rows as CSV: https://b/exports/x-0f.csv\nGive the user this link. It expires in 30 days.' });
+        els[0].click();
+        await vi.waitFor(() => expect(els[2].querySelector('a')).toBeTruthy());
+        expect(els[2].querySelector('a').href).toBe('https://b/exports/x-0f.csv');
+        expect(els[2].textContent).toBe('Download the CSV file (45,811 rows). Anyone with this link can open it; it expires in 30 days.');
+        expect(calls.at(-1)).toEqual(['export_results', { sql: 'SELECT * FROM t', format: 'csv', title: 'query results' }]);
+        expect(save).not.toHaveBeenCalled();
+        expect(els[0].disabled).toBe(false);
+    });
+
+    it('builds the file in the page after all when the tool refuses', async () => {
+        for (const refusal of [{ success: true, result: 'SQL Error: exports are not available yet for apps with private data. See https://x/y' }, { success: false, result: 'down' }]) {
+            const { els, save } = setup(refusal);
+            els[0].click();
+            await vi.waitFor(() => expect(save).toHaveBeenCalled());
+            expect(save.mock.calls[0][0]).toBe('a\r\n1\r\n2\r\n');
+            expect(els[2].textContent).toBe('2 rows.');
+        }
+        expect(await saveOnServer({ execute: async () => { throw new Error('x'); } }, 'SELECT 1', 'csv')).toBeNull();
+    });
+
+    it('needs the tool on the server the query ran on, with no endpoint of its own', () => {
+        const { tools } = setup(null);
+        expect(canHandOver(tools, { sql_query: 'x', s3_endpoint: null })).toBe(true);
+        expect(canHandOver(tools, { s3_endpoint: 'minio.example' })).toBe(false);
+        expect(canHandOver({ tools: new Map([['query', { mcpClient: {} }], ['export_results', { mcpClient: client }]]) })).toBe(false);
+        expect(canHandOver({ tools: new Map([['query', {}]]) })).toBe(false);
     });
 });
 
@@ -137,7 +210,7 @@ describe('downloads plugin', () => {
     it('adds CSV and GeoJSON buttons that re-run the query and save the file', async () => {
         const execute = vi.fn(async (name, args) => ({
             success: true,
-            result: args.sql_query.startsWith('DESCRIBE') ? '[{"column_name":"a","column_type":"INTEGER"}]' : '[{"a":1},{"a":2}]',
+            result: args.sql_query.startsWith('DESCRIBE') ? '[{"column_name":"a","column_type":"INTEGER"}]' : '[{"packed":{"n":2,"bytes":6,"rows":[[1],[2]]}}]',
         }));
         const save = vi.fn();
         const els = downloadButtons(result, { tools: toolsWith(execute), lib, doc: document, save, now: () => new Date(2026, 10, 24, 9, 5) });
@@ -178,6 +251,13 @@ describe('downloads plugin', () => {
         ready({ ui: {} });
         expect(warn).toHaveBeenCalledWith(expect.stringMatching(/v0\.6\.0/));
         warn.mockRestore();
+    });
+
+    it('adds nothing, and tells the agent nothing, in an app with "downloads": false', async () => {
+        const ctx = { config: { downloads: false }, tools: toolsWith(vi.fn()), onReady: vi.fn(), addToolNote: vi.fn() };
+        await plugin.setup(ctx, {});
+        expect(ctx.onReady).not.toHaveBeenCalled();
+        expect(ctx.addToolNote).not.toHaveBeenCalled();
     });
 
     it('names the file by the time of the download', () => {

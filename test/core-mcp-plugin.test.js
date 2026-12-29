@@ -275,6 +275,18 @@ describe('mcp plugin setup', () => {
         expect(list.find(t => t.name === 'query').description).toBe('query');
     });
 
+    it('leaves out the server\'s export tool in an app with "downloads": false, after a reconnect too', async () => {
+        const { ctx, tools } = context();
+        const names = () => tools.registerRemote.mock.calls.at(-1)[0].map(t => t.name);
+        await plugin.setup(ctx, { url: 'https://a/mcp' });
+        clients[0].onReconnect([tool('query'), tool('export_results')]);
+        expect(names()).toEqual(['query', 'export_results']);
+        ctx.config = { downloads: false };
+        await plugin.setup(ctx, { url: 'https://a/mcp' });
+        clients.at(-1).onReconnect([tool('query'), tool('export_results')]);
+        expect(names()).toEqual(['query']);
+    });
+
     it('re-registers only the reconnecting server, with the same filters', async () => {
         const { ctx, tools } = context();
         await plugin.setup(ctx, { servers: [{ url: 'https://a/mcp', exclude: ['browse_stac_catalog'] }, { url: 'https://b/mcp' }] });

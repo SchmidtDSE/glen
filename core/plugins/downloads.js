@@ -53,7 +53,25 @@ export function downloadButtons(result, { tools, lib, doc, save, limit, now = ()
             if (b.disabled) return;
             b.disabled = true;
             note.textContent = 'Preparing…';
-            const res = await lib.buildDownload(fetchRows, result.sqlQuery, kind, limit ? { limit } : {});
+            const opts = limit ? { limit } : {};
+            const handOver = canHandOver(tools, result.args);
+            let res = await lib.buildDownload(fetchRows, result.sqlQuery, kind, handOver ? { ...opts, maxBytes: HAND_OVER_BYTES } : opts);
+            if (res.tooLarge) {
+                note.textContent = 'A large result: saving it as a file…';
+                const file = await saveOnServer(tools, result.sqlQuery, kind);
+                if (file) {
+                    b.disabled = false;
+                    const a = doc.createElement('a');
+                    a.href = file.url;
+                    a.target = '_blank';
+                    a.rel = 'noopener';
+                    a.textContent = `Download the ${label} file${file.rows ? ` (${file.rows})` : ''}`;
+                    note.replaceChildren(a, `. Anyone with this link can open it${file.expires ? `; it expires in ${file.expires}` : ''}.`);
+                    return;
+                }
+                note.textContent = 'Preparing…';
+                res = await lib.buildDownload(fetchRows, result.sqlQuery, kind, opts);
+            }
             b.disabled = false;
             if (!res.ok) {
                 note.textContent = res.error;
@@ -68,6 +86,39 @@ export function downloadButtons(result, { tools, lib, doc, save, limit, now = ()
         return b;
     };
     return [button('csv', 'CSV'), button('geojson', 'GeoJSON'), note];
+}
+
+/**
+ * The largest result, as JSON, that a file is built from in the page where the
+ * server can save it instead. geo-query answers in a table padded to its
+ * widest cell, three times the data, so 44 MB took two minutes to arrive when
+ * the server saved the same rows in 2 s.
+ */
+export const HAND_OVER_BYTES = 5e6;
+
+/**
+ * Whether this result can go to the server's export tool: the tool is on the
+ * server that `query` is on, and the call named no S3 endpoint of its own,
+ * which the tool does not take.
+ */
+export function canHandOver(tools, args = {}) {
+    const tool = tools.tools?.get?.('export_results');
+    return !!tool && tool.mcpClient === tools.tools.get('query')?.mcpClient
+        && !Object.entries(args || {}).some(([k, v]) => k.startsWith('s3_') && v);
+}
+
+/**
+ * Save a query's result with the server's export tool (geo-query's
+ * export_results, SchmidtDSE/geo-query#388).
+ * @returns {Promise<{url: string, rows: ?string, expires: ?string}|null>} null
+ *   when the tool refuses or fails, as it does for an app with private data
+ */
+export async function saveOnServer(tools, sql, format) {
+    const res = await tools.execute('export_results', { sql, format, title: 'query results' }).catch(() => null);
+    const text = res?.success && typeof res.result === 'string' ? res.result : '';
+    const url = /^Saved\b[^\n]*?(https?:\/\/[^\s<>"]+)/.exec(text)?.[1];
+    if (!url) return null;
+    return { url, rows: /^Saved ([\d,]+ rows?)/.exec(text)?.[1] ?? null, expires: /expires in ([^.\n]+)/.exec(text)?.[1] ?? null };
 }
 
 /**
@@ -116,6 +167,8 @@ const plugin = {
     name: 'downloads',
 
     async setup(ctx, options = {}) {
+        // the app's one switch for taking data away, the server's export tool with it (plugins/mcp.js)
+        if (ctx.config?.downloads === false) return;
         const lib = await import('../../app/query-download.js');
         const limit = Number.isFinite(options.max_rows) && options.max_rows > 0 ? Math.floor(options.max_rows) : lib.DOWNLOAD_ROW_LIMIT;
         ctx.onReady?.(({ ui }) => {
