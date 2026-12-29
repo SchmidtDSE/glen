@@ -65,7 +65,7 @@ describe('glen core draw and uploads plugins (#441)', () => {
         expect(c.hooks).toHaveLength(1);
     });
 
-    it('uploads go to the SQL worker when there is one, and to S3 otherwise (#463)', async () => {
+    it('uploads go to the SQL worker when there is one, and to a bucket only when the options name one (#463)', async () => {
         const browser = ctx();
         browser.sqlWorker = { get: () => ({}), onStart: () => {} };
         await uploads.setup(browser, { geo_query_wasm: 'v9' });
@@ -74,7 +74,7 @@ describe('glen core draw and uploads plugins (#441)', () => {
         expect(uploads.loadFiles).toHaveBeenCalledWith('v9');
 
         const server = ctx();
-        await uploads.setup(server, {});
+        await uploads.setup(server, { bucket_url: 'https://s3' });
         expect(server.uploads.store.verb).toBe('Uploading');
         expect(await server.uploads.store.put({ text: '{}', hash: 'x' })).toEqual({ url: 'https://s3/x' });
     });
@@ -84,11 +84,17 @@ describe('glen core draw and uploads plugins (#441)', () => {
         expect(chooseStore({ sqlWorker: {} }, { storage: 's3' }, stores)).toBe('s3');
         expect(() => chooseStore({}, { storage: 'browser' }, stores)).toThrow(/no SQL in the browser/);
         expect(() => chooseStore({}, { storage: 'ftp' }, stores)).toThrow(/"browser", "server" or "s3"/);
-        // the query server's store (SchmidtDSE/geo-query#586): by default with S3 behind it, alone when asked
+        // the query server's store (SchmidtDSE/geo-query#586): by default, with a bucket behind it only when the options name one
         const uploadTable = () => {};
-        expect(chooseStore({ uploadTable }, {}, stores)).toEqual({ server: uploadTable, fallback: 's3' });
-        expect(chooseStore({ uploadTable }, { storage: 'server' }, stores)).toEqual({ server: uploadTable, fallback: undefined });
+        expect(chooseStore({ uploadTable }, {}, stores)).toEqual({ server: uploadTable, fallback: null });
+        expect(chooseStore({ uploadTable }, { storage: 'server' }, stores)).toEqual({ server: uploadTable, fallback: null });
         expect(() => chooseStore({}, { storage: 'server' }, stores)).toThrow(/stores no uploads/);
+        expect(chooseStore({ uploadTable }, { bucket_url: 'https://b' }, stores)).toEqual({ server: uploadTable, fallback: 's3' });
+        expect(chooseStore({ uploadTable }, { bucket_url: 'https://b', storage: 'server' }, stores)).toEqual({ server: uploadTable, fallback: null });
+        expect(chooseStore({ uploadTable }, { storage: 's3' }, stores)).toBe('s3');
+        // no store and no bucket named: refused, never the public bucket
+        expect(() => chooseStore({}, {}, stores)).toThrow(/stores no uploads/);
+        expect(chooseStore({}, { bucket_url: 'https://b' }, stores)).toBe('s3');
         // a worker's SQL cannot read the server's store
         expect(chooseStore({ uploadTable, sqlWorker: {} }, {}, stores)).toBe('browser');
     });

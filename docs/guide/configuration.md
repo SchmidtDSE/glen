@@ -1619,15 +1619,17 @@ Where the file goes depends on where the app's SQL runs (SchmidtDSE/glen#463):
 
 - **SQL in the browser** (a [geo-query-wasm worker](#mcp-servers) in `plugins/mcp.js`): the file goes to the worker, and SQL reads it at `/upload/<name>.geojson`. Nothing is stored anywhere and the file never leaves the visitor's browser, so no bucket is needed. The worker also reports the file's columns, which the agent receives with it. The app's worker file and this plugin's `geo_query_wasm` must name the same geo-query-wasm release, v0.8.0 or later.
 - **SQL on a server that stores uploads**: the file is stored on the query server, private to the app's token, and the agent gets its path ([below](#stored-on-the-query-server)).
-- **SQL on another server**: the file is `PUT` to a public bucket and the agent gets its URL, as in the v3 full app. See the warning at the end of this section.
+- **A public bucket, only if you ask for it**: with `"storage": "s3"` the file is `PUT` to a bucket and the agent gets its URL, as in the v3 full app. With `bucket_url` and no `storage`, the bucket is used only when the query server cannot store the file. See the warning at the end of this section.
+
+Without either setting, a file that the query server cannot store is refused with the reason. It stays on the visitor's map, but the chat cannot read it. Before v5.19.0 it went to the public bucket instead.
 
 Its options:
 
 | Field | Default | Description |
 |---|---|---|
-| `storage` | `browser` with a worker server, else the query server's store with `s3` behind it | Where files go: `browser` (the SQL worker), `server` (the query server's store and nothing else, for an app whose uploads must stay private) or `s3` (the bucket below). |
+| `storage` | `browser` with a worker server, else `server` | Where files go: `browser` (the SQL worker), `server` (the query server's store and nothing else) or `s3` (the bucket below, where files are public). |
 | `geo_query_wasm` | `v0.8.0` | The geo-query-wasm release whose file helpers to load, for `browser`. Match the app's worker file. |
-| `bucket_url` | `https://s3-west.nrp-nautilus.io/public-output` | Bucket the file is written to, for `s3`. |
+| `bucket_url` | `https://s3-west.nrp-nautilus.io/public-output` | Bucket the file is written to, for `s3`. Set without `storage`, it is where a file goes that the query server cannot store. |
 | `prefix` | `uploads` | Key prefix inside the bucket, for `s3`. Files are named by content hash. |
 | `max_bytes` | `20971520` (20 MB) | Largest file accepted. The worker refuses files over its own `maxUploadBytes` (50 MB by default). |
 | `max_features` | none | Most polygon features accepted. Polygons are simplified as they are read, so no cap is needed for speed. |
@@ -1685,7 +1687,7 @@ Two things use it:
 - **The chat's uploads.** `get_uploaded_dataset` gives the agent the path and a SQL source with every resolution from `h10` to `h0`, and the file stays off the public bucket.
 - **The report's uploaded area.** The sections read the area's cells from the stored file, and the filters and breakdowns by the file's columns run there too. Without the store, each query carries the area's cells: 3.8 MB of SQL for 23,188 Sierra fire and treatment polygons.
 
-A drawn area is not stored, as its polygon is short SQL. A server without the route answers 404 or 405, and glen then fills the area in each query and puts the chat's file in the public bucket, as before. An app behind its own proxy needs a route for `/api/uploads` beside `/api/mcp`, adding the same token, with `client_max_body_size` raised to the server's cap. Apps that share a token share its prefix, though a file there can only be found by its hash, so an app whose uploads must stay private needs its own token and `"storage": "server"`.
+A drawn area is not stored, as its polygon is short SQL. A server without the route answers 404 or 405, and glen then fills the area in each query and refuses the chat's file, unless the app's options name a bucket. An app behind its own proxy needs a route for `/api/uploads` beside `/api/mcp`, adding the same token, with `client_max_body_size` raised to the server's cap. Apps that share a token share its prefix, though a file there can only be found by its hash, so an app whose uploads must stay private needs its own token. `"storage": "server"` makes sure that no bucket is ever used, on earlier releases too.
 
 ::: warning With `s3`, the bucket must accept anonymous browser uploads
 The browser writes the file directly, so the bucket needs anonymous `PUT` **and** a CORS rule allowing `PUT` from your app's origin. Read-only CORS is the common default, and uploads fail at the preflight with a 403. On Ceph RGW the first rule whose `AllowedOrigin` matches wins, so put a specific-origin `PUT` rule before any broad `*` rule. Uploaded files are public.
