@@ -19,6 +19,7 @@ import { extractHashFromUrl, buildFillColorExpression, buildFlatFillColorExpress
 import { deriveCategoricalLegend, deriveContinuousLegend, primaryColorValue, steppedLegend } from './legend-helpers.js';
 import { TileServers, followTileServers, titilerUrls } from './tile-servers.js';
 import { mountOverlay, SLOT } from './overlay-rail.js';
+import { resetButton } from './link-state.js';
 import { ensurePanelActions } from './panel-actions.js';
 import { orderGroups, panelSection, panelViews, revealInPanel, SECTION } from './panel-sections.js';
 import { settingsList, refreshSettings, setLayerSlotResolver } from './settings-section.js';
@@ -2921,7 +2922,7 @@ export class MapManager {
             shadeBtn.addEventListener('click', () => this.setHillshade(!this._hillshade?.on()));
             actions.append(shadeBtn);
         }
-        actions.append(cycleBtn);
+        actions.append(cycleBtn, resetButton());
 
         // The Layers and Report views, which the sidebar's tabs show (#572)
         panelViews(container);
