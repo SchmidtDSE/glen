@@ -68,8 +68,11 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
     const defaultWidth = Number(appConfig.sidebar?.default_width) || 480;
     document.documentElement.style.setProperty('--sidebar-width', defaultWidth + 'px');
 
-    const sidebar = el('aside', { id: 'sidebar' });
-    const resizeHandle = el('div', { class: 'sidebar-resize-handle' });
+    const sidebar = el('aside', { id: 'sidebar', 'aria-label': title });
+    const resizeHandle = el('div', {
+        class: 'sidebar-resize-handle', role: 'separator', tabindex: '0',
+        'aria-orientation': 'vertical', 'aria-label': 'Sidebar width',
+    });
 
     const header = el('div', { id: 'sidebar-header' });
     const h3 = el('h3');
@@ -77,7 +80,7 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
     const home = el('a', { class: 'sidebar-title-link', href: freshLink(location.href), title: FRESH_LINK_TITLE });
     home.textContent = title;
     h3.appendChild(home);
-    const hideBtn = el('button', { id: 'sidebar-hide', title: 'Hide sidebar' });
+    const hideBtn = el('button', { id: 'sidebar-hide', title: 'Hide sidebar', 'aria-label': 'Hide sidebar' });
     hideBtn.textContent = '→';
     header.append(h3, hideBtn);
 
@@ -95,6 +98,7 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
             placeholder: 'Ask about the data…',
             rows: '1',
             autocomplete: 'off',
+            'aria-label': 'Message to the assistant',
         });
         const mic = el('button', { id: 'chat-mic', title: 'Record voice input', 'aria-label': 'Record voice input' });
         mic.hidden = true;
@@ -140,13 +144,14 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
 
     // Floating "show" button pinned to the top-right of the map, visible
     // only while the sidebar is hidden. Click restores.
-    const showBtn = el('button', { id: 'sidebar-show-btn', title: 'Show sidebar' });
+    const showBtn = el('button', { id: 'sidebar-show-btn', title: 'Show sidebar', 'aria-label': 'Show sidebar' });
     showBtn.textContent = '←';
     document.body.appendChild(showBtn);
 
     initSidebarResize(resizeHandle, defaultWidth);
     initSidebarCollapse(sidebar, hideBtn, showBtn);
     sidebarHooks.tabs = sidebarTabs(sidebar, { chat, labels: appConfig.tabs, open: appConfig.sidebar?.open });
+    addSkipLink(chat, chatMount?.input);
     // Takes over only below the narrow breakpoint, and hands back above it.
     sidebarHooks.sheet = initMobileSheet(sidebar);
 
@@ -181,7 +186,17 @@ function clampSidebarWidth(w) {
 
 function applySidebarWidth(w) {
     document.documentElement.style.setProperty('--sidebar-width', w + 'px');
+    const { min, max } = sidebarWidthBounds();
+    const handle = document.querySelector('.sidebar-resize-handle');
+    for (const [k, v] of Object.entries({ now: w, min, max })) handle?.setAttribute(`aria-value${k}`, String(Math.round(v)));
 }
+
+const currentSidebarWidth = () => parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue('--sidebar-width'),
+) || 420;
+
+/** How far one press of an arrow key moves the sidebar's edge, in pixels. */
+const KEY_STEP = 32;
 
 function initSidebarResize(handle, defaultWidth) {
     // Boot: localStorage overrides config.default_width if within bounds.
@@ -245,14 +260,46 @@ function initSidebarResize(handle, defaultWidth) {
         e.preventDefault();
         dragging = true;
         startX = e.clientX;
-        startW = parseFloat(
-            getComputedStyle(document.documentElement).getPropertyValue('--sidebar-width'),
-        ) || 420;
+        startW = currentSidebarWidth();
         pendingW = startW;
         document.body.style.userSelect = 'none';
         document.addEventListener('mousemove', onMove);
         document.addEventListener('mouseup', onUp);
     });
+
+    // The arrow keys move the edge the way they point, as the drag does.
+    handle.addEventListener('keydown', (e) => {
+        const step = { ArrowLeft: KEY_STEP, ArrowRight: -KEY_STEP }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const w = clampSidebarWidth(currentSidebarWidth() + step);
+        applySidebarWidth(w);
+        localStorage.setItem(SIDEBAR_WIDTH_KEY, String(w));
+        sidebarHooks.onResizeEnd?.();
+    });
+}
+
+/* ----- Skip link --------------------------------------------------------- */
+
+/**
+ * The page's first stop for the keyboard, shown only while focused: past the
+ * header and the map to the message box, or to the sidebar's tabs in an app
+ * with no chat (WCAG 2.4.1, SchmidtDSE/glen#366).
+ */
+function addSkipLink(chat, input) {
+    const skip = el('button', { type: 'button', class: 'skip-link' });
+    skip.textContent = chat ? 'Skip to the chat' : 'Skip to the sidebar';
+    skip.addEventListener('click', () => {
+        document.getElementById('sidebar-show-btn')?.click();
+        if (chat) {
+            // As if the reader picked the tab, which also raises a phone's sheet.
+            document.querySelector('.sidebar-tab[data-tab="chat"]')?.click();
+            input.focus();
+        } else {
+            document.querySelector('.sidebar-tab[aria-selected="true"]')?.focus();
+        }
+    });
+    document.body.prepend(skip);
 }
 
 /* ----- Sidebar collapse / show ------------------------------------------ */
@@ -260,10 +307,13 @@ function initSidebarResize(handle, defaultWidth) {
 function initSidebarCollapse(sidebar, hideBtn, showBtn) {
     const setCollapsed = (collapsed) => {
         document.body.classList.toggle('sidebar-collapsed', collapsed);
+        // Off screen, its controls are out of the keyboard's way too.
+        sidebar.inert = collapsed;
     };
 
-    hideBtn.addEventListener('click', () => setCollapsed(true));
-    showBtn.addEventListener('click', () => setCollapsed(false));
+    // Each button goes away when pressed, so focus moves to the other.
+    hideBtn.addEventListener('click', () => { setCollapsed(true); showBtn.focus(); });
+    showBtn.addEventListener('click', () => { setCollapsed(false); hideBtn.focus(); });
 
     // Reflow the map canvas after the slide transition completes in EITHER
     // direction. Using transitionend on the sidebar (not the body) because

@@ -15,6 +15,7 @@
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^2.1.9",
+    "axe-core": "^4.14.1",
     "esbuild": "0.28.2",
     "h3-js": "4.1.0",
     "hyparquet": "1.32.0",
