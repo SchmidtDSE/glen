@@ -170,6 +170,13 @@ describe('a result too large for the page, saved by the server (SchmidtDSE/geo-q
         expect(els[0].disabled).toBe(false);
     });
 
+    it('a private app\'s link is said to work only for people signed in', async () => {
+        const { els } = setup({ success: true, result: 'Saved 12 rows as CSV: https://app/api/exports/a/x-0f.csv\nOnly people signed in to this app can open this link. It expires in 30 days.' });
+        els[0].click();
+        await vi.waitFor(() => expect(els[2].querySelector('a')).toBeTruthy());
+        expect(els[2].textContent).toBe('Download the CSV file (12 rows). Only people signed in to this app can open it; it expires in 30 days.');
+    });
+
     it('builds the file in the page after all when the tool refuses', async () => {
         for (const refusal of [{ success: true, result: 'SQL Error: exports are not available yet for apps with private data. See https://x/y' }, { success: false, result: 'down' }]) {
             const { els, save } = setup(refusal);
