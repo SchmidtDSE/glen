@@ -52,6 +52,39 @@ export function freshLink(href) {
     return url.href;
 }
 
+/**
+ * Whether to go on with a fresh start. It loads the page again, which ends
+ * the conversation too, so a visitor who has one is asked first.
+ */
+export function confirmFresh(win = globalThis.window) {
+    if (!win.document.querySelector('.chat-message.user')) return true;
+    return win.confirm('Reset the map, layers and settings to the app\'s defaults? This also clears the chat.');
+}
+
+/** A link to the fresh start (freshLink) that asks first; opening it in another tab does not. */
+export function guardFreshLink(a, win = globalThis.window) {
+    a.addEventListener('click', (e) => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || confirmFresh(win)) return;
+        e.preventDefault();
+    });
+    return a;
+}
+
+/** The panel's Reset button: the page from its defaults, as the app's name in the header does. */
+export function resetButton(doc = document) {
+    const win = doc.defaultView;
+    const btn = doc.createElement('button');
+    btn.id = 'reset-btn';
+    btn.type = 'button';
+    btn.className = 'panel-btn';
+    btn.title = 'Back to the app\'s default map, layers and settings';
+    btn.textContent = '↺ Reset';
+    btn.addEventListener('click', () => {
+        if (confirmFresh(win)) win.location.assign(freshLink(win.location.href));
+    });
+    return btn;
+}
+
 const finite = (s) => (s !== '' && s != null && Number.isFinite(Number(s)) ? Number(s) : null);
 
 /**

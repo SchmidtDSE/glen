@@ -27,7 +27,7 @@
 
 import { githubIcon, leafIcon, infoIcon, mailIcon, databaseIcon } from './icons.js';
 import { resolveDataLink } from './data-page.js';
-import { freshLink, FRESH_LINK_TITLE } from './link-state.js';
+import { freshLink, FRESH_LINK_TITLE, guardFreshLink } from './link-state.js';
 
 /** Carbon dashboard for NRP-hosted LLM usage, shown as a nav entry. */
 export const CARBON_DASHBOARD_URL = 'https://carbon-api.nrp-nautilus.io/';
@@ -282,7 +282,7 @@ export function buildAppHeader(appConfig, doc = document) {
         // The app's name starts it again from its defaults
         const title = el(doc, 'a', { class: 'app-header-title', href: freshLink(doc.location?.href || globalThis.location.href), title: FRESH_LINK_TITLE });
         title.textContent = cfg.title;
-        brandZone.appendChild(title);
+        brandZone.appendChild(guardFreshLink(title, doc.defaultView || globalThis.window));
     }
 
     /* ----- Nav zone: links + optional partner mark ----- */
