@@ -891,7 +891,7 @@ A boundary's `filter` keeps some of its tile's features, as the county layer abo
 
 With the region on show, the map draws no outlines unless the region names a kind to click into: `"region": { "id": "world", "label": "World", "cells": "…", "pick": { "map": "country" } }` draws the countries' outlines over the World, and a click chooses the country under it ([#647](https://github.com/SchmidtDSE/glen/issues/647)). The kind needs a `boundary`, and with subject tabs it must be in the region's tab.
 
-A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's id, or `region`). The link keeps `?subject=county:06037`, and the region needs no key. `choose_subject` takes a `kind`.
+A kind takes the one-kind fields above. Queries also get `{{KIND}}` (the kind's id, or `region`). The link keeps `?subject=county:06037`, and the region needs no key. A drawn area is in the link too, as its corners (`drawn=`, up to 100 of them); an uploaded one is not. `choose_subject` takes a `kind`.
 
 **A kind too large to list.** A kind of tens of thousands of subjects, such as the 98,000 species with IUCN range maps, gives a `search` query in place of `list`, and a `lookup` query ([#585](https://github.com/SchmidtDSE/glen/issues/585)). As the reader types, `search` runs with what they typed as `{{QUERY}}` and its rows (`id`, `name`, an optional `label` shown beside the name, and any columns the subject's tokens need) are offered in the search box. `lookup` finds one subject by `{{ID}}`, for a link and for the agent's `choose_subject`, which also searches by name. Both values come with quotes doubled, for use inside an SQL string, and `{{QUERY}}` keeps only letters, digits, spaces and `. ' -`:
 
