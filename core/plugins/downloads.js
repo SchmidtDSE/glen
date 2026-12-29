@@ -131,12 +131,12 @@ export async function saveOnServer(tools, sql, format) {
  */
 export function downloadsNote(limit, exportTool = false) {
     const n = limit.toLocaleString('en-US');
-    const other = exportTool ? 'export_results' : 'COPY';
     return `## Giving the user data\n\nIn this app, do not ${exportTool ? 'call export_results or write a file with COPY' : 'write a file with COPY'} when the user asks to export, download or save data. `
         + 'Under each result of this tool the user already has CSV and GeoJSON buttons, which download all of that query\'s rows '
         + `(up to ${n}), not only those you see. If a result in this conversation already holds what they want, point them to its buttons; `
         + 'otherwise run a SELECT that returns it, then point them to the buttons under it. GeoJSON needs a GEOMETRY column. '
-        + `Use ${other} only when they need more than ${n} rows, another format, or a link to share.`;
+        + (exportTool ? `Use export_results only when they need more than ${n} rows, another format, or a link to share.`
+            : `When they need more than ${n} rows, offer a filtered or summarised result, or several smaller ones.`);
 }
 
 /** The same in export_results' own description, which asks to be used for any file. */

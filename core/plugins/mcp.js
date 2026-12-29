@@ -199,6 +199,13 @@ export function workerUrl(server, base) {
     return url;
 }
 
+/**
+ * What `query` says in an app with `"downloads": false`: the server's own
+ * description may tell the agent how to write a file (SchmidtDSE/glen#716).
+ */
+export const NO_FILES_NOTE = '## Giving the user data\n\nThis app does not offer its data as files, so do not write one with COPY. '
+    + 'When the user asks to export or download data, tell them so, and answer with a summary or a short table in the chat.';
+
 export default {
     name: 'mcp',
 
@@ -292,6 +299,7 @@ export default {
         // beyond this app's collections.
         // `"downloads": false` leaves out geo-query's export tool, as
         // plugins/downloads.js leaves out its buttons (SchmidtDSE/geo-query#388).
+        if (ctx.config?.downloads === false) ctx.addToolNote?.('query', NO_FILES_NOTE);
         const leftOut = [...MCP_CATALOG_TOOLS, ...(ctx.config?.downloads === false ? ['export_results'] : [])];
         const computeOnly = (tools) => tools.filter((t) => !leftOut.includes(t.name));
         // In an app with controls or a report, a server tool's SQL takes the
