@@ -7,7 +7,7 @@
  * apps: the full app's MCP client, or glen core's registered `query` tool.
  */
 
-import { extractJsonArray } from './chart-tool.js';
+import { extractJsonArray, isEmptyCell } from './chart-tool.js';
 
 /**
  * @param {import('./map-manager.js').MapManager} mapManager
@@ -75,7 +75,7 @@ ${pickLayerNudge}`,
             }
 
             // DuckDB returns NULL (not []) when no rows match — treat as empty
-            if (!rawResult || /\bnull\b/i.test(rawResult.trim().replace(/.*\n/, ''))) {
+            if (!rawResult || isEmptyCell(rawResult)) {
                 return JSON.stringify({ success: true, idCount: 0, featuresInView: 0, message: 'Query matched no features — filter not applied.' });
             }
 

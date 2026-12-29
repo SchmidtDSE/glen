@@ -20,7 +20,7 @@
  * SchmidtDSE/geo-query#388).
  */
 
-import { extractJsonArray } from './chart-tool.js';
+import { extractJsonArray, isEmptyCell } from './chart-tool.js';
 
 /** The most rows a download holds; a larger result keeps its first rows. */
 export const DOWNLOAD_ROW_LIMIT = 100000;
@@ -75,9 +75,7 @@ export function parseJsonRows(raw) {
 /** Rows from a markdown table whose one cell holds a JSON array. */
 export function parseCellRows(raw) {
     const text = textOf(raw);
-    // array_agg over no rows is NULL: an empty cell, or "null".
-    const last = text.trim().split('\n').pop().replace(/[|\s]/g, '');
-    if (!text.trim() || /^No results found/i.test(text.trim()) || last === '' || /^null$/i.test(last)) return [];
+    if (isEmptyCell(text)) return [];
     const rows = extractJsonArray(text);
     if (!rows) throw new Error(text.slice(0, 300));
     return rows;

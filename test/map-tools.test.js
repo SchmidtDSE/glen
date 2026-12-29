@@ -93,6 +93,16 @@ describe('filter_by_query', () => {
         expect(mapManager.setFilter).not.toHaveBeenCalled();
     });
 
+    it('reads an empty cell as no features, and ids that hold the word null as ids', async () => {
+        const run = async (text) => {
+            const mapManager = stubMapManager();
+            const tool = getFilterTool(mapManager, { callTool: async () => text });
+            return JSON.parse(await tool.execute({ layer_id: 'parcels', sql: 'SELECT id FROM x', id_property: 'id' }));
+        };
+        expect(await run('| ids   |\n|:------|\n|       |')).toMatchObject({ success: true, idCount: 0 });
+        expect(await run('| ids |\n|---|\n| ["Null Island","b"] |')).toMatchObject({ success: true, idCount: 2 });
+    });
+
     it('calls setFilter with [in, [get, col], [literal, ids]] on valid JSON array result', async () => {
         const mapManager = stubMapManager();
         const mcpClient = { callTool: vi.fn(async () => '[100,200,300]') };
@@ -372,6 +382,24 @@ describe('render_chart (#277)', () => {
         expect(result.success).toBe(false);
         expect(result.error).toMatch(/requires a y/);
         expect(mcpClient.callTool).not.toHaveBeenCalled();
+    });
+
+    it('keeps rows that hold a null, or the word in their text', async () => {
+        for (const rows of ['[{"country":"Brazil","pct":31},{"country":"Peru","pct":null}]', '[{"country":"Null Island","pct":1},{"country":"x","pct":2}]']) {
+            for (const text of [rows, `| rows |\n|---|\n| ${rows} |`]) {
+                const tool = createRenderChartTool(stubRenderer(), { callTool: async () => text });
+                const result = JSON.parse(await tool.execute({ chart_type: 'bar', x: 'country', y: 'pct', sql: 'SELECT 1' }));
+                expect(result).toMatchObject({ success: true, points: 2 });
+            }
+        }
+    });
+
+    it('reads an empty cell, as geo-query sends for no rows, as "no rows"', async () => {
+        for (const text of ['| rows   |\n|:-------|\n|        |', '| rows |\n|---|\n|  |', '| rows |\n|---|\n| null |', 'No results found.']) {
+            const tool = createRenderChartTool(stubRenderer(), { callTool: async () => text });
+            const result = JSON.parse(await tool.execute({ chart_type: 'bar', x: 'c', y: 'v', sql: 'SELECT 1' }));
+            expect(result.error).toMatch(/no rows/i);
+        }
     });
 
     it('reports an empty SQL result as "no rows", not a parse error', async () => {

@@ -37,6 +37,18 @@ export function extractJsonArray(text) {
 }
 
 /**
+ * Whether a `to_json(array_agg(...))` answer holds no rows: array_agg over
+ * none is NULL, which comes back as an empty cell, or as `null`. Only the
+ * whole cell counts, as a row may hold a null of its own.
+ * @param {string} text
+ */
+export function isEmptyCell(text) {
+    const t = text.trim();
+    const last = t.split('\n').pop().replace(/[|\s]/g, '');
+    return last === '' || /^null$/i.test(last) || /^No results found/i.test(t);
+}
+
+/**
  * Run a SELECT (already wrapped to emit `to_json(array_agg(...))`) and
  * return its rows as a parsed array. Shared marshalling for the chart
  * tool: DuckDB's array_agg over zero rows yields SQL NULL (no brackets), so an
@@ -52,7 +64,7 @@ async function runJsonArrayQuery(runQuery, wrappedSql) {
         return { ok: false, error: `SQL execution failed: ${err.message}` };
     }
     const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
-    if (!text || /\bnull\b/i.test(text.trim().replace(/.*\n/, ''))) {
+    if (!text || isEmptyCell(text)) {
         return { ok: true, rows: [] };
     }
     const rows = extractJsonArray(text);
