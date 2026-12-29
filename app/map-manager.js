@@ -1165,8 +1165,54 @@ export class MapManager {
         if (on.length < 2) return on;
         const style = this.map?.getStyle?.()?.layers || [];
         const index = new Map(style.map((l, i) => [l.id, i]));
-        const top = id => Math.max(-1, ...this._mapSublayersFor(id).map(sub => index.get(sub) ?? -1));
+        const top = id => Math.max(-1, ...this._drawnLayersFor(id).map(sub => index.get(sub) ?? -1));
         return on.sort((a, b) => top(b) - top(a));
+    }
+
+    /**
+     * Move a layer in the draw order (SchmidtDSE/glen#714): to the top or the
+     * bottom of the app's layers, or just above or below another one. What the
+     * map draws over or under the layers keeps its place. A hidden layer is
+     * shown first, because showing it later would raise it to the top.
+     * @param {string} layerId
+     * @param {{position?: 'top'|'bottom', above?: string, below?: string}} where - one of the three
+     * @returns {{success: boolean, layer?: string, layer_order?: string[], error?: string}}
+     *   layer_order: the visible layers' ids, topmost first
+     */
+    moveLayer(layerId, { position, above, below } = {}) {
+        const fail = (error) => ({ success: false, error });
+        const unknown = [layerId, above, below].find(id => id != null && !this.layers.has(id));
+        if (unknown != null || layerId == null) return fail(`Unknown layer: ${unknown ?? layerId}. Available: ${this.getLayerIds().join(', ')}`);
+        if ([position, above, below].filter(v => v != null).length !== 1) return fail('Give exactly one of position, above or below.');
+        if (position != null && position !== 'top' && position !== 'bottom') return fail('position is "top" or "bottom".');
+        const target = above ?? below;
+        if (target === layerId) return fail('A layer cannot be moved above or below itself.');
+        if (target != null && !this.layers.get(target).visible) {
+            return fail(`${target} is hidden, so nothing can be seen above or below it. Show it first, then move ${layerId}.`);
+        }
+        if (!this.layers.get(layerId).visible) {
+            const shown = this.showLayer(layerId);
+            if (!shown.success) return shown;
+        }
+
+        const style = this.map.getStyle().layers;
+        const ownSet = new Set(this._drawnLayersFor(layerId));
+        const own = style.filter(l => ownSet.has(l.id)).map(l => l.id);
+        if (!own.length) return fail(`${layerId} is not drawn yet. Try again once it has loaded.`);
+        const marks = new Set();
+        for (const id of target != null ? [target] : this.layers.keys()) {
+            if (id !== layerId) for (const sub of this._drawnLayersFor(id)) marks.add(sub);
+        }
+        const rest = style.filter(l => !ownSet.has(l.id));
+        const at = rest.flatMap((l, i) => (marks.has(l.id) ? [i] : []));
+        if (at.length) {
+            const up = position === 'top' || above != null;
+            const before = rest[up ? at[at.length - 1] + 1 : at[0]]?.id;
+            for (const sub of own) this.map.moveLayer(sub, before);
+        } else if (target != null) {
+            return fail(`${target} is not drawn yet. Try again once it has loaded.`);
+        }
+        return { success: true, layer: layerId, layer_order: this.visibleTopDown(this.getLayerIds()) };
     }
 
     /** Move a layer's map layers above every other registered layer's, keeping their own order. */
@@ -2484,6 +2530,9 @@ export class MapManager {
                 console.error(`[Map] State section ${name} failed:`, err);
             }
         }
+        // Only when there is an order to speak of (SchmidtDSE/glen#714).
+        const order = layerId == null ? this.visibleTopDown(this.getLayerIds()) : [];
+        if (order.length > 1) out.layer_order = order;
         const layers = {};
         for (const [id, state] of this.layers) {
             if (layerId != null && id !== layerId) continue;
@@ -2564,6 +2613,19 @@ export class MapManager {
         if (state.mapLayerId) out.push(state.mapLayerId);
         if (state.outlineLayerId) out.push(state.outlineLayerId);
         return out;
+    }
+
+    /**
+     * Every MapLibre layer drawn for this logical layer, in no set order:
+     * _mapSublayersFor's, and those that an imagery search or a trajectory
+     * player adds and places itself.
+     */
+    _drawnLayersFor(layerId) {
+        const state = this.layers.get(layerId);
+        const own = this._mapSublayersFor(layerId);
+        if (state?.imagery?.layers) own.push(...[...state.imagery.layers.values()].map(l => l.mapLayerId));
+        if (state?.animation?.layerIds) own.push(...Object.values(state.animation.layerIds));
+        return own;
     }
 
     /**

@@ -85,6 +85,12 @@ export function getCurrentPositionAsync(options = { enableHighAccuracy: true, ti
     });
 }
 
+/** When get_map_state's view answers a question, and what "here" means (SchmidtDSE/glen#715). */
+const VIEW_USE = ' Call it when the answer depends on where the map is, such as its zoom or the place it shows. '
+    + 'When the user asks about "here", "this area" or "this site", use the region they drew or the feature they chose, if there is one; '
+    + 'otherwise use the view\'s bounds, [west, south, east, north], and say that your answer is for the area on screen. '
+    + 'If the view is much wider than the place they seem to mean, such as a whole country, ask which place.';
+
 /**
  * The map-control tools, in the order the v3 full app listed them.
  *
@@ -114,7 +120,7 @@ export function createMapControlTools(mapManager, {
     return [
         {
             name: 'show_layer',
-            description: `Show/display a layer on the map. Use when the user asks to "show", "display", or "visualize" a layer.
+            description: `Show/display a layer on the map. Use when the user asks to "show", "display", or "visualize" a layer. A hidden layer goes on top of the others when it is shown; one already on keeps its place.
 
 ${pickLayerNudge}`,
             inputSchema: {
@@ -142,6 +148,26 @@ ${pickLayerNudge}`,
             execute: (args) => {
                 return JSON.stringify(mapManager.hideLayer(args.layer_id));
             },
+        },
+
+        {
+            name: 'move_layer',
+            description: `Change which layer is drawn over which. Use when the user asks to put a layer on top, at the back, or above or below another, or when one layer covers another they want to see. Give one of position, above or below. A hidden layer is shown first. The result's layer_order lists the visible layers from top to bottom.`,
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    layer_id: { type: 'string', description: 'Layer ID to move' },
+                    position: { type: 'string', enum: ['top', 'bottom'], description: 'Over or under all the other layers' },
+                    above: { type: 'string', description: 'Layer ID to draw it just over' },
+                    below: { type: 'string', description: 'Layer ID to draw it just under' },
+                },
+                required: ['layer_id']
+            },
+            execute: ({ layer_id, position, above, below } = {}) =>
+                JSON.stringify(mapManager.moveLayer(layer_id, {
+                    // a model may fill the ones it does not use with ""
+                    position: position || undefined, above: above || undefined, below: below || undefined,
+                })),
         },
 
         {
@@ -393,7 +419,7 @@ ${h.styleNotes}${pickLayerNudge}`,
 
         {
             name: 'get_map_state',
-            description: 'Get what the page shows now: the basemap, and each map layer with whether it is visible, its filter and its legend, after any sections the app adds. The legend of a hidden layer, or one with many classes, is given as its class count; pass layer_id for that one layer with every class and its label. Call it when the user asks about something they see on the map that no layer explains, such as a road, river, town or building: it is probably in the basemap. Then say that it is part of the background picture, which you cannot see or query, and offer a dataset you have that covers the same thing, if there is one.',
+            description: `Get what the page shows now: ${reportView ? 'the view (its center, zoom and bounds), ' : ''}the basemap, the visible layers from top to bottom (layer_order), and each map layer with whether it is visible, its filter and its legend, after any sections the app adds. The legend of a hidden layer, or one with many classes, is given as its class count; pass layer_id for that one layer with every class and its label.${reportView ? VIEW_USE : ''} Call it when the user asks about something they see on the map that no layer explains, such as a road, river, town or building: it is probably in the basemap. Then say that it is part of the background picture, which you cannot see or query, and offer a dataset you have that covers the same thing, if there is one.`,
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -561,14 +587,25 @@ The layer is shown if it is hidden. The result gives the date on screen and the 
     };
 }
 
-/** getMapState plus the camera position. */
+/** getMapState plus the camera position and the extent on screen. */
 function withView(mapManager, opts = {}) {
     const state = mapManager.getMapState(opts);
     if (state.success === false) return state;
     const m = mapManager.map;
     const c = m.getCenter();
     // The view before the layers, which may be long (SchmidtDSE/glen#695).
-    return { success: state.success ?? true, view: { center: [round(c.lng, 4), round(c.lat, 4)], zoom: round(m.getZoom(), 2) }, ...state };
+    return { success: state.success ?? true, view: { center: [round(c.lng, 4), round(c.lat, 4)], zoom: round(m.getZoom(), 2), bounds: viewBounds(m.getBounds()) }, ...state };
+}
+
+/**
+ * The extent on screen as [west, south, east, north] (SchmidtDSE/glen#715),
+ * longitudes within ±180. West is greater than east across the antimeridian.
+ */
+function viewBounds(b) {
+    const [w, s, e, n] = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+    const wrap = (x) => ((x + 180) % 360 + 360) % 360 - 180;
+    const [west, east] = e - w >= 360 ? [-180, 180] : [wrap(w), wrap(e) === -180 ? 180 : wrap(e)];
+    return [west, s, east, n].map(v => round(v, 4));
 }
 
 function round(v, d) {

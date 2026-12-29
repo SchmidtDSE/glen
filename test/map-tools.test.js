@@ -536,6 +536,7 @@ describe('shared map tools smoke test', () => {
             'fly_to',
             'get_map_state',
             'hide_layer',
+            'move_layer',
             'remove_hex_tile_layer',
             'reset_filter',
             'reset_legend',
