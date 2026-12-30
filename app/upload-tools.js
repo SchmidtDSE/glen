@@ -9,13 +9,36 @@
  * context (geo-agent#325, points #435), and tells the chat when a file arrives.
  */
 
+/** How long the tool waits for a file that is still being stored. */
+export const STORE_WAIT_MS = 15_000;
+
+/** A file the visitor sees on the map and the SQL cannot read, for the agent (SchmidtDSE/glen#734). */
+function unstoredFile(u) {
+    return {
+        display_name: u.displayName,
+        kind: u.kind || 'polygon',
+        feature_count: u.featureCount,
+        ...(u.attributes ? { attributes: u.attributes } : {}),
+        status: u.status,
+        ...(u.error ? { error: u.error } : {}),
+    };
+}
+
+function unstoredHint(files) {
+    const some = (status) => files.some(u => u.status === status);
+    return 'Files under `not_queryable` are on the map, but SQL cannot read them. Tell the user so, and do not look for the data anywhere else. '
+        + (some('storing') ? 'One with status "storing" is still being stored. This call already waited for it, so do not call again now; the user can ask again in a minute. ' : '')
+        + (some('failed') ? 'One with status "failed" could not be stored: give the error, and suggest uploading the file again.' : '');
+}
+
 /**
  * The `get_uploaded_dataset` tool.
  * @param {import('./upload-manager.js').UploadManager} uploadManager
  * @param {string[]} POINT_CELL_COLUMNS - the H3 columns a point upload's SQL source adds
+ * @param {number} [waitMs]
  * @returns {Object} a tool definition
  */
-export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS) {
+export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS, waitMs = STORE_WAIT_MS) {
     return {
         name: 'get_uploaded_dataset',
         description:
@@ -23,14 +46,19 @@ export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS) {
             'occurrence records. Returns where each file is (`url`: a URL, a path such as /upload/<name>.geojson, ' +
             'or an s3:// parquet file the query server stored); ' +
             'the agent does NOT receive the geometry. ' +
-            'Read a boundary in the query tool with ST_Read(url) and use it as an area-of-interest mask. ' +
-            'A point upload comes with a ready `sql_source` that adds H3 cell columns h10…h0 (UBIGINT, like the ' +
-            'catalog\'s hex columns), so the points join to any H3-indexed dataset on a shared column such as h10. ' +
+            'A file with a `sql_source` (points, and any file the server stored) is read through it: rows with H3 cell ' +
+            'columns h10…h0 (UBIGINT, like the catalog\'s hex columns), which join to any H3-indexed dataset on a shared ' +
+            'column such as h10. Read any other boundary in the query tool with ST_Read(url) and use it as an area-of-interest mask. ' +
             'Call this when the user refers to "the uploaded file", "my boundary", "my points", "my observations", ' +
             '"the shape I added", "this area", or asks a question about uploaded data. Returns success:false if nothing is uploaded.',
         inputSchema: { type: 'object', properties: {} },
-        execute: () => {
+        execute: async () => {
+            await uploadManager.whenStored?.(waitMs);
             const uploads = uploadManager.getUploads();
+            const unstored = uploadManager.getUnstored?.() ?? [];
+            if (!uploads.length && unstored.length) {
+                return JSON.stringify({ success: false, not_queryable: unstored.map(unstoredFile), hint: unstoredHint(unstored) });
+            }
             if (!uploads.length) {
                 return JSON.stringify({ success: false, error: 'No uploaded dataset. Ask the user to upload a GeoJSON of polygons or points first.' });
             }
@@ -75,6 +103,9 @@ export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS) {
                     "To map counts, aggregate by a cell column, e.g. SELECT h8, count(*) AS n FROM <sql_source> GROUP BY h8.",
                 );
             }
+            if (unstored.length) hints.push(unstoredHint(unstored));
+            // the server drops the geometry of a polygon file it stores as cells
+            const columns = (u) => (u.stored && u.kind !== 'point' ? u.columns.filter(c => c.name !== 'geometry') : u.columns);
             return JSON.stringify({
                 success: true,
                 datasets: uploads.map(u => ({
@@ -84,10 +115,11 @@ export function createUploadedDatasetTool(uploadManager, POINT_CELL_COLUMNS) {
                     geometry_type: u.geometryType,
                     feature_count: u.featureCount,
                     property_keys: u.propertyKeys,
-                    ...(u.columns ? { columns: u.columns } : u.attributes ? { attributes: u.attributes } : {}),
+                    ...(u.columns ? { columns: columns(u) } : u.attributes ? { attributes: u.attributes } : {}),
                     ...(u.stored ? { stored: true } : {}),
                     ...(u.sqlSource ? { sql_source: u.sqlSource, cell_columns: POINT_CELL_COLUMNS } : {}),
                 })),
+                ...(unstored.length ? { not_queryable: unstored.map(unstoredFile) } : {}),
                 hint: hints.join(' '),
             });
         },

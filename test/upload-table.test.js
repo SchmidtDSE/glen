@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { uploadsUrl, createUploadTable, columnList, UploadUnsupported, STORED_PATH } from '../app/upload-table.js';
+import { uploadsUrl, createUploadTable, columnList, UploadUnsupported, STORED_PATH, uploadLimitMs } from '../app/upload-table.js';
 
 const PATH = 's3://glen-tiles/uploads/public/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.parquet';
 const ok = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
@@ -64,6 +64,22 @@ describe('a file stored on the query server', () => {
         await expect(upload('{}')).rejects.toThrow(/larger than the server takes/);
         await expect(upload('{}')).rejects.toThrow(/HTTP 415: not GeoJSON or parquet/);
         await expect(upload('{}')).resolves.toMatchObject({ path: PATH });
+    });
+
+    it('gives up on a server that never answers, after one more try (SchmidtDSE/glen#734)', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const hang = (url, { signal }) => new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason)));
+        const silent = vi.fn(hang);
+        await expect(createUploadTable({ url: 'https://host/uploads', fetchImpl: silent, limitMs: 5 })('{}')).rejects.toThrow('the server did not answer in time');
+        expect(silent).toHaveBeenCalledTimes(2);
+        // a second try that is answered stores the file: another pod, say
+        for (const first of [hang, async () => status(504), async () => { throw new TypeError('Failed to fetch'); }]) {
+            const fetchImpl = vi.fn().mockImplementationOnce(first).mockResolvedValueOnce(ok({ path: PATH, rows: 1, columns: [] }));
+            await expect(createUploadTable({ url: 'https://host/uploads', fetchImpl, limitMs: 5 })('{}')).resolves.toMatchObject({ path: PATH });
+        }
+        warn.mockRestore();
+        expect(uploadLimitMs('{}')).toBe(70_000);
+        expect(uploadLimitMs('x'.repeat(20_000_000))).toBe(260_000);
     });
 
     it('refuses a path it could not put in SQL safely', async () => {

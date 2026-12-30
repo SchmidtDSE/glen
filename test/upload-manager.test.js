@@ -436,5 +436,35 @@ describe('UploadManager.handleFile', () => {
         expect(errors[0]).toMatch(/"parcels" is on the map, but the chat cannot read it: upload failed \(HTTP 403\)/);
         expect(uploaded).toHaveLength(0);
         expect(m.getUploads()).toHaveLength(0);
+        // the agent hears of it, and why (SchmidtDSE/glen#734)
+        expect(m.getUnstored()).toMatchObject([{ displayName: 'parcels', featureCount: 1, status: 'failed', error: 'HTTP 403' }]);
+        await m.whenStored(10_000);   // nothing to wait for
+        // the same file given again and stored
+        store.put = async () => ({ url: 'https://s3/x' });
+        vi.stubGlobal('window', target);
+        await m.handleFile(file({ type: 'FeatureCollection', features: [poly(SQUARE, { owner: 'BLM' })] }, 'parcels.geojson'));
+        vi.unstubAllGlobals();
+        expect(m.getUnstored()).toEqual([]);
+        expect(m.getUploads()).toHaveLength(1);
+    });
+
+    it('lists a file while it is being stored, and waits for it up to a limit (SchmidtDSE/glen#734)', async () => {
+        const target = new EventTarget();
+        vi.stubGlobal('window', target);
+        let answer;
+        const store = { verb: 'Uploading', put: () => new Promise((r) => { answer = r; }) };
+        const m = new UploadManager({ map: {}, addUploadedLayer: () => ({ success: true, layer_id: 'up-1' }) }, {}, { store });
+        const shown = new Promise(r => target.addEventListener('geojson-read', r, { once: true }));
+        const handled = m.handleFile(file({ type: 'FeatureCollection', features: [poly(SQUARE)] }, 'plots.geojson'));
+        await shown;
+        await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+        await m.whenStored(5);
+        expect(m.getUnstored()).toMatchObject([{ displayName: 'plots', status: 'storing' }]);
+        const waited = m.whenStored(10_000).then(() => m.getUploads().length);
+        answer({ url: 'https://s3/plots' });
+        expect(await waited).toBe(1);
+        expect((await handled).success).toBe(true);
+        expect(m.getUnstored()).toEqual([]);
+        vi.unstubAllGlobals();
     });
 });
