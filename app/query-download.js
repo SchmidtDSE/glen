@@ -1,5 +1,5 @@
 /**
- * query-download.js — Download the rows behind a `query` result as CSV or
+ * query-download.js — Download every row of a query as CSV or
  * GeoJSON (SchmidtDSE/glen#464), used by core/plugins/downloads.js.
  *
  * The model sees at most 50 rows of a query. A download re-runs the same SQL
@@ -170,6 +170,15 @@ export function toGeoJson(rows, geometry) {
 }
 
 /**
+ * What a query gives, without running it in full: its columns, and whether one
+ * is a geometry. Throws the engine's error when the SQL does not run.
+ */
+export async function describeQuery(fetchRows, sql) {
+    const columns = await fetchRows(`DESCRIBE SELECT * ${from(sql, '__d')}`);
+    return { columns, geometry: columns.find(c => GEOMETRY.test(c.column_type))?.column_name ?? null };
+}
+
+/**
  * Run a query again for a download and build the file.
  *
  * @param {(sql: string) => Promise<Object[]>} fetchRows - from rowFetcher
@@ -184,9 +193,8 @@ export function toGeoJson(rows, geometry) {
  */
 export async function buildDownload(fetchRows, sql, kind, { limit = DOWNLOAD_ROW_LIMIT, maxBytes = null } = {}) {
     try {
-        const columns = await fetchRows(`DESCRIBE SELECT * ${from(sql, '__d')}`);
+        const { columns, geometry } = await describeQuery(fetchRows, sql);
         if (!columns.length) return { ok: false, error: 'The query has no columns.' };
-        const geometry = columns.find(c => GEOMETRY.test(c.column_type))?.column_name;
         if (kind === 'geojson' && !geometry) {
             return { ok: false, error: 'This result has no geometry column, so it cannot be GeoJSON. The CSV has every column.' };
         }
@@ -201,11 +209,4 @@ export async function buildDownload(fetchRows, sql, kind, { limit = DOWNLOAD_ROW
     } catch (err) {
         return { ok: false, error: err?.message || String(err) };
     }
-}
-
-/** Whether a tool result is a `query` that returned rows, worth a download. */
-export function isDownloadable(result) {
-    if (!result || result.name !== 'query' || result.success === false || !result.sqlQuery) return false;
-    const text = textOf(result.result ?? '').trim();
-    return !!text && !/^(No results found|SQL Error|Error\b|Query timed out)/i.test(text);
 }

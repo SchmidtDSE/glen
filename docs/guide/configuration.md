@@ -36,7 +36,7 @@ glen core reads the layer settings of the v3 full app (`app/main.js`) by the sam
 | `subject`, `sections`, `tokens`, `references`, `report`, `table` | A report on one subject the reader chooses, and every subject ranked. See [Report and table](#report-and-table). |
 | `geocoder` | Place-name search. See [Geocoding](#geocoding-optional). |
 | `chat` | `false` for an app with no chat: the map, its layers and plugins, with no agent and no LLM code loaded. Default: `true`. See [Apps with no chat](#apps-with-no-chat). |
-| `downloads` | `false` for an app whose data must not be taken away as files: no CSV and GeoJSON buttons, and the server's `export_results` tool is not offered. Default: `true`. See [Query result downloads](#query-result-downloads). |
+| `downloads` | `false` for an app whose data must not be taken away as files: neither `offer_download` nor the server's `export_results` tool is offered. Default: `true`. See [Query result downloads](#query-result-downloads). |
 | `export` | The saved session report. Off by default, on for an app with a report. See [Chat export](#chat-export). |
 | `max_queries_in_flight` | Most of the page's own queries (report sections, a plugin's `ctx.query`) sent to the SQL server at once; the rest wait their turn. The agent's queries are not counted. From 1 to 16. Default: `3`. Raise it for a report of many slow queries, bearing in mind that a shared server runs 16 at once for every app. |
 | `s3_sources` | Extra https → `s3://` rules for the catalog tools. See [Dataset metadata tools](#dataset-metadata-tools). |
@@ -1745,7 +1745,7 @@ The [`geocode` tool](#geocoding-optional) is on by default, but `get_user_locati
 
 ### Query result downloads
 
-`plugins/downloads.js` puts CSV and GeoJSON buttons under each `query` result in the chat, so a visitor can take away every row behind an answer, not only the 50 the model saw. A button runs the same SQL again through the app's `query` tool, with the call's S3 endpoint, and the file is written in the browser; the rows never go through the model. It works with a server (geo-query) and with SQL in the browser (geo-query-wasm), and needs an MCP plugin that registers `query`.
+`plugins/downloads.js` lets a visitor ask the chat for data as a file. The agent then calls `offer_download` with the SQL for it, and CSV and GeoJSON buttons appear once, under its answer, with a title saying what the file holds. Nothing is offered for the queries the agent runs along the way ([#741](https://github.com/SchmidtDSE/glen/issues/741)). A button runs the SQL through the app's `query` tool and the file is written in the browser, with every row, not only the 50 the model saw; the rows never go through the model. It works with a server (geo-query) and with SQL in the browser (geo-query-wasm), and needs an MCP plugin that registers `query`.
 
 ```json
 { "url": "https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/core/plugins/downloads.js",
@@ -1758,13 +1758,13 @@ The [`geocode` tool](#geocoding-optional) is on by default, but `get_user_locati
 
 **Large results.** A result of more than `max_rows` rows or about 5 MB is saved by the query server where it has an export tool (geo-query's `export_results`, [SchmidtDSE/geo-query#388](https://github.com/SchmidtDSE/geo-query/issues/388)), and the note beside the buttons gives its link. The file holds every row. Anyone with the link can open it, and it expires after the server's limit (30 days). Where there is no such tool, or it refuses, as it does for apps with private data, the file is built in the browser at any size.
 
-**Data that may not be downloaded.** A STAC collection with `"glen:download": false` at its top level, beside `license`, says that its provider does not allow downloads of its records. A result that lists its rows then has no buttons, and the agent can say why; a summary of it, such as counts or areas by country, keeps them. The agent's export tool (`export_results`) is held to the same terms, in public and private apps alike. The rows may still be shown in the chat. glen reads the flag from the collections the app loads, and nowhere else. A query counts as rows when it has no `GROUP BY` and no aggregate function.
+**Data that may not be downloaded.** A STAC collection with `"glen:download": false` at its top level, beside `license`, says that its provider does not allow downloads of its records. The agent is then refused a download that lists its rows, and tells the user why; a summary of it, such as counts or areas by country, may be downloaded. The agent's export tool (`export_results`) is held to the same terms, in public and private apps alike. The rows may still be shown in the chat. glen reads the flag from the collections the app loads, and nowhere else. A query counts as rows when it has no `GROUP BY` and no aggregate function.
 
-**Private apps.** Set `"downloads": "private"` at the top level of `layers-input.json` in an app behind a sign-in whose readers may save any of its data. The buttons then appear on every result, flagged datasets included, as the query server allows for a private app's own exports. Never set it in an app that anyone can open.
+**Private apps.** Set `"downloads": "private"` at the top level of `layers-input.json` in an app behind a sign-in whose readers may save any of its data. Any result may then be downloaded, flagged datasets included, as the query server allows for a private app's own exports. Never set it in an app that anyone can open.
 
-**Turning downloads off.** `"downloads": false` at the top level of `layers-input.json` leaves out both the buttons and the export tool, for the reader and the agent, and tells the agent that the app offers no files. It respects a data provider's terms; it is not access control, as the agent can still show rows in the chat. The [chat export](#chat-export) has its own setting.
+**Turning downloads off.** `"downloads": false` at the top level of `layers-input.json` leaves out both `offer_download` and the export tool, and tells the agent that the app offers no files. It respects a data provider's terms; it is not access control, as the agent can still show rows in the chat. The [chat export](#chat-export) has its own setting.
 
-The CSV has every column, with geometry as WKT and lists or structs as JSON. GeoJSON takes the result's first GEOMETRY column as each feature's geometry and the other columns as its properties; a result with no GEOMETRY column has no GeoJSON, and the button says so. 64-bit integers such as H3 cell ids are written in full.
+The CSV has every column, with geometry as WKT and lists or structs as JSON. GeoJSON takes the result's first GEOMETRY column as each feature's geometry and the other columns as its properties; a result with no GEOMETRY column has no GeoJSON button. 64-bit integers such as H3 cell ids are written in full.
 
 ### Species distribution models
 

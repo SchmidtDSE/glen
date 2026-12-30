@@ -3,7 +3,7 @@
  * records (SchmidtDSE/geo-query#388).
  *
  * A STAC collection says so with `"glen:download": false`. The page then
- * offers no download of a query's result when it is the dataset's own rows; a
+ * refuses a download of a query's result when it is the dataset's own rows; a
  * summary of it, such as counts or areas by country, may still be downloaded.
  * This respects a provider's terms. It is not access control: the rows are in
  * the chat for whoever can ask for them. An app behind a sign-in may set it
