@@ -1822,7 +1822,7 @@ If the model service does not answer, the chat has no model and says so, unless 
 | `user_provided` | `true` to enable browser-side API key entry. |
 | `default_endpoint` | Pre-filled endpoint URL shown in the settings panel. [OpenRouter](https://openrouter.ai) gives access to many models via one key. |
 
-The app names no models in this mode either (SchmidtDSE/glen#547). The settings panel has a model field (SchmidtDSE/glen#443): the visitor's own key pays, so they can name any model their endpoint serves, and it is saved in `localStorage` next to the key. The field suggests the ids the endpoint's `/models` lists that can call tools (OpenRouter's catalog is public). Left empty, the chat uses the endpoint's default from glen-harness (`deepseek/deepseek-v4.1-flash-1017` on OpenRouter); for an endpoint glen-harness has no default for, the settings panel opens and asks for a model. An `llm.models` list in an older config is ignored.
+The app names no models in this mode either (SchmidtDSE/glen#547). The settings panel has a model field (SchmidtDSE/glen#443): the visitor's own key pays, so they can name any model their endpoint serves, and it is saved in `localStorage` next to the key. The field suggests the ids the endpoint's `/models` lists that can call tools (OpenRouter's catalog is public). Left empty, the chat uses the endpoint's default from glen-harness (`deepseek/deepseek-v4.1-flash-1214` on OpenRouter); for an endpoint glen-harness has no default for, the settings panel opens and asks for a model. An `llm.models` list in an older config is ignored.
 
 ### Sampling parameters (optional)
 
