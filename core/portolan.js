@@ -20,7 +20,7 @@
  * Asset keys carry no meaning; everything is found by role and media type.
  */
 
-import { resolveRasterBand, publishedRender } from '../app/cog-tiles.js';
+import { resolveRasterBand, stacClasses, publishedRender } from '../app/cog-tiles.js';
 import { resolveHref, normalizeGeometryType } from '../app/published-styles.js';
 
 export {
@@ -192,10 +192,10 @@ export function rasterBand(asset, render = null, opts = null) {
     }, render);
     const nodata = shared.nodata ?? asset?.nodata ?? null;
     const dropNodata = (list) => (Array.isArray(list) && nodata != null ? list.filter(c => c.value == null || String(c.value) !== String(nodata)) : list);
-    const classes = dropNodata(shared.rgb ? null : (shared.legendClasses || asset?.['classification:classes'] || null));
+    const classes = dropNodata(shared.rgb ? null : (shared.legendClasses));
     // The data's own classes, which a config's legend_classes never trims:
     // what describe_layer reports as the band's classes (SchmidtDSE/glen#673).
-    const dataClasses = dropNodata(shared.rgb ? null : (band['classification:classes'] || asset?.['classification:classes'] || null));
+    const dataClasses = dropNodata(shared.rgb ? null : stacClasses(asset, band));
     return {
         bidx: shared.bidx,
         // a colour image's red, green and blue bands (SchmidtDSE/glen#635)
