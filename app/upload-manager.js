@@ -1,4 +1,5 @@
 import { ensurePanelActions } from './panel-actions.js';
+import { putFile } from './upload-table.js';
 import { READER_DEFAULTS, readUploadFile, allPropertyKeys } from './upload-reader.js';
 
 // The reader's checks, kept importable from here for the plugin and its tests.
@@ -152,8 +153,7 @@ export function s3UploadStore(cfg, fetchImpl = (...a) => fetch(...a)) {
         verb: 'Uploading',
         async put({ text, hash }) {
             const url = buildObjectUrl(cfg.bucketUrl, cfg.prefix, hash);
-            const res = await fetchImpl(url, {
-                method: 'PUT',
+            const res = await putFile(fetchImpl, url, {
                 headers: { 'Content-Type': 'application/geo+json' },
                 body: text, // plain PUT — anonymous endpoint corrupts SDK-chunked bodies
             });
@@ -267,6 +267,8 @@ export class UploadManager {
         this.store = store || s3UploadStore(this.cfg);
         /** @type {Array<{url,layerId,displayName,kind,geometryType,propertyKeys,featureCount,sqlSource?,columns?}>} */
         this.uploads = [];
+        /** Files on the map that the SQL cannot read: being stored, or refused. By content hash. */
+        this._unstored = new Map();
         this._input = null;
         this._storeNext = true;
     }
@@ -392,10 +394,21 @@ export class UploadManager {
         }
 
         this._setStatus(`${this.store.verb} "${file.name}"…`);
+        // The agent hears of the file from now on, not only once it is stored
+        // (SchmidtDSE/glen#734).
+        const entry = {
+            displayName, kind: v.kind, featureCount: v.features.length,
+            attributes: r.attributes, layerId: added.layer_id, status: 'storing',
+        };
+        this._unstored.set(hash, entry);
         let stored;
         try {
-            stored = await this.store.put({ text, hash });
+            const put = this.store.put({ text, hash });
+            entry.done = put.then(() => {}, () => {});
+            stored = await put;
+            this._unstored.delete(hash);
         } catch (err) {
+            Object.assign(entry, { status: 'failed', error: err.message });
             return this._fail(`"${displayName}" is on the map, but the chat cannot read it: upload failed (${err.message}).`);
         }
         const { url } = stored;
@@ -446,6 +459,18 @@ export class UploadManager {
 
     /** All uploaded datasets, most recent last. */
     getUploads() { return this.uploads.slice(); }
+
+    /** Files on the map that the SQL cannot read (yet): `status` is "storing" or "failed". */
+    getUnstored() { return [...this._unstored.values()]; }
+
+    /** Resolves when no file is being stored, or after `ms`. */
+    async whenStored(ms) {
+        const waits = this.getUnstored().filter(u => u.status === 'storing').map(u => u.done);
+        if (!waits.length) return;
+        let timer;
+        await Promise.race([Promise.all(waits), new Promise((r) => { timer = setTimeout(r, ms); })]);
+        clearTimeout(timer);
+    }
 
     /** Most recently uploaded dataset, or null. */
     getLatest() { return this.uploads.length ? this.uploads[this.uploads.length - 1] : null; }

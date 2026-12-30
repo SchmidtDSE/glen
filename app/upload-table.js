@@ -61,6 +61,33 @@ export function columnList(columns) {
     return [];
 }
 
+/**
+ * How long one try at sending a file may take: a minute, and 10 s more per
+ * MB for a slow connection. Without a limit, a server that takes the file and
+ * never answers leaves it storing for good (SchmidtDSE/glen#734).
+ */
+export const uploadLimitMs = (text) => 60_000 + Math.ceil(text.length / 1e6) * 10_000;
+
+/**
+ * PUT a file, trying once more when no answer comes in time, the connection
+ * fails, or a proxy says that its server did not answer. Stores name a file
+ * by its content, so sending it twice stores it once.
+ */
+export async function putFile(fetchImpl, url, { headers, body }, limitMs = uploadLimitMs(body)) {
+    const put = () => fetchImpl(url, { method: 'PUT', headers, body, signal: AbortSignal.timeout(limitMs) });
+    try {
+        const res = await put();
+        if (![502, 503, 504].includes(res.status)) return res;
+    } catch (err) {
+        console.warn('[upload] Trying again:', err?.message || err);
+    }
+    try {
+        return await put();
+    } catch (err) {
+        throw err?.name === 'TimeoutError' ? new Error('the server did not answer in time') : err;
+    }
+}
+
 /** How many files the store remembers, so the same file is not sent twice. */
 const REMEMBERED = 4;
 
@@ -75,17 +102,17 @@ const REMEMBERED = 4;
  * @param {string} opts.url - the server's uploads route
  * @param {() => Object} [opts.headers] - the MCP connection's headers now, with its token
  * @param {typeof fetch} [opts.fetchImpl]
+ * @param {number} [opts.limitMs] - the time for one try, by default uploadLimitMs
  * @returns {(text: string) => Promise<{path: string, rows: number, columns: {name: string, type: ?string}[]}>}
  */
-export function createUploadTable({ url, headers = () => ({}), fetchImpl = (...a) => fetch(...a) }) {
+export function createUploadTable({ url, headers = () => ({}), fetchImpl = (...a) => fetch(...a), limitMs }) {
     const done = new Map();   // text → its upload, most recent last
     let unsupported = null;
     const send = async (text) => {
-        const res = await fetchImpl(url, {
-            method: 'PUT',
+        const res = await putFile(fetchImpl, url, {
             headers: { ...(headers() || {}), 'Content-Type': 'application/geo+json' },
             body: text,
-        });
+        }, limitMs);
         if (res.status === 404 || res.status === 405 || res.status === 501) {
             unsupported = new UploadUnsupported(`${url} does not store uploads (HTTP ${res.status})`);
             throw unsupported;

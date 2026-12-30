@@ -1685,7 +1685,7 @@ A query server with a private tile bucket and upload keys (geo-query v0.15 on pr
 
 Two things use it:
 
-- **The chat's uploads.** `get_uploaded_dataset` gives the agent the path and a SQL source with every resolution from `h10` to `h0`, and the file stays off the public bucket.
+- **The chat's uploads.** `get_uploaded_dataset` gives the agent the path and a SQL source with every resolution from `h10` to `h0`, and the file stays off the public bucket. A try that gets no answer within about a minute (more for a large file) is sent once more; until the file is stored, or if it cannot be, the agent is told that it is on the map but cannot be queried.
 - **The report's uploaded area.** The sections read the area's cells from the stored file, and the filters and breakdowns by the file's columns run there too. Without the store, each query carries the area's cells: 3.8 MB of SQL for 23,188 Sierra fire and treatment polygons.
 
 A drawn area is not stored, as its polygon is short SQL. A server without the route answers 404 or 405, and glen then fills the area in each query and refuses the chat's file, unless the app's options name a bucket. An app behind its own proxy needs a route for `/api/uploads` beside `/api/mcp`, adding the same token, with `client_max_body_size` raised to the server's cap. Apps that share a token share its prefix, though a file there can only be found by its hash, so an app whose uploads must stay private needs its own token ([Private uploads](./private-deployment#uploads)). `"storage": "server"` makes sure that no bucket is ever used, on earlier releases too.
