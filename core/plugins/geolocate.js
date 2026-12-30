@@ -18,6 +18,11 @@ export function geolocateSettings(value) {
     return { button: !!o.button, agent_tool: !!o.agent_tool };
 }
 
+/** What the agent hears of the button, with fly_to, in an app without the tool (SchmidtDSE/glen#716). */
+export const LOCATE_NOTE = 'To see their own location ("where am I?", "zoom to me"), the user can click the "Find my location" button '
+    + 'at the top left of the map, which centres the map on them. It does not tell you where they are: '
+    + 'for a question about their area, ask them to name the place.';
+
 export default {
     name: 'geolocate',
     setup(ctx, options = {}) {
@@ -32,6 +37,8 @@ export default {
                 trackUserLocation: true,
                 showUserLocation: true,
             }), 'top-left');
+            // with get_user_location the agent finds the place itself
+            if (!agent_tool) ctx.addToolNote?.('fly_to', LOCATE_NOTE);
         }
     },
 };

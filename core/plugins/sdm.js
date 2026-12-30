@@ -51,6 +51,24 @@ export function sdmOptions(options = {}) {
     };
 }
 
+/**
+ * What the agent hears of the tab, with fit_sdm (SchmidtDSE/glen#716).
+ * @param {string} label - the tab's name on the page
+ * @param {Object} o - sdmOptions
+ * @param {boolean} uploads - whether the page takes uploads
+ */
+export function sdmTabNote(label, o, uploads) {
+    const from = [
+        o.gbif ? 'GBIF records' : '',
+        o.obis ? 'OBIS records of a marine species' : '',
+        uploads ? 'a file of points they upload' : '',
+    ].filter(Boolean).join(' or ');
+    return `## The ${label} tab\n\nThe user can also fit models without you, in the "${label}" tab of the sidebar${from ? `, from ${from}` : ''}. `
+        + 'It draws the suitability and range on the map and shows the scores. Point them to it when they want to choose the settings themselves'
+        + `${uploads ? ' or to model their own points' : ''}. A model you fit does not appear there, and you are not told of one they fit there: `
+        + 'to discuss it, ask for its species and settings and call this tool with the same ones.';
+}
+
 export default {
     name: 'sdm',
 
@@ -61,6 +79,9 @@ export default {
             console.warn('[sdm plugin] No sidebar to add the SDM tab to.');
             return;
         }
+        // asked each time: the uploads plugin may be listed after this one
+        const tabName = typeof ctx.config?.tabs?.sdm === 'string' && ctx.config.tabs.sdm.trim() ? ctx.config.tabs.sdm.trim() : o.label;
+        ctx.addToolNote?.('fit_sdm', () => sdmTabNote(tabName, o, Boolean(ctx.uploads?.open)));
         const tab = new TabClass(pane, {
             callTool: ctx.callTool,
             query: ctx.query,

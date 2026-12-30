@@ -1739,7 +1739,7 @@ With the controls plugin, the agent makes a live layer by passing `sql`, `agg` a
   "options": { "button": true, "agent_tool": true } }
 ```
 
-Listed without options, the plugin reads the app's `geolocate` setting, so a deploy-time `config.json` can set it; `"geolocate": true` there is the button alone, and with no setting at all the plugin adds the button.
+Listed without options, the plugin reads the app's `geolocate` setting, so a deploy-time `config.json` can set it; `"geolocate": true` there is the button alone, and with no setting at all the plugin adds the button. With the button alone, the agent is told of it and points the user to it.
 
 The [`geocode` tool](#geocoding-optional) is on by default, but `get_user_location` reaches the user's actual location, so it is off unless an app opts in. Both need a secure context (HTTPS) and the browser's permission. The tool returns `{ latitude, longitude, accuracy_m }` only and does not move the map.
 
@@ -1770,7 +1770,7 @@ The CSV has every column, with geometry as WKT and lists or structs as JSON. Geo
 
 `plugins/sdm.js` adds an SDM tab before Chat ([#585](https://github.com/SchmidtDSE/glen/issues/585)). A reader chooses a species from GBIF (or, with `obis`, a marine species from OBIS), or uses an uploaded GeoJSON file of points, sets the study area, methods, predictors and an optional future climate, and fits a model on the [hexsdm](https://schmidtdse.github.io/hexsdm/) server. The suitability and range are drawn on the map, with the cross-validation, where the range lies, and code in Python and R that sends the same request. A GBIF or OBIS request is kept in the page's link (`?sdm=`), so the link reopens the model; the server returns its stored run for the same request.
 
-The tab calls the server's tools through the [MCP plugin](#mcp-servers), so list the SDM server among its `servers` (the agent can then fit models too), and the record preview and comparisons run as SQL on the app's SQL server:
+The tab calls the server's tools through the [MCP plugin](#mcp-servers), so list the SDM server among its `servers` (the agent can then fit models too, and tells the user of the tab), and the record preview and comparisons run as SQL on the app's SQL server:
 
 ```json
 { "url": "https://cdn.jsdelivr.net/gh/SchmidtDSE/glen@<ref>/core/plugins/mcp.js",
