@@ -5,10 +5,11 @@ version: 2
 build:
   os: "ubuntu-lts-latest"
   tools:
-    nodejs: "latest"
+    nodejs: "26"
   jobs:
     install:
-      - "corepack enable"
+      # The pnpm release that package.json's packageManager pins.
+      - npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
       - "pnpm install --frozen-lockfile"
     build:
       html:
