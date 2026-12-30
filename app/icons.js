@@ -42,6 +42,23 @@ export function micIcon(size = 15) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${MIC_PATHS}</svg>`;
 }
 
+/** Broom, solid, for New chat. */
+export function broomIcon(size = 14) {
+    return solid(size, BROOM_PATHS);
+}
+
+/** Gear, solid, for the API settings. */
+export function gearIcon(size = 14) {
+    return solid(size, GEAR_PATHS);
+}
+
+/** Lightning bolt, for auto-approve: the stylesheet fills it when on and outlines it when off. */
+export function boltIcon(size = 14) {
+    return solid(size, BOLT_PATHS);
+}
+
+const solid = (size, paths) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor" aria-hidden="true" focusable="false">${paths}</svg>`;
+
 /** Square, for the voice-input button while it is recording. */
 export function stopIcon(size = 15) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${STOP_PATHS}</svg>`;
@@ -58,5 +75,11 @@ const DATABASE_PATHS = `<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a
 const MAIL_PATHS = `<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>`;
 
 const MIC_PATHS = `<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>`;
+
+const BROOM_PATHS = `<g transform="rotate(45 12 12)"><rect x="10.7" y="-1.5" width="2.6" height="12" rx="1.3"/><rect x="7.5" y="11.2" width="9" height="2.6" rx="1"/><path d="M7.6 15h8.8l2.1 8h-3.4l-.6-4-.5 4h-4l-.5-4-.6 4H5.5z"/></g>`;
+
+const GEAR_PATHS = `<circle cx="12" cy="12" r="5.6" fill="none" stroke="currentColor" stroke-width="4"/><path fill="none" stroke="currentColor" stroke-width="4" d="M18.0 12.0L22.4 12.0M16.2 16.2L19.4 19.4M12.0 18.0L12.0 22.4M7.8 16.2L4.6 19.4M6.0 12.0L1.6 12.0M7.8 7.8L4.6 4.6M12.0 6.0L12.0 1.6M16.2 7.8L19.4 4.6"/>`;
+
+const BOLT_PATHS = `<path stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M13.5 2 4 13.8h6.8L10 22l10-12.200h-7.200z"/>`;
 
 const STOP_PATHS = `<rect x="5" y="5" width="14" height="14" rx="2"/>`;

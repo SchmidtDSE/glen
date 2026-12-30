@@ -49,7 +49,7 @@ body.theme-light {
     --chrome-accent: rgba(120, 170, 255, 0.8);
     --chrome-accent-wash: rgba(120, 170, 255, 0.12);
     --chrome-carbon: #2e7d32;
-    --chrome-auto: #78350f;
+    --chrome-auto: #b45309;
     --chrome-shadow: rgba(0, 0, 0, 0.18);
     --control-bg: #2f6fd0;
     /* Direction a control moves when hovered or selected: toward black on
@@ -102,7 +102,7 @@ body.theme-dark {
     --chrome-accent: rgba(120, 170, 255, 0.9);
     --chrome-accent-wash: rgba(120, 170, 255, 0.18);
     --chrome-carbon: #8bc34a;
-    --chrome-auto: #fbbf24;
+    --chrome-auto: #d9a03f;
     --chrome-shadow: rgba(0, 0, 0, 0.45);
     --control-bg: #4272ad;
     /* Direction a control moves when hovered or selected: toward black on
@@ -112,7 +112,7 @@ body.theme-dark {
     --control-mix-target: white;
     --control-bg-hover: color-mix(in srgb, var(--control-bg) 88%, var(--control-mix-target));
     --control-border: transparent;
-    --control-fg: #eaf1fb;
+    --control-fg: #ffffff;
     --control-active-border: transparent;
     --control-accent: #5b8fd6;
     --control-disabled-bg: #26344d;
@@ -157,7 +157,7 @@ body.theme-dark {
         --chrome-accent: rgba(120, 170, 255, 0.9);
         --chrome-accent-wash: rgba(120, 170, 255, 0.18);
         --chrome-carbon: #8bc34a;
-        --chrome-auto: #fbbf24;
+        --chrome-auto: #d9a03f;
         --chrome-shadow: rgba(0, 0, 0, 0.45);
         --control-bg: #4272ad;
         /* Direction a control moves when hovered or selected: toward black on
@@ -167,7 +167,7 @@ body.theme-dark {
         --control-mix-target: white;
         --control-bg-hover: color-mix(in srgb, var(--control-bg) 88%, var(--control-mix-target));
         --control-border: transparent;
-        --control-fg: #eaf1fb;
+        --control-fg: #ffffff;
         --control-active-border: transparent;
         --control-accent: #5b8fd6;
         --control-disabled-bg: #26344d;

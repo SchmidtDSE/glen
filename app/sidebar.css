@@ -676,9 +676,8 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
 /* The model menu (model-menu.js) stands in front of the harness's hidden
    #model-selector. A native select's menu, opened at the bottom of the
    window, could be cut short with no way to scroll to the rest; this list
-   opens upward and scrolls. The button takes the sidebar's own text colours,
-   not the control fill, so its text keeps 7:1 whatever colour an app gives
-   its controls (SchmidtDSE/glen-template#13). */
+   opens upward and scrolls. The button takes the shared control fill,
+   like Send and the tabs. */
 .model-menu {
     position: relative;
 }
@@ -701,10 +700,10 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
     font: inherit;
     font-size: 12px;
     padding: 3px 8px;
-    border: 1px solid var(--chrome-fg-muted);
+    border: none;
     border-radius: 4px;
-    background: var(--chrome-bg-raised);
-    color: var(--chrome-fg);
+    background: var(--control-bg);
+    color: var(--control-fg);
     cursor: pointer;
     white-space: nowrap;
     overflow: hidden;
@@ -720,7 +719,7 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
 }
 
 .model-menu-button:hover {
-    border-color: var(--chrome-fg);
+    background: var(--control-bg-hover);
 }
 
 .model-menu-button:focus-visible,
@@ -794,29 +793,37 @@ body.sidebar-mode .settings-hint {
     color: var(--chrome-fg-muted);
 }
 
-body.sidebar-mode #settings-btn {
-    color: var(--chrome-fg-muted);
-}
-
-body.sidebar-mode #settings-btn:hover {
-    color: var(--chrome-fg);
-}
-
-/* The harness draws the auto-approve bolt in a mid orange when on and at a
-   fifth of black when off, both too faint here (SchmidtDSE/glen-template#13).
-   On also has a ground of its own, so the state is not told by colour alone. */
-body.sidebar-mode #auto-approve-btn {
+/* The footer's icon buttons (footer-controls.js): quiet, and all in one
+   grey but the bolt, which is filled in amber when on and an outline when
+   off (SchmidtDSE/glen-template#13). The harness's own colours were fainter. */
+body.sidebar-mode #chat-footer-right .footer-icon {
+    display: inline-flex;
+    padding: 4px;
+    border: none;
+    border-radius: 4px;
     color: var(--chrome-fg-muted);
     opacity: 1;
 }
 
-body.sidebar-mode #auto-approve-btn:hover {
+body.sidebar-mode #chat-footer-right .footer-icon[hidden] {
+    display: none;
+}
+
+body.sidebar-mode #chat-footer-right .footer-icon:hover:not(:disabled) {
     color: var(--chrome-fg);
+    background: var(--chrome-hover);
+}
+
+body.sidebar-mode #chat-footer-right .footer-icon:disabled {
+    opacity: 0.45;
 }
 
 body.sidebar-mode #auto-approve-btn.active {
     color: var(--chrome-auto);
-    background: var(--chrome-hover);
+}
+
+body.sidebar-mode #auto-approve-btn:not(.active) svg {
+    fill: none;
 }
 
 body.sidebar-mode #api-settings-panel input {

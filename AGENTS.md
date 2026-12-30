@@ -76,7 +76,8 @@ glen as a service rather than a toolkit: a builder writes an app config (data, l
 - `boot-progress.js` — What a visitor sees while glen core starts (SchmidtDSE/glen#512): an overlay naming each step until the map is drawn, then a thin bar along the bottom until the agent is ready, with the chat input held until then. `core/main.js` reports the steps.
 - `h3-grid.js` — The "Hex grid" button and the H3 grid it draws, with h3-js loaded on first use
 - `geocoder.js` / `map-geocoder.js` — The geocoder behind the `geocode` tool, and the optional search box (`geocoder.search_box`), loaded only when an app shows it
-- `icons.js` — The few inline SVGs shared by the header nav and the chat footer links.
+- `icons.js` — The few inline SVGs shared by the header nav, the chat footer's links and its icon buttons.
+- `footer-controls.js` — The chat footer's buttons as one set: solid icons for the harness's New chat, settings and auto-approve buttons, and a fixed order with the reasoning and model menus side by side.
 - `theme.js` — Selects the chrome colour scheme (light/dark/auto) as a body class and applies per-app colour overrides inline; the tokens themselves live in `style.css`.
 - `dataset-citations.js` — How a dataset is cited, from its STAC record. Used by the data page and the local catalog tools.
 - `data-page.js` — The data sources page (#433): every dataset the app loads with its citation, a `<dialog>` opened on the `#data` fragment and linked by default from the header nav and chat footer.

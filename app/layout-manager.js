@@ -28,6 +28,7 @@ import { initMobileSheet } from './mobile-sheet.js';
 import { sidebarTabs } from './sidebar-tabs.js';
 import { micIcon } from './icons.js';
 import { attachModelMenu } from './model-menu.js';
+import { arrangeFooterControls } from './footer-controls.js';
 
 // State exposed to main.js so it can wire map.resize() into the drag loop.
 export const sidebarHooks = {
@@ -115,6 +116,7 @@ function buildSidebarLayout(appConfig, title, { chat, linksAbsorbed }) {
         // The harness fills the <select>; the page draws its menu (model-menu.js).
         attachModelMenu(modelSelector);
         attachReasoningMenu(footerRight, modelSelector);
+        arrangeFooterControls(footerRight);
 
         // Until the agent is ready the Chat tab says so, and is busy.
         messages.setAttribute('aria-busy', 'true');
