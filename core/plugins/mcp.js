@@ -77,7 +77,6 @@ import { createStyleByQueryTool } from '../../app/query-style-tool.js';
 import { PICK_LAYER_NUDGE } from '../../app/map-control-tools.js';
 import { runQuery } from '../run-query.js';
 import { createUploadTable, uploadsUrl } from '../../app/upload-table.js';
-import { createExportCheck, exportCheckUrl } from '../../app/download-terms.js';
 import { harnessUrl } from '../harness.js';
 import { scopeOf, offersTokens, fillSqlArgs, takesSql } from '../../app/scope.js';
 
@@ -345,9 +344,6 @@ export default {
         if (storeUrl) {
             ctx.uploadTable = createUploadTable({ url: storeUrl, headers: () => primary.client?.headers || servers[0].headers });
         }
-        // Whether a result may be downloaded, for plugins/downloads.js (SchmidtDSE/geo-query#388).
-        const checkUrl = servers[0].worker ? null : exportCheckUrl(servers[0].url);
-        if (checkUrl) ctx.checkExport = createExportCheck({ url: checkUrl, headers: () => primary.client?.headers || servers[0].headers });
         const required = await Promise.all(servers.map(async (server, rank) => {
             const filters = { rank, include: server.include, exclude: server.exclude };
             const client = clients[rank];

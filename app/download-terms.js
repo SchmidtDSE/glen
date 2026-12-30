@@ -9,11 +9,9 @@
  * the chat for whoever can ask for them. An app behind a sign-in may set it
  * aside with `"downloads": "private"` (plugins/downloads.js).
  *
- * Two readings of a query decide, and either can say no:
- *   - `readsRows` here, for every collection the app loads. It is crude: SQL
- *     with no GROUP BY and no aggregate function anywhere gives rows.
- *   - geo-query's `POST /exports/check`, which parses the SQL, for the public
- *     collections that server knows.
+ * The STAC of the collections the app loads is the one record of this, and
+ * `readsRows` tells rows from a summary. It is crude: SQL with no GROUP BY and
+ * no aggregate function anywhere gives rows.
  */
 
 import { DEFAULT_S3_SOURCES, rewriteHref, routeHint } from './stac-details.js';
@@ -90,36 +88,4 @@ export function datasetRead(sql, datasets, s3Sources = null) {
     const sources = [...(s3Sources || []), ...DEFAULT_S3_SOURCES];
     const strings = splitSql(sql).strings.flatMap(s => [rewriteHref(s, sources), routeHint(s)?.path]).filter(Boolean);
     return datasets.find(d => d.paths.some(p => strings.some(s => names(s, p)))) || null;
-}
-
-/** The check's route beside an MCP endpoint: `https://host/api/mcp` → `https://host/api/exports/check`. */
-export function exportCheckUrl(mcpUrl) {
-    try {
-        const u = new URL(mcpUrl);
-        const m = /^(.*\/)mcp\/?$/.exec(u.pathname);
-        return m ? `${u.origin}${m[1]}exports/check` : null;
-    } catch { return null; }
-}
-
-/**
- * Ask geo-query whether a query's result may be downloaded. True unless the
- * server says no: one without the route, or an app whose proxy does not pass
- * it, leaves the page's own reading to decide.
- * @param {Object} opts
- * @param {string} opts.url
- * @param {() => Object} [opts.headers] - the MCP connection's headers now, with its token
- * @param {typeof fetch} [opts.fetchImpl]
- * @returns {(sql: string) => Promise<boolean>}
- */
-export function createExportCheck({ url, headers = () => ({}), fetchImpl = (...a) => fetch(...a) }) {
-    return async (sql) => {
-        try {
-            const res = await fetchImpl(url, {
-                method: 'POST',
-                headers: { ...(headers() || {}), 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sql }),
-            });
-            return !res.ok || (await res.json())?.allowed !== false;
-        } catch { return true; }
-    };
 }
