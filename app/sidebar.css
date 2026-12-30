@@ -798,6 +798,7 @@ body.sidebar-mode .settings-hint {
    off (SchmidtDSE/glen-template#13). The harness's own colours were fainter. */
 body.sidebar-mode #chat-footer-right .footer-icon {
     display: inline-flex;
+    align-items: center;
     padding: 4px;
     border: none;
     border-radius: 4px;
@@ -824,6 +825,10 @@ body.sidebar-mode #auto-approve-btn.active {
 
 body.sidebar-mode #auto-approve-btn:not(.active) svg {
     fill: none;
+}
+
+body.sidebar-mode #auto-approve-btn:not(.active) path {
+    stroke-width: 1.7;
 }
 
 body.sidebar-mode #api-settings-panel input {

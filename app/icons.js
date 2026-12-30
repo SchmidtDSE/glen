@@ -53,7 +53,7 @@ export function gearIcon(size = 14) {
 }
 
 /** Lightning bolt, for auto-approve: the stylesheet fills it when on and outlines it when off. */
-export function boltIcon(size = 14) {
+export function boltIcon(size = 16) {
     return solid(size, BOLT_PATHS);
 }
 
@@ -80,6 +80,6 @@ const BROOM_PATHS = `<g transform="rotate(45 12 12)"><rect x="10.7" y="-1.5" wid
 
 const GEAR_PATHS = `<circle cx="12" cy="12" r="5.6" fill="none" stroke="currentColor" stroke-width="4"/><path fill="none" stroke="currentColor" stroke-width="4" d="M18.0 12.0L22.4 12.0M16.2 16.2L19.4 19.4M12.0 18.0L12.0 22.4M7.8 16.2L4.6 19.4M6.0 12.0L1.6 12.0M7.8 7.8L4.6 4.6M12.0 6.0L12.0 1.6M16.2 7.8L19.4 4.6"/>`;
 
-const BOLT_PATHS = `<path stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M13.5 2 4 13.8h6.8L10 22l10-12.200h-7.200z"/>`;
+const BOLT_PATHS = `<path stroke="currentColor" stroke-width="0.6" stroke-linejoin="round" d="M9 1.5h7.5L13 8.5h5L8.5 22.5l2.3-9.7H6z"/>`;
 
 const STOP_PATHS = `<rect x="5" y="5" width="14" height="14" rx="2"/>`;
