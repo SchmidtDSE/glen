@@ -3,6 +3,8 @@ import { createToolNotes } from '../core/tool-notes.js';
 import { downloadsNote, exportToolNote } from '../core/plugins/downloads.js';
 import downloads from '../core/plugins/downloads.js';
 import controls from '../core/plugins/controls.js';
+import geolocate, { LOCATE_NOTE } from '../core/plugins/geolocate.js';
+import sdm, { sdmOptions, sdmTabNote } from '../core/plugins/sdm.js';
 
 /** The parts of glen-harness's ToolRegistry the notes use. */
 function registry(...names) {
@@ -85,5 +87,40 @@ describe('notes on tools (SchmidtDSE/glen#716)', () => {
         reg.registerLocal({ name: 'render_chart', description: 'Draw.' });
         expect(said(reg, 'create_control')).toMatch(/render_chart .*re-runs/);
         expect(said(reg, 'remove_widget')).toMatch(/chart_id/);
+    });
+
+    it('the locate-me button is told with fly_to, unless the agent can read the location itself', () => {
+        const maplibregl = { GeolocateControl: class {} };
+        const setup = (options) => {
+            const reg = registry('fly_to');
+            geolocate.setup({ map: { map: { addControl() {} } }, tools: reg, addToolNote: createToolNotes(reg) }, { ...options, maplibregl });
+            return said(reg, 'fly_to');
+        };
+        expect(setup({ button: true })).toBe(`fly_to.\n\n${LOCATE_NOTE}`);
+        expect(setup({ button: true, agent_tool: true })).toBe('fly_to.');
+        expect(setup({ button: false })).toBe('fly_to.');
+    });
+
+    it('the SDM tab is told with fit_sdm, by its name on the page, once the server is there', async () => {
+        const reg = registry();
+        class Tab { async loadOptions() {} exportPart() { return { ready: () => true, sections: async () => [] }; } }
+        const ctx = { config: { tabs: { sdm: 'Species models' } }, tools: reg, addToolNote: createToolNotes(reg), addTab: () => ({}) };
+        const gbif = { index: 's3://i', hex: 's3://h' };
+        await sdm.setup(ctx, { gbif }, { win: { addEventListener() {}, location: { search: '' } }, TabClass: Tab });
+        expect(reg.getToolsForLLM()).toEqual([]);   // an optional server, not connected yet
+        reg.registerLocal({ name: 'fit_sdm', description: 'fit.' });
+        expect(said(reg, 'fit_sdm')).toContain('"Species models" tab of the sidebar, from GBIF records.');
+        expect(said(reg, 'fit_sdm')).not.toMatch(/upload/);
+        ctx.uploads = { open() {} };                // the uploads plugin listed after it
+        expect(said(reg, 'fit_sdm')).toMatch(/from GBIF records or a file of points they upload.*model their own points/);
+        expect(sdmTabNote('SDM', sdmOptions({ obis: { hex: 's3://o' } }), false)).toContain('from OBIS records of a marine species.');
+    });
+
+    it('no SDM tab, no note', async () => {
+        const reg = registry('fit_sdm');
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await sdm.setup({ tools: reg, addToolNote: createToolNotes(reg), addTab: () => null }, {}, { win: {} });
+        warn.mockRestore();
+        expect(said(reg, 'fit_sdm')).toBe('fit_sdm.');
     });
 });
