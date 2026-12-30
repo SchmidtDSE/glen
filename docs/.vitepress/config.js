@@ -1,7 +1,12 @@
+// Read the Docs builds the pull request previews and serves each under its own
+// path, such as /en/727/. The site itself is on GitHub Pages, under /glen/.
+const previewUrl = process.env.READTHEDOCS_CANONICAL_URL
+const base = previewUrl ? new URL(previewUrl).pathname : '/glen/'
+
 export default {
   title: 'GLEN',
   description: 'Map + AI Data Analyst — interactive MapLibre maps with LLM-powered data analysis.',
-  base: '/glen/',
+  base,
 
   themeConfig: {
     nav: [
