@@ -16,8 +16,19 @@
     letter-spacing: 0.2px;
 }
 
-/* What a download under a query result did (core/plugins/downloads.js). The
-   buttons are styled by the harness (.tool-result-actions). */
+/* A file offered under an answer (core/plugins/downloads.js): what it holds,
+   and what its download did. The buttons are styled by the harness
+   (.tool-result-actions), whose label ("offer_download 2") the title replaces. */
+.tool-result-actions .download-title {
+    align-self: center;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.answer-actions-label:has(+ .download-title) {
+    display: none;
+}
+
 .tool-result-actions .download-note {
     align-self: center;
     font-size: 11px;

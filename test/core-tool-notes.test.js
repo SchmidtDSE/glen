@@ -51,7 +51,7 @@ describe('notes on tools (SchmidtDSE/glen#716)', () => {
         expect(names()).toEqual(['query', 'register_hex_tiles', 'get_hex_tile_status', 'add_hex_tile_layer']);
     });
 
-    it('the downloads plugin tells the agent of its buttons, with the app\'s limit', async () => {
+    it('the downloads plugin points the agent to offer_download, with the app\'s limit', async () => {
         const reg = registry('query');
         const hooks = [];
         const ctx = { tools: reg, addToolNote: createToolNotes(reg), onReady: (fn) => hooks.push(fn) };
@@ -63,7 +63,8 @@ describe('notes on tools (SchmidtDSE/glen#716)', () => {
             hooks[0]({ ui: { addResultAction: vi.fn() } });
         } finally { vi.unstubAllGlobals(); }
         expect(said(reg, 'query')).toBe(`query.\n\n${downloadsNote(5000)}`);
-        expect(downloadsNote(5000)).toMatch(/CSV and GeoJSON buttons.*5,000/);
+        expect(downloadsNote(5000)).toMatch(/call offer_download/);
+        expect(said(reg, 'offer_download')).toMatch(/only when the user asks.*up to 5,000/);
         expect(downloadsNote(5000)).not.toMatch(/export_results/);
         // query writes no files for an app with private data, so COPY is never the way out
         expect(downloadsNote(5000)).toMatch(/more than 5,000 rows, offer a filtered/);

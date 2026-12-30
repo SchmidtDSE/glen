@@ -46,52 +46,42 @@ describe('whether a query reads a restricted dataset', () => {
     ])('%s', (sql, yes) => expect(!!datasetRead(sql, flagged)).toBe(yes));
 });
 
-describe('the download buttons', () => {
+describe('offer_download', () => {
     const start = async (config) => {
-        let ready, action;
-        const notes = {};
+        let ready;
+        const execute = vi.fn(async () => ({ success: true, result: '| rows |\n|---|\n| [{"column_name":"a","column_type":"INTEGER"}] |' }));
+        const tools = { tools: new Map([['query', { inputSchema: { properties: {} } }]]), execute, registerLocal: (t) => tools.tools.set(t.name, t) };
         const ctx = {
-            tools: { tools: new Map([['query', { inputSchema: { properties: {} } }]]), execute: vi.fn() },
-            catalog: { getAll: () => [{ _rawStac: KBA, url: 'https://c/collection.json' }] },
-            config, onReady: (fn) => { ready = fn; }, addToolNote: (n, t) => { notes[n] = t; },
+            tools, catalog: { getAll: () => [{ _rawStac: KBA, url: 'https://c/collection.json' }] },
+            config, onReady: (fn) => { ready = fn; },
         };
         await plugin.setup(ctx, {});
-        ready({ ui: { addResultAction: (fn) => { action = fn; } } });
-        const make = (sql) => {
-            const els = action({ name: 'query', success: true, sqlQuery: sql, result: '| a |\n|---|\n| 1 |', args: { sql_query: sql } });
-            if (!els) return null;
-            const bar = document.createElement('div');
-            bar.className = 'tool-result-actions';
-            bar.append(...els);
-            document.body.appendChild(bar);
-            return bar;
-        };
-        return { make, note: notes.query(() => false) };
+        ready({ ui: { addResultAction: vi.fn() } });
+        const tool = tools.tools.get('offer_download');
+        return { offer: (sql) => tool.execute({ sql, title: 'x' }), description: tool.description, execute };
     };
-    const summary = `SELECT iso, count(*) FROM ${HEX} GROUP BY iso`;
 
-    it('are not offered on its rows', async () => {
-        const { make, note } = await start();
-        expect(make(`SELECT * FROM ${HEX}`)).toBeNull();
-        expect(make("SELECT * FROM read_parquet('s3://public-x/a.parquet')").children).toHaveLength(3);
-        expect(note).toMatch(/The terms of Key Biodiversity Areas do not allow downloading its records/);
+    it('is refused for its rows, before any query runs', async () => {
+        const { offer, description, execute } = await start();
+        expect(await offer(`SELECT * FROM ${HEX}`)).toMatch(/^Error: Not exported: .*Key Biodiversity Areas, whose terms do not allow downloads/);
+        expect(execute).not.toHaveBeenCalled();
+        expect(await offer("SELECT * FROM read_parquet('s3://public-x/a.parquet')")).toMatch(/^Download buttons for CSV/);
+        expect(description).toMatch(/The terms of Key Biodiversity Areas do not allow downloading its records/);
     });
 
-    it('appear on every result of a private app, with nothing said of terms', async () => {
-        const { make, note } = await start({ downloads: 'private' });
-        expect(make(`SELECT * FROM ${HEX}`).querySelector('button').style.display).toBe('');
-        expect(note).not.toMatch(/terms/);
+    it('is allowed for every result of a private app, with nothing said of terms', async () => {
+        const { offer, description } = await start({ downloads: 'private' });
+        expect(await offer(`SELECT * FROM ${HEX}`)).toMatch(/^Download buttons/);
+        expect(description).not.toMatch(/terms/);
     });
 
-    it('stay restricted for any other value of the setting', async () => {
+    it('stays restricted for any other value of the setting', async () => {
         for (const downloads of [true, 'Private', 'all', undefined]) {
-            const { make } = await start({ downloads });
-            expect(make(`SELECT * FROM ${HEX}`)).toBeNull();
+            expect(await (await start({ downloads })).offer(`SELECT * FROM ${HEX}`)).toMatch(/^Error/);
         }
     });
 
-    it('appear on a summary', async () => {
-        const { make } = await start();
-        expect(make(summary).querySelector('button').style.display).toBe('');
+    it('is allowed for a summary', async () => {
+        expect(await (await start()).offer(`SELECT iso, count(*) FROM ${HEX} GROUP BY iso`)).toMatch(/^Download buttons/);
     });
 });

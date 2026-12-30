@@ -1,6 +1,6 @@
 /**
  * restricted-data.js — The app's collections whose terms do not allow
- * downloading their records, for the download buttons (plugins/downloads.js)
+ * downloading their records, for offer_download (plugins/downloads.js)
  * and the agent's export tool (plugins/mcp.js) alike. The collections' STAC
  * is what says so (`"glen:download": false`, app/download-terms.js).
  */

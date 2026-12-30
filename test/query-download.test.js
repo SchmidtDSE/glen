@@ -143,7 +143,8 @@ describe('packed rows', () => {
 
 describe('a result too large for the page, saved by the server (SchmidtDSE/geo-query#388)', () => {
     const client = {};
-    const result = { name: 'query', success: true, sqlQuery: 'SELECT * FROM t', result: '| a |', args: { sql_query: 'SELECT * FROM t' } };
+    const result = { name: 'offer_download', success: true, args: { sql: 'SELECT * FROM t', title: 'Sites' } };
+    const offers = new Map([['SELECT * FROM t', { sql: 'SELECT * FROM t', geometry: true }]]);
     const setup = (exported) => {
         const calls = [];
         const execute = vi.fn(async (name, args) => {
@@ -156,7 +157,7 @@ describe('a result too large for the page, saved by the server (SchmidtDSE/geo-q
         const query = { mcpClient: client, inputSchema: { properties: { sql_query: {}, format: { enum: ['json'] } } } };
         const tools = { tools: new Map([['query', query], ['export_results', { mcpClient: client }]]), execute };
         const save = vi.fn();
-        return { calls, save, tools, els: downloadButtons(result, { tools, lib, doc: document, save }) };
+        return { calls, save, tools, els: downloadButtons(result, { tools, offers, lib, doc: document, save }).slice(1) };
     };
 
     it('gives the server\'s link in place of a file', async () => {
@@ -165,7 +166,7 @@ describe('a result too large for the page, saved by the server (SchmidtDSE/geo-q
         await vi.waitFor(() => expect(els[2].querySelector('a')).toBeTruthy());
         expect(els[2].querySelector('a').href).toBe('https://b/exports/x-0f.csv');
         expect(els[2].textContent).toBe('Download the CSV file (45,811 rows). Anyone with this link can open it; it expires in 30 days.');
-        expect(calls.at(-1)).toEqual(['export_results', { sql: 'SELECT * FROM t', format: 'csv', title: 'query results' }]);
+        expect(calls.at(-1)).toEqual(['export_results', { sql: 'SELECT * FROM t', format: 'csv', title: 'Sites' }]);
         expect(save).not.toHaveBeenCalled();
         expect(els[0].disabled).toBe(false);
     });
@@ -197,71 +198,104 @@ describe('a result too large for the page, saved by the server (SchmidtDSE/geo-q
     });
 });
 
-describe('isDownloadable', () => {
-    it('takes a query result with rows and nothing else', () => {
-        const ok = { name: 'query', success: true, sqlQuery: 'SELECT 1', result: '| a |\n|--|\n| 1 |' };
-        expect(isDownloadable(ok)).toBe(true);
-        expect(isDownloadable({ ...ok, name: 'get_schema' })).toBe(false);
-        expect(isDownloadable({ ...ok, success: false })).toBe(false);
-        expect(isDownloadable({ ...ok, sqlQuery: null })).toBe(false);
-        expect(isDownloadable({ ...ok, result: 'No results found.' })).toBe(false);
-        expect(isDownloadable({ ...ok, result: 'SQL Error: Parser Error' })).toBe(false);
-    });
-});
-
 describe('downloads plugin', () => {
     const queryTool = { inputSchema: { properties: { sql_query: {}, s3_endpoint: {}, format: { enum: ['markdown', 'json'] } } } };
-    const toolsWith = (execute) => ({ tools: new Map([['query', queryTool]]), execute });
-    const result = { name: 'query', success: true, sqlQuery: 'SELECT * FROM t', result: '| a |', args: { sql_query: 'SELECT * FROM t', s3_endpoint: 'minio.example' } };
+    const COLS = { plain: '[{"column_name":"a","column_type":"INTEGER"}]', geo: '[{"column_name":"a","column_type":"INTEGER"},{"column_name":"g","column_type":"GEOMETRY"}]' };
+    const engine = (cols = COLS.plain) => vi.fn(async (name, args) => ({
+        success: true,
+        result: args.sql_query.startsWith('DESCRIBE') ? cols : '[{"packed":{"n":2,"bytes":6,"rows":[[1],[2]]}}]',
+    }));
+    const start = async (execute = engine(), extra = {}) => {
+        let ready, action;
+        const tools = { tools: new Map([['query', queryTool]]), execute, registerLocal: (t) => tools.tools.set(t.name, t) };
+        const ctx = { tools, onReady: (fn) => { ready = fn; }, ...extra };
+        await plugin.setup(ctx, { max_rows: 10 });
+        const ui = { currentTurn: null, addResultAction: (fn) => { action = fn; } };
+        ready({ ui });
+        const offer = async (args) => ({ name: 'offer_download', success: true, source: 'local', args, result: await tools.tools.get('offer_download').execute(args) });
+        return { ui, ctx, tools, offer, action: (r) => action(r), ready };
+    };
+    const args = { sql: 'SELECT * FROM t', title: 'Parks in Napa', s3_endpoint: 'minio.example' };
 
-    it('adds CSV and GeoJSON buttons that re-run the query and save the file', async () => {
-        const execute = vi.fn(async (name, args) => ({
-            success: true,
-            result: args.sql_query.startsWith('DESCRIBE') ? '[{"column_name":"a","column_type":"INTEGER"}]' : '[{"packed":{"n":2,"bytes":6,"rows":[[1],[2]]}}]',
-        }));
+    it('shows nothing for a query, while the agent works or after (SchmidtDSE/glen#741)', async () => {
+        const { ui, action } = await start();
+        const query = { name: 'query', success: true, sqlQuery: 'SELECT 1', result: '| a |\n|--|\n| 1 |', args: { sql_query: 'SELECT 1' } };
+        ui.currentTurn = {};
+        expect(action(query)).toBeNull();
+        ui.currentTurn = null;
+        expect(action(query)).toBeNull();
+    });
+
+    it('shows an offer under the answer only, never in the steps', async () => {
+        const { ui, action, offer } = await start();
+        const r = await offer(args);
+        expect(r.result).toBe('Download buttons for CSV will appear under your answer. Columns: a. There is no GEOMETRY column, so no GeoJSON.');
+        ui.currentTurn = {};
+        expect(action(r)).toBeNull();
+        ui.currentTurn = null;
+        expect(action(r).map(e => e.textContent)).toEqual(['Parks in Napa', 'CSV', '']);
+    });
+
+    it('has a GeoJSON button when the result has a geometry', async () => {
+        const { action, offer } = await start(engine(COLS.geo));
+        const r = await offer(args);
+        expect(r.result).toMatch(/^Download buttons for CSV and GeoJSON will appear/);
+        expect(action(r).map(e => e.textContent)).toEqual(['Parks in Napa', 'CSV', 'GeoJSON', '']);
+    });
+
+    it('runs the query and saves the file, with the call\'s endpoint', async () => {
+        const execute = engine();
+        const { tools, offer } = await start(execute);
+        const r = await offer(args);
         const save = vi.fn();
-        const els = downloadButtons(result, { tools: toolsWith(execute), lib, doc: document, save, now: () => new Date(2026, 10, 24, 9, 5) });
-        expect(els.map(e => e.textContent)).toEqual(['CSV', 'GeoJSON', '']);
-        els[0].click();
+        const els = downloadButtons(r, { tools, offers: new Map([[args.sql, { sql: args.sql, geometry: false }]]), lib, doc: document, save, now: () => new Date(2026, 10, 24, 9, 5) });
+        els[1].click();
         await vi.waitFor(() => expect(save).toHaveBeenCalled());
         expect(save).toHaveBeenCalledWith('a\r\n1\r\n2\r\n', 'query-2026-11-24-0905.csv', 'text/csv');
-        expect(execute.mock.calls[1][1]).toMatchObject({ format: 'json', s3_endpoint: 'minio.example' });
+        for (const [, sent] of execute.mock.calls) expect(sent).toMatchObject({ format: 'json', s3_endpoint: 'minio.example' });
         expect(els[2].textContent).toBe('2 rows.');
-        expect(els[0].disabled).toBe(false);
+        expect(els[1].disabled).toBe(false);
     });
 
-    it('shows why a download failed', async () => {
-        const execute = vi.fn(async () => ({ success: true, result: '[{"column_name":"a","column_type":"INTEGER"}]' }));
-        const save = vi.fn();
-        const els = downloadButtons(result, { tools: toolsWith(execute), lib, doc: document, save });
+    it('tells the agent of SQL that does not run, and offers nothing', async () => {
+        const { action, offer, tools } = await start(vi.fn(async () => ({ success: true, result: 'SQL Error: no such column b' })));
+        const r = await offer(args);
+        expect(r.result).toMatch(/^Error: SQL Error: no such column b/);
+        expect(action(r)).toBeNull();
+        expect(await tools.tools.get('offer_download').execute({ title: 'x' })).toMatch(/^Error: give the SELECT/);
+        tools.tools.delete('query');
+        expect((await offer(args)).result).toMatch(/^Error: the query tool is not available/);
+    });
+
+    it('fills in the page\'s tokens when it is offered, so a later change does not alter the file', async () => {
+        const execute = engine();
+        let year = 2020;
+        const scope = { fill: (sql) => sql.replace('{{YEAR}}', year), whyUnbound: () => 'no' };
+        const { offer, action } = await start(execute, { scope });
+        const r = await offer({ sql: 'SELECT {{YEAR}} AS a', title: 'Year' });
+        year = 2025;
+        URL.createObjectURL = vi.fn(() => 'blob:x');
+        URL.revokeObjectURL = vi.fn();
+        HTMLAnchorElement.prototype.click = vi.fn();
+        const els = action(r);
         els[1].click();
-        await vi.waitFor(() => expect(els[2].textContent).toMatch(/no geometry column/));
-        expect(save).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(els[2].textContent).toBe('2 rows.'));
+        expect(execute).toHaveBeenCalledTimes(3);
+        for (const [, sent] of execute.mock.calls) expect(sent.sql_query).toContain('SELECT 2020 AS a');
     });
 
-    it('adds nothing to other results, or with no query tool', () => {
-        const deps = { tools: toolsWith(vi.fn()), lib, doc: document, save: vi.fn() };
-        expect(downloadButtons({ ...result, name: 'fly_to' }, deps)).toBeNull();
-        expect(downloadButtons(result, { ...deps, tools: { tools: new Map(), execute: vi.fn() } })).toBeNull();
-    });
-
-    it('registers a result action once the chat exists, and warns on an older harness', async () => {
-        let ready;
-        const ctx = { tools: toolsWith(vi.fn()), onReady: (fn) => { ready = fn; } };
-        await plugin.setup(ctx, { max_rows: 10 });
-        const addResultAction = vi.fn();
-        ready({ ui: { addResultAction } });
-        expect(addResultAction).toHaveBeenCalledTimes(1);
-        expect(addResultAction.mock.calls[0][0]({ name: 'fly_to' })).toBeNull();
-
+    it('registers no tool on a harness without result actions, and warns', async () => {
+        const { tools, ready } = await start();
+        tools.tools.delete('offer_download');
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         ready({ ui: {} });
         expect(warn).toHaveBeenCalledWith(expect.stringMatching(/v0\.6\.0/));
+        expect(tools.tools.has('offer_download')).toBe(false);
         warn.mockRestore();
     });
 
     it('adds nothing, and tells the agent nothing, in an app with "downloads": false', async () => {
-        const ctx = { config: { downloads: false }, tools: toolsWith(vi.fn()), onReady: vi.fn(), addToolNote: vi.fn() };
+        const ctx = { config: { downloads: false }, tools: { tools: new Map() }, onReady: vi.fn(), addToolNote: vi.fn() };
         await plugin.setup(ctx, {});
         expect(ctx.onReady).not.toHaveBeenCalled();
         expect(ctx.addToolNote).not.toHaveBeenCalled();

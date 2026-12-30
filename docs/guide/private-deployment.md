@@ -380,8 +380,8 @@ To check it, upload a small file and ask about it. The browser's network panel s
 
 | Value | What it does |
 |---|---|
-| `"private"` | Every result has download buttons, with the [downloads plugin](./configuration), including data whose record says `"glen:download": false`. Only for an app behind a sign-in. |
-| not set | The same, except that rows of data marked `"glen:download": false` have no buttons. |
+| `"private"` | Any result may be downloaded, with the [downloads plugin](./configuration), including data whose record says `"glen:download": false`. Only for an app behind a sign-in. |
+| not set | The same, except that rows of data marked `"glen:download": false` may not be downloaded. |
 | `false` | No buttons and no export tool, and the agent says that the app offers no files. |
 
 The buttons make the file in the reader's browser. A large result is instead saved by a query server that offers the app its export tool. For an app with private data, that file goes to the private store, and its link opens only through the app's own proxy ([SchmidtDSE/geo-query#388](https://github.com/SchmidtDSE/geo-query/issues/388)).

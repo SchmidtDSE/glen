@@ -299,7 +299,7 @@ export default {
         // A server's own catalog tools would replace the local ones and reach
         // beyond this app's collections.
         // `"downloads": false` leaves out geo-query's export tool, as
-        // plugins/downloads.js leaves out its buttons (SchmidtDSE/geo-query#388).
+        // plugins/downloads.js leaves out offer_download (SchmidtDSE/geo-query#388).
         if (ctx.config?.downloads === false) ctx.addToolNote?.('query', NO_FILES_NOTE);
         const leftOut = [...MCP_CATALOG_TOOLS, ...(ctx.config?.downloads === false ? ['export_results'] : [])];
         const computeOnly = (tools) => tools.filter((t) => !leftOut.includes(t.name));
@@ -311,7 +311,7 @@ export default {
             ? tools.map((t) => (takesSql(t) ? { ...t, description: `${t.description || ''}\n\n${SQL_TOKENS_NOTE}` } : t))
             : tools);
         // The server's export tool follows the same download terms as the
-        // buttons, read from the app's own collections: no server need know them.
+        // download buttons, read from the app's own collections: no server need know them.
         const guard = exportGuard(ctx);
         const fillSql = tokens || guard ? (name, args) => {
             const filled = tokens ? fillSqlArgs(scopeOf(ctx), args) : args;
