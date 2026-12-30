@@ -6,7 +6,8 @@
  * offers no download of a query's result when it is the dataset's own rows; a
  * summary of it, such as counts or areas by country, may still be downloaded.
  * This respects a provider's terms. It is not access control: the rows are in
- * the chat for whoever can ask for them.
+ * the chat for whoever can ask for them. An app behind a sign-in may set it
+ * aside with `"downloads": "private"` (plugins/downloads.js).
  *
  * Two readings of a query decide, and either can say no:
  *   - `readsRows` here, for every collection the app loads. It is crude: SQL
