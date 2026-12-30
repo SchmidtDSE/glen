@@ -70,13 +70,13 @@
  * so and opens the settings.
  */
 
+import { exportGuard } from '../restricted-data.js';
 import { createCatalogTools, MCP_CATALOG_TOOLS } from '../../app/catalog-tools.js';
 import { createFilterByQueryTool } from '../../app/query-filter-tool.js';
 import { createStyleByQueryTool } from '../../app/query-style-tool.js';
 import { PICK_LAYER_NUDGE } from '../../app/map-control-tools.js';
 import { runQuery } from '../run-query.js';
 import { createUploadTable, uploadsUrl } from '../../app/upload-table.js';
-import { createExportCheck, exportCheckUrl } from '../../app/download-terms.js';
 import { harnessUrl } from '../harness.js';
 import { scopeOf, offersTokens, fillSqlArgs, takesSql } from '../../app/scope.js';
 
@@ -310,7 +310,14 @@ export default {
         const withTokens = (tools) => (tokens
             ? tools.map((t) => (takesSql(t) ? { ...t, description: `${t.description || ''}\n\n${SQL_TOKENS_NOTE}` } : t))
             : tools);
-        const fillSql = tokens ? (name, args) => fillSqlArgs(scopeOf(ctx), args) : null;
+        // The server's export tool follows the same download terms as the
+        // buttons, read from the app's own collections: no server need know them.
+        const guard = exportGuard(ctx);
+        const fillSql = tokens || guard ? (name, args) => {
+            const filled = tokens ? fillSqlArgs(scopeOf(ctx), args) : args;
+            if (name === 'export_results') guard?.(filled);
+            return filled;
+        } : null;
         const register = (client, tools, filters) => ctx.tools.registerRemote(withTokens(computeOnly(tools)), client, fillSql, filters);
         // Required servers connect side by side, optional ones in the
         // background; each one's prompt keeps its rank in the system prompt.
@@ -337,9 +344,6 @@ export default {
         if (storeUrl) {
             ctx.uploadTable = createUploadTable({ url: storeUrl, headers: () => primary.client?.headers || servers[0].headers });
         }
-        // Whether a result may be downloaded, for plugins/downloads.js (SchmidtDSE/geo-query#388).
-        const checkUrl = servers[0].worker ? null : exportCheckUrl(servers[0].url);
-        if (checkUrl) ctx.checkExport = createExportCheck({ url: checkUrl, headers: () => primary.client?.headers || servers[0].headers });
         const required = await Promise.all(servers.map(async (server, rank) => {
             const filters = { rank, include: server.include, exclude: server.exclude };
             const client = clients[rank];

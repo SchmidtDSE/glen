@@ -20,8 +20,8 @@
  */
 
 import { runQuery } from '../run-query.js';
-import { withAbsoluteHrefs } from '../portolan.js';
-import { datasetRead, readsRows, restrictedDatasets } from '../../app/download-terms.js';
+import { restrictedIn } from '../restricted-data.js';
+import { datasetRead, readsRows } from '../../app/download-terms.js';
 
 /**
  * The buttons for one tool result, or null when it is not a query with rows.
@@ -34,15 +34,13 @@ import { datasetRead, readsRows, restrictedDatasets } from '../../app/download-t
  * @param {(text: string, filename: string, mime: string) => void} deps.save
  * @param {number} [deps.limit]
  * @param {() => Date} [deps.now]
- * @param {(sql: string) => boolean|Promise<boolean>} [deps.mayDownload] - whether
- *   the data's terms allow it. False gives no buttons; while a promise is
- *   pending they are hidden, and they are taken away when it says no.
+ * @param {(sql: string) => boolean} [deps.mayDownload] - whether the data's
+ *   terms allow it; no buttons when not
  * @returns {Element[]|null}
  */
 export function downloadButtons(result, { tools, lib, doc, save, limit, now = () => new Date(), mayDownload = () => true }) {
     if (!lib.isDownloadable(result)) return null;
-    const allowed = mayDownload(result.sqlQuery);
-    if (allowed === false) return null;
+    if (!mayDownload(result.sqlQuery)) return null;
     const queryTool = tools.tools?.get?.('query');
     if (!queryTool) return null;
     const fetchRows = lib.rowFetcher(queryTool, (sql, extra) => runQuery(tools, sql, extra), result.args || {});
@@ -96,18 +94,7 @@ export function downloadButtons(result, { tools, lib, doc, save, limit, now = ()
         });
         return b;
     };
-    const els = [button('csv', 'CSV'), button('geojson', 'GeoJSON'), note];
-    if (typeof allowed?.then === 'function') {
-        for (const el of els) el.style.display = 'none';
-        allowed.then((yes) => {
-            for (const el of els) el.style.display = '';
-            if (yes) return;
-            // the bar the chat put them in goes too, with its label
-            (els[0].closest('.tool-result-actions') || note).remove();
-            for (const el of els) el.remove();
-        });
-    }
-    return els;
+    return [button('csv', 'CSV'), button('geojson', 'GeoJSON'), note];
 }
 
 /**
@@ -208,18 +195,8 @@ const plugin = {
             const doc = typeof document !== 'undefined' ? document : null;
             if (!doc) return;
             const s3Sources = ctx.config?.s3_sources;
-            // A private app's readers may save any of its data, as geo-query lets
-            // them (SchmidtDSE/geo-query#671). The app says so itself: a wrong
-            // guess would offer restricted data in a public app.
-            const restricted = ctx.config?.downloads === 'private' ? [] : restrictedDatasets((ctx.catalog?.getAll?.() || []).map(d => withAbsoluteHrefs(d._rawStac, d.url)), s3Sources);
-            const asked = new Map();   // a result's buttons are made twice, under it and under the answer
-            const mayDownload = (sql) => {
-                if (!datasetRead(sql, restricted, s3Sources)) return true;
-                if (readsRows(sql)) return false;
-                if (!ctx.checkExport) return true;
-                if (!asked.has(sql)) asked.set(sql, ctx.checkExport(sql));
-                return asked.get(sql);
-            };
+            const restricted = restrictedIn(ctx);
+            const mayDownload = (sql) => !readsRows(sql) || !datasetRead(sql, restricted, s3Sources);
             ctx.addToolNote?.('query', (has) => downloadsNote(limit, has('export_results'), restricted.map(d => d.title)));
             ctx.addToolNote?.('export_results', exportToolNote(limit));
             ui.addResultAction((result) => downloadButtons(result, {
