@@ -290,6 +290,29 @@ describe('mcp plugin setup', () => {
         expect(names()).toEqual(['query']);
     });
 
+    it('refuses the agent an export of rows whose STAC says "glen:download": false, unless the app is "private"', async () => {
+        const { ctx, tools } = context();
+        const parcels = { id: 'parcels', title: 'Parcels', 'glen:download': false, assets: { data: { href: 's3://private-x/parcels.parquet' } } };
+        ctx.catalog = { ...ctx.catalog, getAll: () => [{ id: 'parcels', url: 'https://x.org/parcels/collection.json', _rawStac: parcels }] };
+        await plugin.setup(ctx, { url: 'https://a/mcp' });
+        const call = tools.registerRemote.mock.calls[0][2];
+        const rows = { sql: "SELECT * FROM read_parquet('s3://private-x/parcels.parquet') WHERE county = 'Mono'", format: 'csv' };
+        expect(() => call('export_results', rows)).toThrow(/records of Parcels, whose terms do not allow downloads.*may be shown in the chat/);
+        // shown in the chat, summarised, or other data
+        expect(call('query', { sql_query: rows.sql })).toEqual({ sql_query: rows.sql });
+        for (const sql of ["SELECT county, count(*) FROM 's3://private-x/parcels.parquet' GROUP BY county", "SELECT * FROM 's3://public-y/roads.parquet'"]) {
+            expect(call('export_results', { sql })).toEqual({ sql });
+        }
+        // the tokens are filled in first
+        ctx.config = { plugins: ['core/plugins/controls.js'] };
+        ctx.scope = new Scope({ params: new ParamBus([{ id: 'file', token: 'FILE', options: ['parcels'] }]) });
+        await plugin.setup(ctx, { url: 'https://a/mcp' });
+        expect(() => tools.registerRemote.mock.calls.at(-1)[2]('export_results', { sql: "SELECT * FROM 's3://private-x/{{FILE}}.parquet'" })).toThrow(/Parcels/);
+        ctx.config = { downloads: 'private' };
+        await plugin.setup(ctx, { url: 'https://a/mcp' });
+        expect(tools.registerRemote.mock.calls.at(-1)[2]).toBeNull();
+    });
+
     it('re-registers only the reconnecting server, with the same filters', async () => {
         const { ctx, tools } = context();
         await plugin.setup(ctx, { servers: [{ url: 'https://a/mcp', exclude: ['browse_stac_catalog'] }, { url: 'https://b/mcp' }] });

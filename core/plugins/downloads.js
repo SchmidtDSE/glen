@@ -20,8 +20,8 @@
  */
 
 import { runQuery } from '../run-query.js';
-import { withAbsoluteHrefs } from '../portolan.js';
-import { datasetRead, readsRows, restrictedDatasets } from '../../app/download-terms.js';
+import { restrictedIn } from '../restricted-data.js';
+import { datasetRead, readsRows } from '../../app/download-terms.js';
 
 /**
  * The buttons for one tool result, or null when it is not a query with rows.
@@ -208,10 +208,7 @@ const plugin = {
             const doc = typeof document !== 'undefined' ? document : null;
             if (!doc) return;
             const s3Sources = ctx.config?.s3_sources;
-            // A private app's readers may save any of its data, as geo-query lets
-            // them (SchmidtDSE/geo-query#671). The app says so itself: a wrong
-            // guess would offer restricted data in a public app.
-            const restricted = ctx.config?.downloads === 'private' ? [] : restrictedDatasets((ctx.catalog?.getAll?.() || []).map(d => withAbsoluteHrefs(d._rawStac, d.url)), s3Sources);
+            const restricted = restrictedIn(ctx);
             const asked = new Map();   // a result's buttons are made twice, under it and under the answer
             const mayDownload = (sql) => {
                 if (!datasetRead(sql, restricted, s3Sources)) return true;

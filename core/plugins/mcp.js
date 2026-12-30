@@ -70,6 +70,7 @@
  * so and opens the settings.
  */
 
+import { exportGuard } from '../restricted-data.js';
 import { createCatalogTools, MCP_CATALOG_TOOLS } from '../../app/catalog-tools.js';
 import { createFilterByQueryTool } from '../../app/query-filter-tool.js';
 import { createStyleByQueryTool } from '../../app/query-style-tool.js';
@@ -310,7 +311,14 @@ export default {
         const withTokens = (tools) => (tokens
             ? tools.map((t) => (takesSql(t) ? { ...t, description: `${t.description || ''}\n\n${SQL_TOKENS_NOTE}` } : t))
             : tools);
-        const fillSql = tokens ? (name, args) => fillSqlArgs(scopeOf(ctx), args) : null;
+        // The server's export tool follows the same download terms as the
+        // buttons, read from the app's own collections: no server need know them.
+        const guard = exportGuard(ctx);
+        const fillSql = tokens || guard ? (name, args) => {
+            const filled = tokens ? fillSqlArgs(scopeOf(ctx), args) : args;
+            if (name === 'export_results') guard?.(filled);
+            return filled;
+        } : null;
         const register = (client, tools, filters) => ctx.tools.registerRemote(withTokens(computeOnly(tools)), client, fillSql, filters);
         // Required servers connect side by side, optional ones in the
         // background; each one's prompt keeps its rank in the system prompt.
