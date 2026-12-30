@@ -84,6 +84,16 @@ function hexColour(c) {
 }
 
 /**
+ * A band's `classification:classes`: its own, else the asset's, where the
+ * raster extension v2 puts them (SchmidtDSE/glen#728).
+ * @returns {Array|null}
+ */
+export function stacClasses(asset, band) {
+    const list = [band, asset].map(o => o?.['classification:classes']).find(c => Array.isArray(c) && c.length);
+    return list ?? null;
+}
+
+/**
  * Legend classes from a render's categorical colormap, in its order and
  * colours, named from the band's classes where they share a value. A value
  * the render leaves out is not drawn. A class's `title` is its label; in the
@@ -149,7 +159,7 @@ export function resolveRasterBand(asset, config = {}, render = null) {
         : (Array.isArray(bands) && bands.length > 1 ? 1 : null);
     const band = bands?.[(bidx ?? 1) - 1];
     const nodata = config.nodata ?? render?.nodata ?? band?.nodata ?? null;
-    const bandClasses = band?.['classification:classes'] ?? null;
+    const bandClasses = stacClasses(asset, band);
     let legendClasses = normalizeLegendClasses(config.legend_classes)
         ?? renderClasses(render?.classColours, bandClasses) ?? bandClasses;
     if (legendClasses && nodata != null) {

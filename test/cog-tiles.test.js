@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { resolveRasterBand, cogTileUrl, publishedRender, renderClasses, normalizeLegendClasses } from '../app/cog-tiles.js';
+import { rasterBand } from '../core/portolan.js';
 
 // How a COG is drawn: band settings, the TiTiler tile URL and the catalog's
 // raster renders. Shared by both apps; glen core's use of them is covered in
@@ -123,6 +124,21 @@ describe('raster renders from the catalog (#440)', () => {
             { value: 21, name: 'Class 21', 'color-hint': 'DEC5C5' },
         ]);
         expect(renderClasses(null)).toBeNull();
+    });
+
+    it("reads the classes from the asset when the band has none, where the raster extension v2 puts them (SchmidtDSE/glen#728)", () => {
+        const band = landcover.assets['lc-cog']['raster:bands'][0];
+        const { 'classification:classes': classes, ...rest } = band;
+        const render = { classColours: { 11: '#466B9F', 21: '#DEC5C5' } };
+        const names = (asset, r) => rasterBand(asset, r).classes.map(c => c.name);
+        const onAsset = { 'raster:bands': [rest], 'classification:classes': classes };
+        for (const r of [null, render]) expect(names(onAsset, r)).toEqual(names({ 'raster:bands': [band] }, r));
+        expect(names(onAsset, render)).toEqual(['Open Water', 'Developed, Open Space']);
+        expect(resolveRasterBand(onAsset).legendClasses).toHaveLength(3);
+        expect(rasterBand(onAsset, render).dataClasses).toHaveLength(3);
+        // the band's own win, and an empty list is none
+        expect(names({ 'raster:bands': [band], 'classification:classes': [{ value: 11, name: 'Other' }] }, render)[0]).toBe('Open Water');
+        expect(names({ bands: [{ 'classification:classes': [] }], 'classification:classes': classes }, render)[0]).toBe('Open Water');
     });
 
     it("names a category by the class's title before its name (SchmidtDSE/glen#528)", () => {
