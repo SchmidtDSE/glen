@@ -710,6 +710,12 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
     text-overflow: ellipsis;
 }
 
+.model-menu-list .has-icon {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
 .model-menu-button::after {
     content: "";
     flex: none;
@@ -793,16 +799,17 @@ body.sidebar-mode .settings-hint {
     color: var(--chrome-fg-muted);
 }
 
-/* The footer's icon buttons (footer-controls.js): quiet, and all in one
-   grey but the bolt, which is filled in amber when on and an outline when
-   off (SchmidtDSE/glen-template#13). The harness's own colours were fainter. */
+/* The footer's icon buttons (footer-controls.js): all in the button colour.
+   The two toggles, auto-approve and reasoning, are solid when on and an
+   outline when off (SchmidtDSE/glen-template#13). */
 body.sidebar-mode #chat-footer-right .footer-icon {
     display: inline-flex;
     align-items: center;
     padding: 4px;
     border: none;
     border-radius: 4px;
-    color: var(--chrome-fg-muted);
+    background: none;
+    color: var(--control-accent);
     opacity: 1;
 }
 
@@ -811,7 +818,6 @@ body.sidebar-mode #chat-footer-right .footer-icon[hidden] {
 }
 
 body.sidebar-mode #chat-footer-right .footer-icon:hover:not(:disabled) {
-    color: var(--chrome-fg);
     background: var(--chrome-hover);
 }
 
@@ -819,16 +825,19 @@ body.sidebar-mode #chat-footer-right .footer-icon:disabled {
     opacity: 0.45;
 }
 
-body.sidebar-mode #auto-approve-btn.active {
-    color: var(--chrome-auto);
-}
-
-body.sidebar-mode #auto-approve-btn:not(.active) svg {
+body.sidebar-mode #chat-footer-right .footer-icon[id="auto-approve-btn"]:not(.active) svg,
+body.sidebar-mode #chat-footer-right .footer-icon[id="reasoning-btn"]:not(.active) svg {
     fill: none;
+    stroke: currentColor;
 }
 
 body.sidebar-mode #auto-approve-btn:not(.active) path {
     stroke-width: 1.7;
+}
+
+/* The harness marks reasoning steps with an emoji; grey, like the other marks. */
+body.sidebar-mode .agent-turn-row.reasoning .row-icon {
+    filter: grayscale(1);
 }
 
 body.sidebar-mode #api-settings-panel input {

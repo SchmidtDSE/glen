@@ -35,6 +35,7 @@ import { TileServers, titilerUrls } from '../app/tile-servers.js';
 import { createCoreMapTools } from './map-tools.js';
 import { loadPrompts } from './prompt.js';
 import { ensurePanelActions } from '../app/panel-actions.js';
+import { giveExportIcon } from '../app/footer-controls.js';
 import { initialView, loadHighlighter, loadStylesheets, addScripts, addStylesheets, addFavicon, glenStylesheets, PAGE_SCRIPTS, PAGE_STYLESHEETS, mergeRuntimeConfig, withAgentDefaults, resolveModels, runReadyHooks } from './boot.js';
 import { createBootProgress } from '../app/boot-progress.js';
 import { createExportParts, exportPrompt } from './export-parts.js';
@@ -85,6 +86,11 @@ function glenChatUI(ChatUI, ctx) {
         exportRow() {
             const controls = document.getElementById('layer-controls-container');
             return controls ? ensurePanelActions(controls) : null;
+        }
+
+        initExportButton() {
+            super.initExportButton();
+            giveExportIcon(document.getElementById('panel-actions'));
         }
 
         footerLinks(links) {

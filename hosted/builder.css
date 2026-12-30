@@ -2,11 +2,11 @@
     --bg: #f8f9fa;
     --surface: #ffffff;
     --fg: #1a1a2e;
-    --muted: rgba(0, 0, 0, 0.58);
+    --muted: rgba(0, 0, 0, 0.72);
     --line: rgba(0, 0, 0, 0.12);
-    --accent: #2f6fd0;
+    --accent: #434c5e;
     --accent-fg: #ffffff;
-    --accent-wash: rgba(47, 111, 208, 0.1);
+    --accent-wash: rgba(67, 76, 94, 0.1);
     color-scheme: light;
 }
 
@@ -17,9 +17,9 @@
         --fg: #e8eaf0;
         --muted: rgba(255, 255, 255, 0.6);
         --line: rgba(255, 255, 255, 0.14);
-        --accent: #5b93e6;
+        --accent: #88c0d0;
         --accent-fg: #0b1020;
-        --accent-wash: rgba(91, 147, 230, 0.14);
+        --accent-wash: rgba(136, 192, 208, 0.14);
         color-scheme: dark;
     }
 }

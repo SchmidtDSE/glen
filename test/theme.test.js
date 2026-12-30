@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { resolveTheme, applyTheme, DEFAULT_THEME } from '../app/theme.js';
+import { resolveTheme, applyTheme, DEFAULT_THEME, BUTTON_CONTRAST, contrast, primaryTokens } from '../app/theme.js';
 
 beforeEach(() => {
     document.body.className = '';
@@ -35,14 +35,30 @@ describe('resolveTheme', () => {
             const { overrides } = resolveTheme({
                 theme: { mode: 'dark', primary: '#7a5cff', surface: '#1b1533', text: '#f2edff' },
             });
-            expect(overrides['--control-bg']).toBe('#7a5cff');
+            expect(overrides['--primary-dark']).toMatch(/^#/);
             expect(overrides['--chrome-bg']).toBe('#1b1533');
             expect(overrides['--chrome-fg']).toBe('#f2edff');
         });
 
-        it('drives the accent from primary, so one knob recolours the set', () => {
-            const { overrides } = resolveTheme({ theme: { primary: '#7a5cff' } });
-            expect(overrides['--control-accent']).toBe('#7a5cff');
+        it('moves primary only as far as button text at 7:1 needs, for each palette', () => {
+            const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+            // the apps' own colours, a mid violet, a pale yellow and black
+            for (const primary of ['#1f6f5c', '#2c7a38', '#b4441c', '#1b78ab', '#006837', '#2e7d32', '#7a5cff', '#ffd54f', '#000']) {
+                const t = primaryTokens(primary);
+                expect(contrast(rgb(t['--primary-light']), rgb(t['--primary-light-fg']))).toBeGreaterThanOrEqual(BUTTON_CONTRAST);
+                expect(contrast(rgb(t['--primary-dark']), rgb(t['--primary-dark-fg']))).toBeGreaterThanOrEqual(BUTTON_CONTRAST);
+            }
+            // nothing to move: kept as the app gave it
+            expect(primaryTokens('#1a4a2e')['--primary-light']).toBe('#1a4a2e');
+            expect(primaryTokens('#ffd54f')).toMatchObject({ '--primary-light': '#ffd54f', '--primary-light-fg': '#111b2e' });
+            // a colour nothing here can read is used as given
+            expect(primaryTokens('rebeccapurple')['--primary-light']).toBe('rebeccapurple');
+        });
+
+        it('leaves the button tokens to the stylesheet, and an app that sets one its own value', () => {
+            const { overrides } = resolveTheme({ theme: { primary: '#7a5cff', tokens: { '--control-bg': '#123456' } } });
+            expect(overrides['--control-bg']).toBe('#123456');
+            expect(overrides['--control-accent']).toBeUndefined();
             // Hover and selected are derived in CSS via color-mix, so they are
             // deliberately absent here.
             expect(overrides['--control-bg-hover']).toBeUndefined();
@@ -52,7 +68,7 @@ describe('resolveTheme', () => {
             const { overrides } = resolveTheme({
                 theme: { primary: 'rgb(122, 92, 255)', surface: 'hsl(250 40% 15%)', text: 'white' },
             });
-            expect(overrides['--control-bg']).toBe('rgb(122, 92, 255)');
+            expect(overrides['--primary-dark']).toMatch(/^#[0-9a-f]{6}$/);
             expect(overrides['--chrome-bg']).toBe('hsl(250 40% 15%)');
             expect(overrides['--chrome-fg']).toBe('white');
         });
@@ -117,8 +133,7 @@ describe('applyTheme', () => {
         // The palettes are defined on `body.theme-*`; an override on <html>
         // would be inherited and lose to them.
         applyTheme({ theme: { mode: 'dark', primary: '#7a5cff' } }, document);
-        expect(document.body.style.getPropertyValue('--control-bg')).toBe('#7a5cff');
-        expect(document.body.style.getPropertyValue('--control-accent')).toBe('#7a5cff');
+        expect(document.body.style.getPropertyValue('--primary-dark')).toMatch(/^#/);
     });
 
     it('writes nothing inline when no overrides are configured', () => {

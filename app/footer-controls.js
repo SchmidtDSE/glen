@@ -8,13 +8,15 @@
  * the icons, then the two menus side by side (SchmidtDSE/glen-template#13).
  * The nodes themselves move, so the tab order is the order on screen.
  */
-import { boltIcon, broomIcon, gearIcon } from './icons.js';
+import { boltIcon, brainIcon, broomIcon, gearIcon, saveIcon } from './icons.js';
 
 /** The buttons that get an icon in place of the harness's text. */
 const ICONS = {
     'new-chat-btn': broomIcon,
     'settings-btn': gearIcon,
     'auto-approve-btn': boltIcon,
+    'reasoning-btn': brainIcon,
+    'export-btn': saveIcon,
 };
 
 /** Left to right. Anything else in the footer goes first. */
@@ -41,6 +43,15 @@ function putInOrder(footerRight) {
     const wanted = [...now].sort((a, b) => rank(a) - rank(b));
     // Only when something is out of place: the move is itself a change the observer sees.
     if (wanted.some((node, i) => node !== now[i])) footerRight.append(...wanted);
+}
+
+/** The Export button in the layer panel's row: its emoji becomes an icon beside its label. */
+export function giveExportIcon(row) {
+    const btn = row?.querySelector('#export-btn');
+    if (!btn || btn.querySelector('svg')) return;
+    const label = btn.textContent.replace(/^\P{L}+/u, '');
+    btn.innerHTML = saveIcon(13);
+    btn.append(label);
 }
 
 /** Keep the footer's buttons in order and in icons as the harness adds them. */

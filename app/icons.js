@@ -57,6 +57,16 @@ export function boltIcon(size = 16) {
     return solid(size, BOLT_PATHS);
 }
 
+/** Brain, solid, for the reasoning controls. */
+export function brainIcon(size = 14) {
+    return solid(size, BRAIN_PATHS);
+}
+
+/** Floppy disk, solid, for Export. */
+export function saveIcon(size = 14) {
+    return solid(size, SAVE_PATHS);
+}
+
 const solid = (size, paths) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="currentColor" aria-hidden="true" focusable="false">${paths}</svg>`;
 
 /** Square, for the voice-input button while it is recording. */
@@ -81,5 +91,9 @@ const BROOM_PATHS = `<g transform="rotate(45 12 12)"><rect x="10.7" y="-1.5" wid
 const GEAR_PATHS = `<circle cx="12" cy="12" r="5.6" fill="none" stroke="currentColor" stroke-width="4"/><path fill="none" stroke="currentColor" stroke-width="4" d="M18.0 12.0L22.4 12.0M16.2 16.2L19.4 19.4M12.0 18.0L12.0 22.4M7.8 16.2L4.6 19.4M6.0 12.0L1.6 12.0M7.8 7.8L4.6 4.6M12.0 6.0L12.0 1.6M16.2 7.8L19.4 4.6"/>`;
 
 const BOLT_PATHS = `<path stroke="currentColor" stroke-width="0.6" stroke-linejoin="round" d="M9 1.5h7.5L13 8.5h5L8.5 22.5l2.3-9.7H6z"/>`;
+
+const BRAIN_PATHS = `<g stroke-width="1.6"><path d="M11.2 4.3v15.4a3.4 3.4 0 0 1-6.3 1.2 3.6 3.6 0 0 1-2.6-5 3.9 3.9 0 0 1 0-6.6 3.6 3.6 0 0 1 2.5-4.7 3.4 3.4 0 0 1 6.4-.3z"/><path d="M12.8 4.3v15.4a3.4 3.4 0 0 0 6.3 1.2 3.6 3.6 0 0 0 2.6-5 3.9 3.9 0 0 0 0-6.6 3.6 3.6 0 0 0-2.5-4.7 3.4 3.4 0 0 0-6.4-.3z"/></g>`;
+
+const SAVE_PATHS = `<path fill-rule="evenodd" d="M4.5 2.5h12.3l4.7 4.7v12.3a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM7 5v4.5h8.5V5zM12 12.5a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4z"/>`;
 
 const STOP_PATHS = `<rect x="5" y="5" width="14" height="14" rx="2"/>`;

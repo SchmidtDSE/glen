@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { arrangeFooterControls } from '../app/footer-controls.js';
+import { arrangeFooterControls, giveExportIcon } from '../app/footer-controls.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 let footer;
@@ -49,5 +49,14 @@ describe('the chat footer\'s buttons', () => {
         expect(btn.hidden).toBe(true);
         btn.click();
         expect(clicks).toBe(1);
+    });
+    it('draws Export\'s emoji as an icon beside its label', () => {
+        const row = document.createElement('div');
+        row.innerHTML = '<button id="export-btn">\u{1F4BE} Export session</button>';
+        giveExportIcon(row);
+        giveExportIcon(row);
+        expect(row.querySelectorAll('svg').length).toBe(1);
+        expect(row.textContent).toBe('Export session');
+        giveExportIcon(null);
     });
 });

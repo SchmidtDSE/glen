@@ -37,21 +37,24 @@
    Selected by theme.js as a body class. `light` is the default because it is
    what the sidebar has always been. */
 :root,
-body.theme-light {
+body.theme-light,
+body.theme-auto {
     /* Native controls and scrollbars follow the palette too. */
     color-scheme: light;
     --chrome-bg: #f8f9fa;
     --chrome-bg-raised: #ffffff;
     --chrome-fg: #1a1a2e;
-    --chrome-fg-muted: rgba(0, 0, 0, 0.55);
+    --chrome-fg-muted: rgba(0, 0, 0, 0.72);
     --chrome-line: rgba(0, 0, 0, 0.1);
     --chrome-hover: rgba(0, 0, 0, 0.06);
     --chrome-accent: rgba(120, 170, 255, 0.8);
     --chrome-accent-wash: rgba(120, 170, 255, 0.12);
     --chrome-carbon: #2e7d32;
-    --chrome-auto: #b45309;
     --chrome-shadow: rgba(0, 0, 0, 0.18);
-    --control-bg: #2f6fd0;
+    /* The button fill and its text meet 7:1 (SchmidtDSE/glen-template#13).
+       --primary-* are an app's own `primary`, adjusted by theme.js for each
+       palette. */
+    --control-bg: var(--primary-light, #434c5e);
     /* Direction a control moves when hovered or selected: toward black on
        a light palette, toward white on a dark one. Kept as a token so a
        `primary` override recolours every state, and so `auto` picks the
@@ -59,18 +62,19 @@ body.theme-light {
     --control-mix-target: black;
     --control-bg-hover: color-mix(in srgb, var(--control-bg) 88%, var(--control-mix-target));
     --control-border: transparent;
-    --control-fg: #ffffff;
+    --control-fg: var(--primary-light-fg, #ffffff);
     --control-active-border: transparent;
-    --control-accent: #2f6fd0;
-    --control-disabled-bg: #ccd6e6;
-    --control-disabled-fg: #4c5768;
+    --control-accent: var(--control-bg);
+    --control-disabled-bg: #d8dee9;
+    --control-disabled-fg: #485363;
+    --control-off-fg: #2e3440;
     --focus-ring: #1c4a92;
     --control-focus-fg: #0b62a4;
     --control-focus-bg: rgba(0, 124, 191, 0.12);
     --panel-bg: rgba(255, 255, 255, 0.92);
     --panel-bg-strong: rgba(255, 255, 255, 0.97);
     --panel-fg: #333333;
-    --panel-fg-muted: #666666;
+    --panel-fg-muted: #474747;
     --panel-fg-faint: #767676;
     --panel-line: rgba(0, 0, 0, 0.15);
     --panel-hover: rgba(0, 0, 0, 0.07);
@@ -96,15 +100,14 @@ body.theme-dark {
     --chrome-bg: #111b2e;
     --chrome-bg-raised: #1b2740;
     --chrome-fg: #e8eef7;
-    --chrome-fg-muted: rgba(232, 238, 247, 0.62);
+    --chrome-fg-muted: rgba(232, 238, 247, 0.82);
     --chrome-line: rgba(255, 255, 255, 0.14);
     --chrome-hover: rgba(255, 255, 255, 0.09);
     --chrome-accent: rgba(120, 170, 255, 0.9);
     --chrome-accent-wash: rgba(120, 170, 255, 0.18);
     --chrome-carbon: #8bc34a;
-    --chrome-auto: #d9a03f;
     --chrome-shadow: rgba(0, 0, 0, 0.45);
-    --control-bg: #4272ad;
+    --control-bg: var(--primary-dark, #88c0d0);
     /* Direction a control moves when hovered or selected: toward black on
        a light palette, toward white on a dark one. Kept as a token so a
        `primary` override recolours every state, and so `auto` picks the
@@ -112,18 +115,19 @@ body.theme-dark {
     --control-mix-target: white;
     --control-bg-hover: color-mix(in srgb, var(--control-bg) 88%, var(--control-mix-target));
     --control-border: transparent;
-    --control-fg: #ffffff;
+    --control-fg: var(--primary-dark-fg, #111b2e);
     --control-active-border: transparent;
-    --control-accent: #5b8fd6;
+    --control-accent: var(--control-bg);
     --control-disabled-bg: #26344d;
-    --control-disabled-fg: #97a3b5;
+    --control-disabled-fg: #a0acbd;
+    --control-off-fg: #d8dee9;
     --focus-ring: #9ec5ff;
     --control-focus-fg: #7cc4f0;
     --control-focus-bg: rgba(0, 124, 191, 0.28);
     --panel-bg: rgba(17, 27, 46, 0.92);
     --panel-bg-strong: rgba(17, 27, 46, 0.97);
     --panel-fg: #e8eef7;
-    --panel-fg-muted: rgba(232, 238, 247, 0.62);
+    --panel-fg-muted: rgba(232, 238, 247, 0.82);
     --panel-fg-faint: rgba(232, 238, 247, 0.55);
     --panel-line: rgba(255, 255, 255, 0.16);
     --panel-hover: rgba(255, 255, 255, 0.1);
@@ -151,15 +155,14 @@ body.theme-dark {
         --chrome-bg: #111b2e;
         --chrome-bg-raised: #1b2740;
         --chrome-fg: #e8eef7;
-        --chrome-fg-muted: rgba(232, 238, 247, 0.62);
+        --chrome-fg-muted: rgba(232, 238, 247, 0.82);
         --chrome-line: rgba(255, 255, 255, 0.14);
         --chrome-hover: rgba(255, 255, 255, 0.09);
         --chrome-accent: rgba(120, 170, 255, 0.9);
         --chrome-accent-wash: rgba(120, 170, 255, 0.18);
         --chrome-carbon: #8bc34a;
-        --chrome-auto: #d9a03f;
         --chrome-shadow: rgba(0, 0, 0, 0.45);
-        --control-bg: #4272ad;
+        --control-bg: var(--primary-dark, #88c0d0);
         /* Direction a control moves when hovered or selected: toward black on
            a light palette, toward white on a dark one. Kept as a token so a
            `primary` override recolours every state, and so `auto` picks the
@@ -167,18 +170,19 @@ body.theme-dark {
         --control-mix-target: white;
         --control-bg-hover: color-mix(in srgb, var(--control-bg) 88%, var(--control-mix-target));
         --control-border: transparent;
-        --control-fg: #ffffff;
+        --control-fg: var(--primary-dark-fg, #111b2e);
         --control-active-border: transparent;
-        --control-accent: #5b8fd6;
+        --control-accent: var(--control-bg);
         --control-disabled-bg: #26344d;
-        --control-disabled-fg: #97a3b5;
+        --control-disabled-fg: #a0acbd;
+        --control-off-fg: #d8dee9;
         --focus-ring: #9ec5ff;
         --control-focus-fg: #7cc4f0;
         --control-focus-bg: rgba(0, 124, 191, 0.28);
         --panel-bg: rgba(17, 27, 46, 0.92);
         --panel-bg-strong: rgba(17, 27, 46, 0.97);
         --panel-fg: #e8eef7;
-        --panel-fg-muted: rgba(232, 238, 247, 0.62);
+        --panel-fg-muted: rgba(232, 238, 247, 0.82);
         --panel-fg-faint: rgba(232, 238, 247, 0.55);
         --panel-line: rgba(255, 255, 255, 0.16);
         --panel-hover: rgba(255, 255, 255, 0.1);
@@ -974,21 +978,19 @@ details.layer-group:not([open]) .layer-group-title::before {
 
 /* Toggles — basemap, globe, hex grid — read their state from colour, so
    they cannot share the action colour in both states. On is the full
-   control colour; off takes the disabled pair, the same colour a
-   send-to-back with nothing to send wears. An off toggle stays clickable,
+   control colour; off takes the disabled fill with stronger text. An off toggle stays clickable,
    so it keeps the pointer and gets a hover nudge toward the on colour.
    Keyed on aria-pressed, which the buttons carry for screen readers anyway,
    so the visible and announced state cannot drift apart. */
 .basemap-btn[aria-pressed="false"],
 .panel-btn[aria-pressed="false"] {
     background: var(--control-disabled-bg);
-    color: var(--control-disabled-fg);
+    color: var(--control-off-fg);
 }
 
 .basemap-btn[aria-pressed="false"]:hover,
 .panel-btn[aria-pressed="false"]:not(:disabled):hover {
-    background: color-mix(in srgb, var(--control-disabled-bg) 75%, var(--control-bg));
-    color: var(--control-fg);
+    background: color-mix(in srgb, var(--control-disabled-bg) 88%, var(--control-bg));
 }
 
 .basemap-btn[aria-pressed="true"],
@@ -2002,7 +2004,7 @@ body.theme-dark .app-header-logo--dark {
 .glen-boot-fill {
     height: 100%;
     width: 0;
-    background: var(--control-accent, #2f6fd0);
+    background: var(--control-accent);
     transition: width 0.25s ease;
 }
 .glen-boot--failed .glen-boot-label,
