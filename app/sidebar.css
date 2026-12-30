@@ -57,6 +57,24 @@ body.sidebar-mode .sidebar-resize-handle {
     z-index: 2;
 }
 
+/* The grip that shows where to drag: the edge line alone is too faint to
+   find (SchmidtDSE/glen-template#13). */
+body.sidebar-mode .sidebar-resize-handle::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 1px;
+    width: 4px;
+    height: 44px;
+    margin-top: -22px;
+    border-radius: 2px;
+    background: var(--chrome-fg-muted);
+}
+
+body.sidebar-mode .sidebar-resize-handle:hover::before {
+    background: var(--chrome-fg);
+}
+
 body.sidebar-mode .sidebar-resize-handle:hover {
     border-left-color: var(--chrome-accent);
     background: var(--chrome-accent-wash);
@@ -658,7 +676,9 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
 /* The model menu (model-menu.js) stands in front of the harness's hidden
    #model-selector. A native select's menu, opened at the bottom of the
    window, could be cut short with no way to scroll to the rest; this list
-   opens upward and scrolls. The button takes the shared control fill. */
+   opens upward and scrolls. The button takes the sidebar's own text colours,
+   not the control fill, so its text keeps 7:1 whatever colour an app gives
+   its controls (SchmidtDSE/glen-template#13). */
 .model-menu {
     position: relative;
 }
@@ -679,14 +699,12 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
     gap: 6px;
     max-width: 260px;
     font: inherit;
-    font-size: 9px;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    padding: 2px 8px;
-    border: none;
-    border-radius: 3px;
-    background: var(--control-bg);
-    color: var(--control-fg);
+    font-size: 12px;
+    padding: 3px 8px;
+    border: 1px solid var(--chrome-fg-muted);
+    border-radius: 4px;
+    background: var(--chrome-bg-raised);
+    color: var(--chrome-fg);
     cursor: pointer;
     white-space: nowrap;
     overflow: hidden;
@@ -702,7 +720,7 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
 }
 
 .model-menu-button:hover {
-    background: var(--control-bg-hover);
+    border-color: var(--chrome-fg);
 }
 
 .model-menu-button:focus-visible,
@@ -750,7 +768,7 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
 
 .model-menu-list [role="option"][aria-selected="true"] {
     font-weight: 600;
-    color: var(--control-accent);
+    box-shadow: inset 3px 0 0 var(--control-accent);
 }
 
 /* ----- API key panel, themed ------------------------------------------
@@ -782,6 +800,23 @@ body.sidebar-mode #settings-btn {
 
 body.sidebar-mode #settings-btn:hover {
     color: var(--chrome-fg);
+}
+
+/* The harness draws the auto-approve bolt in a mid orange when on and at a
+   fifth of black when off, both too faint here (SchmidtDSE/glen-template#13).
+   On also has a ground of its own, so the state is not told by colour alone. */
+body.sidebar-mode #auto-approve-btn {
+    color: var(--chrome-fg-muted);
+    opacity: 1;
+}
+
+body.sidebar-mode #auto-approve-btn:hover {
+    color: var(--chrome-fg);
+}
+
+body.sidebar-mode #auto-approve-btn.active {
+    color: var(--chrome-auto);
+    background: var(--chrome-hover);
 }
 
 body.sidebar-mode #api-settings-panel input {
