@@ -575,6 +575,95 @@ export class MapManager {
     }
 
     /**
+     * Correct a vector layer drawn before its tile file had answered, from the
+     * config made with what the file says: its columns and hover fields, and,
+     * where the guess was wrong, the source layer, geometry and default style.
+     * What was changed on the map since (visibility, order, filter, hover
+     * fields, a restyle that still fits the geometry) is kept.
+     * @param {Object} config - as registerLayer takes
+     */
+    refineLayer(config) {
+        const { layerId } = config;
+        const state = this.layers.get(layerId);
+        if (!state || state.type !== 'vector') return;
+        state.columns = config.columns || [];
+        state.columnsFromTiles = config.columnsFromTiles === true;
+
+        const type = ['line', 'circle'].includes(config.renderType) ? config.renderType : 'fill';
+        const sameType = this.map.getLayer(state.mapLayerId)?.type === type;
+        const newStyle = !sameType || JSON.stringify(config.paint || {}) !== JSON.stringify(state.defaultPaint);
+        const restyled = sameType && !!state.currentPaint;
+        const parts = state.versions || [state];
+        parts.forEach((part, i) => {
+            const sourceLayer = (config.versions?.[i] || config).sourceLayer || null;
+            if (sourceLayer === (part.sourceLayer || null) && (!newStyle || restyled)) return;
+            this._redrawPart(part, { type, sourceLayer, ...(newStyle && !restyled ? { paint: config.paint, outlinePaint: config.outlinePaint } : {}) });
+        });
+        const active = parts[state.versions ? state.activeVersionIndex : 0];
+        state.sourceLayer = active.sourceLayer;
+        state.outlineLayerId = active.outlineLayerId;
+
+        const boot = restyled ? state.bootStyle : null;   // a published style is on: reset_style returns to the corrected one
+        if (newStyle) {
+            state.defaultPaint = { ...(config.paint || {}) };
+            state.defaultOutlinePaint = config.outlinePaint || DEFAULT_OUTLINE;
+            if (!restyled) {
+                state.currentPaint = null;
+                delete state.bootStyle;
+            }
+            const legend = {
+                legendClasses: config.legendClasses || null, legendRange: config.legendRange || null, legendGradient: config.legendGradient || null,
+                ...(restyled && !boot && state.legendTypeAuto ? {} : { legendType: config.legendType || null, legendTypeAuto: false }),
+            };
+            Object.assign(boot || state, legend);
+        }
+        if (!filterUsesTokens(config.defaultFilter)) state.defaultFilter = config.defaultFilter || null;
+        if (boot) {
+            boot.styleFilter = config.styleFilter || null;
+            boot.tooltipFields = config.tooltipFields || null;
+        } else {
+            this._swapStyleFilter(layerId, state, config.styleFilter || null);
+            this._swapDefaultTooltip(state, config.tooltipFields);
+        }
+        // the controls' filter again, its values now matched to the tiles' own field types
+        if (state.paramFilter) this.applyParamFilter(layerId, state.paramFilter);
+        this._refreshLegend(layerId);
+    }
+
+    /**
+     * Draw one of a vector layer's parts again in its place, with its
+     * visibility and filter, as another type or from another source layer.
+     * The hover handler, wired by layer id, carries on.
+     * @private
+     */
+    _redrawPart(part, { type, sourceLayer, paint, outlinePaint }) {
+        const drawn = this.map.getStyle().layers;
+        const at = (id) => drawn.findIndex(l => l.id === id);
+        const main = drawn[at(part.mapLayerId)];
+        if (!main) return;
+        const outline = part.outlineLayerId ? drawn[at(part.outlineLayerId)] : null;
+        const before = drawn[Math.max(at(main.id), outline ? at(outline.id) : -1) + 1]?.id;
+        const { filter, layout, source } = main;
+        const add = (def) => {
+            if (sourceLayer) def['source-layer'] = sourceLayer; else delete def['source-layer'];
+            this.map.addLayer(def, before);
+        };
+        if (outline) this.map.removeLayer(outline.id);
+        this.map.removeLayer(main.id);
+        add({ ...main, type, paint: paint || main.paint });
+        part.outlineLayerId = null;
+        if (type === 'fill') {
+            part.outlineLayerId = `${main.id}-outline`;
+            add({
+                id: part.outlineLayerId, type: 'line', source, layout: { visibility: layout?.visibility || 'visible' },
+                ...(filter ? { filter } : {}),
+                paint: (!paint && outline?.paint) || outlinePaint || { ...DEFAULT_OUTLINE },
+            });
+        }
+        part.sourceLayer = sourceLayer;
+    }
+
+    /**
      * Register an animated trajectory layer. Creates a TrajectoryAnimation
      * instance that owns its own sources, layers, and RAF loop; stores a
      * layer-state record so it shows up in the layer panel and works with

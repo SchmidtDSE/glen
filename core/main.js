@@ -215,6 +215,11 @@ async function boot(extraPlugins, progress, given = {}) {
     sidebarHooks.onResizeEnd = () => mapManager.map.resize();
     mapManager.generateMenu(layoutRefs.menuMountId);
     mapManager.addLayersFromCatalog(catalog.getMapLayerConfigs());
+    // A tile file that answered too late to be waited for: its layer is corrected in place
+    catalog.onLayerRefined = (id) => {
+        const config = catalog.getMapLayerConfigs().find(c => c.layerId === id);
+        if (config) mapManager.refineLayer(config);
+    };
     // What each layer is, behind an ⓘ on its row (#563)
     mapManager.setLayerInfo(id => {
         const l = catalog.layers.get(id);

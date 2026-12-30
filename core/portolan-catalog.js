@@ -44,6 +44,13 @@ const TOOLTIP_FIELDS = 4;
 // this many it reads only the most recent, and says so.
 const MAX_SERIES_ITEMS = 400;
 const ITEM_FETCHES_AT_ONCE = 8;
+/**
+ * How long loading waits for the PMTiles archives' own metadata, all of them
+ * together. One stalled server held every layer of a map back for as long as
+ * it stalled; now its layers start from the catalog record and are corrected
+ * when the archive answers.
+ */
+export const TILE_WAIT_MS = 5000;
 
 /**
  * TiTiler tile URL for a single-band COG, built by the full app's
@@ -63,6 +70,9 @@ export function titilerTileUrl(titilerUrl, cogUrl, { colormap, rescale, nodata, 
     });
 }
 
+/** What the wait for the archives gives when it runs out. */
+const LATE = Symbol('late');
+
 /** Read a PMTiles archive's metadata through the page's pmtiles global. */
 async function browserPmtilesMetadata(url) {
     if (typeof pmtiles === 'undefined') return null;
@@ -76,11 +86,17 @@ export class PortolanCatalog {
      * @param {Object} [deps] - injectable for tests
      * @param {(url: string) => Promise<Object>} [deps.fetchJson]
      * @param {(url: string) => Promise<Object|null>} [deps.pmtilesMetadata]
+     * @param {number} [deps.tileWaitMs] - see TILE_WAIT_MS
      */
     constructor(deps = {}) {
         this.fetchJson = deps.fetchJson || defaultFetchJson;
         this.pmtilesMetadata = deps.pmtilesMetadata || browserPmtilesMetadata;
         this.readItemMirror = deps.readItemMirror || defaultReadItemMirror;
+        this.tileWaitMs = deps.tileWaitMs ?? TILE_WAIT_MS;
+        /** @type {Map<string, Promise<Object|null>>} archive URL → its metadata, null when unreadable */
+        this._archives = new Map();
+        /** Called with a layer's id when its archive answered after loading and changed its record. */
+        this.onLayerRefined = null;
         /** @type {Map<string, Object>} collection id → dataset record */
         this.datasets = new Map();
         /** @type {Map<string, Object>} layer id → layer record */
@@ -92,6 +108,7 @@ export class PortolanCatalog {
 
     async load(appConfig = {}) {
         this.appConfig = appConfig;
+        this._tileDeadline = null;
         this.titilerUrl = titilerUrls(appConfig.titiler_url)[0];
         const specs = (appConfig.collections || []).map(c => (typeof c === 'string' ? { ref: c } : { ...c, ref: c.url || c.collection_url || c.id || c.collection_id }));
 
@@ -142,6 +159,46 @@ export class PortolanCatalog {
             else this.datasets.set(d.id, d);
         }
         console.log(`[Portolan] ${this.datasets.size} collections, ${this.layers.size} layers`);
+    }
+
+    /**
+     * Start reading an archive's metadata, once per URL. A collection asks for
+     * all of its archives before adding its layers one by one, so they are
+     * read side by side. The wait for them starts with the first.
+     * @returns {Promise<Object|null>} null when it cannot be read
+     */
+    _readArchive(url) {
+        this._tileDeadline ??= new Promise(r => setTimeout(r, this.tileWaitMs, LATE));
+        if (!this._archives.has(url)) {
+            this._archives.set(url, Promise.resolve().then(() => this.pmtilesMetadata(url)).catch(e => {
+                console.warn(`[Portolan] PMTiles metadata for ${url} unreadable: ${e.message}`);
+                return null;
+            }));
+        }
+        return this._archives.get(url);
+    }
+
+    /**
+     * An archive's metadata, or null once loading has waited long enough. Then
+     * `whenLate` gets it if it comes after all.
+     */
+    async _archiveMetadata(url, whenLate) {
+        const read = this._readArchive(url);
+        const meta = await Promise.race([read, this._tileDeadline]);
+        if (meta !== LATE) return meta;
+        console.warn(`[Portolan] ${url} has not answered; its layer starts from the catalog record`);
+        read.then(late => { if (late) whenLate(late); });
+        return null;
+    }
+
+    /** Start reading the archives of these picks (selectAssets). */
+    _readArchives(picks) {
+        for (const { kind, src, vkind, members } of picks) {
+            if (kind === 'vector' && !src.geojson) this._readArchive(src.url);
+            if (kind === 'versioned' && vkind === 'vector') {
+                for (const m of members) if (!m.src.geojson && !m.src.layers[0]) this._readArchive(m.src.url);
+            }
+        }
     }
 
     /** Warn when a layer id is already taken: the later layer replaces it. */
@@ -253,6 +310,7 @@ export class PortolanCatalog {
 
         const { picks, missing } = selectAssets(spec.assets, vectors, rasters);
         if (missing.length) console.warn(`[Portolan] ${id}: no drawable asset ${missing.map(m => `"${m}"`).join(', ')}`);
+        this._readArchives(picks);
         for (const pick of picks) {
             const { kind, src, entry } = pick;
             const settings = layerSettings(spec, entry);
@@ -338,12 +396,23 @@ export class PortolanCatalog {
      */
     async _addVector(dataset, layerId, title, v, s, usableStyles) {
         if (this._taken(layerId)) return;
-        let meta = null;
-        if (!v.geojson) {
-            try { meta = await this.pmtilesMetadata(v.url); } catch (e) {
-                console.warn(`[Portolan] PMTiles metadata for ${v.url} unreadable: ${e.message}`);
-            }
-        }
+        const record = (meta) => this._vectorRecord(dataset, layerId, title, v, s, usableStyles, meta);
+        const meta = v.geojson ? null : await this._archiveMetadata(v.url, (late) => {
+            const l = this.layers.get(layerId);
+            if (l !== added) return;
+            // the same record, which others hold; its versions stay
+            Object.assign(l, record(late));
+            this.onLayerRefined?.(layerId);
+        });
+        const added = record(meta);
+        this._claimLayerId(layerId, dataset);
+        this.layers.set(layerId, added);
+        dataset.layerIds.push(layerId);
+        return layerId;
+    }
+
+    /** A PMTiles or GeoJSON layer's record, from its catalog entry and what its archive says (null: nothing). */
+    _vectorRecord(dataset, layerId, title, v, s, usableStyles, meta) {
         // The style names the source layer too; prefer the catalog's
         // pmtiles:layers, then the style, then the archive itself. A GeoJSON
         // file takes no published style, as in the full app.
@@ -377,8 +446,7 @@ export class PortolanCatalog {
         const renderType = forced || chosen?.renderType || ({ Polygon: 'fill', LineString: 'line', Point: 'circle' }[info.geometryType] || 'fill');
         const paint = s.paint || chosen?.paint || { fill: DEFAULT_FILL, line: DEFAULT_LINE, circle: DEFAULT_CIRCLE }[renderType];
 
-        this._claimLayerId(layerId, dataset);
-        this.layers.set(layerId, {
+        return {
             layerId,
             datasetId: dataset.id,
             kind: 'vector',
@@ -415,9 +483,7 @@ export class PortolanCatalog {
             styleFilter: s.default_filter ? null : chosen?.filter || null,
             styles: namedStyles,
             defaultStyle: chosenName || null,
-        });
-        dataset.layerIds.push(layerId);
-        return layerId;
+        };
     }
 
     /**
@@ -555,12 +621,17 @@ export class PortolanCatalog {
         for (const m of pick.members) {
             if (pick.vkind === 'vector') {
                 if (m.src.geojson) { versions.push({ label: m.label, url: m.src.url, geojson: true }); continue; }
-                let meta = null;
-                if (!m.src.layers[0]) {
-                    try { meta = await this.pmtilesMetadata(m.src.url); } catch { /* the starting version's layer name is used */ }
-                }
-                const sourceLayer = m.src.layers[0] || pmtilesLayerInfo(meta, null).layerName || rec.sourceLayer;
-                versions.push({ label: m.label, url: m.src.url, sourceLayer });
+                const version = { label: m.label, url: m.src.url, sourceLayer: m.src.layers[0] || null };
+                versions.push(version);
+                if (version.sourceLayer) continue;
+                const meta = await this._archiveMetadata(m.src.url, (late) => {
+                    const name = pmtilesLayerInfo(late, null).layerName;
+                    if (!name || name === version.sourceLayer || this.layers.get(added) !== rec) return;
+                    version.sourceLayer = name;
+                    this.onLayerRefined?.(added);
+                });
+                // unread: the starting version's layer name
+                version.sourceLayer = pmtilesLayerInfo(meta, null).layerName || rec.sourceLayer;
             } else {
                 const otherBand = oneBand(s.bidx) && Number(s.bidx) !== 1;
                 const render = otherBand ? null : m.src.render;
@@ -615,6 +686,7 @@ export class PortolanCatalog {
             const { picks, missing } = selectAssets(entry.assets, vectors, rasters);
             if (missing.length) console.warn(`[Portolan] ${dataset.id}/${entry.id}: no drawable asset ${missing.map(m => `"${m}"`).join(', ')}`);
             if (!picks.length) console.warn(`[Portolan] ${dataset.id}/${entry.id}: nothing to draw in this item`);
+            this._readArchives(picks);
             const date = itemDate(item);
             const itemTitle = entry.display_name || item.properties?.title || (date ? `${dataset.title}, ${date}` : `${dataset.title} (${entry.id})`);
             for (const { kind, src, entry: assetEntry } of picks) {
