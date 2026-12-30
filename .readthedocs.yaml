@@ -8,8 +8,9 @@ build:
     nodejs: "26"
   jobs:
     install:
-      # The pnpm release that package.json's packageManager pins.
-      - npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
+      # The pnpm release that package.json's packageManager pins. Read the Docs
+      # runs each command inside single quotes, so a command can't contain one.
+      - npm install --global --ignore-scripts "$(node -p "require(\"./package.json\").packageManager")"
       - "pnpm install --frozen-lockfile"
     build:
       html:
