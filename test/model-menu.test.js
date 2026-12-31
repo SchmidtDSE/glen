@@ -161,7 +161,8 @@ describe('the reasoning-level menu in front of the harness\'s second <select>', 
         fill(s, ['low', 'medium', 'high'], 'medium');
         await tick();
         expect(wrap.hidden).toBe(false);
-        expect(ref.menu.button.textContent).toBe('🧠 medium');
+        expect(ref.menu.button.textContent).toBe('medium');
+        expect(ref.menu.button.querySelector('svg')).not.toBeNull();
         // the harness's own display is left to it; the stylesheet hides the select
         expect(s.style.display).toBe('');
         expect(s.hidden).toBe(true);
@@ -182,7 +183,7 @@ describe('the reasoning-level menu in front of the harness\'s second <select>', 
         ref.menu.button.click();
         ref.menu.list.querySelector('[data-value="high"]').click();
         expect(seen).toEqual(['high']);
-        expect(ref.menu.button.textContent).toBe('🧠 high');
+        expect(ref.menu.button.textContent).toBe('high');
     });
 
     it('shows the new model\'s level after a model change that keeps the same levels', async () => {
@@ -195,6 +196,6 @@ describe('the reasoning-level menu in front of the harness\'s second <select>', 
         select.addEventListener('change', () => { s.value = 'high'; });
         select.dispatchEvent(new Event('change'));
         await tick();
-        expect(ref.menu.button.textContent).toBe('🧠 high');
+        expect(ref.menu.button.textContent).toBe('high');
     });
 });

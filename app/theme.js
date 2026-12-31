@@ -32,14 +32,14 @@ export const DEFAULT_THEME = 'light';
 /**
  * Friendly config names → the custom property each drives.
  *
- * `primary` additionally drives the hover and selected states, derived in CSS
+ * `primary` is not here: it is adjusted for each palette (primaryTokens).
+ * It drives the hover and selected states, derived in CSS
  * with color-mix() against `--control-mix-target`, which each palette sets to
  * the direction that reads as "more pressed" for that mode — darker on light,
  * lighter on dark. Doing it in CSS rather than here is what lets `auto` get it
  * right when the viewer's OS setting changes without a reload.
  */
 const COLOR_KEYS = {
-    primary:  ['--control-bg', '--control-accent'],
     surface:  ['--chrome-bg'],
     text:     ['--chrome-fg'],
     backdrop: ['--map-void-bg'],
@@ -57,6 +57,77 @@ const COLOR_RE = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([0-9a-z%.,\s/+-]+\)|[a-z]{3,20})
 
 function isColor(v) {
     return typeof v === 'string' && v.length <= 64 && COLOR_RE.test(v.trim());
+}
+
+/** The contrast a button's text keeps against its fill: WCAG AAA. */
+export const BUTTON_CONTRAST = 7;
+
+const WHITE = [255, 255, 255];
+const NAVY = [17, 27, 46];
+
+/** A colour as [r, g, b]: hex and rgb() read here, any other form by the browser. Null when neither can. */
+function toRgb(value, doc = globalThis.document) {
+    let v = value.trim().toLowerCase();
+    if (!/^(#|rgb)/.test(v)) {
+        // No canvas in a test or an old browser: the colour is then used as given.
+        let ctx = null;
+        try { ctx = doc?.createElement('canvas').getContext?.('2d'); } catch { /* none */ }
+        if (!ctx) return null;
+        ctx.fillStyle = v;
+        v = String(ctx.fillStyle);
+    }
+    const hex = v.match(/^#([0-9a-f]{3,8})$/)?.[1];
+    if (hex) {
+        const full = hex.length < 6 ? [...hex].map((c) => c + c).join('') : hex;
+        return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+    }
+    const nums = v.startsWith('rgb') && !v.includes('%') ? v.match(/[\d.]+/g)?.slice(0, 3).map(Number) : null;
+    return nums?.length === 3 ? nums : null;
+}
+
+function luminance(rgb) {
+    const [r, g, b] = rgb.map((u) => {
+        const c = u / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG contrast between two [r, g, b] colours. */
+export function contrast(a, b) {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+}
+
+const toHex = (rgb) => `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
+
+/**
+ * An app's `primary` as a button fill and its text, for both palettes, moved
+ * only as far as the text needs to reach BUTTON_CONTRAST. On the light palette
+ * it is darkened under white text, or kept under navy text when it is already
+ * pale enough. On the dark palette it is lightened under navy text, since a
+ * dark fill would sink into the dark sidebar.
+ *
+ * @param {string} primary
+ * @returns {Object<string,string>} the --primary-* tokens style.css reads
+ */
+export function primaryTokens(primary) {
+    const rgb = toRgb(primary);
+    if (!rgb) return { '--primary-light': primary, '--primary-dark': primary, '--primary-dark-fg': '#ffffff' };
+    const reach = (text, toward) => {
+        for (let step = 0; step <= 100; step++) {
+            const fill = rgb.map((c) => Math.round(c + (toward - c) * (step / 100)));
+            if (contrast(fill, text) >= BUTTON_CONTRAST) return toHex(fill);
+        }
+        return primary;
+    };
+    const pale = contrast(rgb, NAVY) >= BUTTON_CONTRAST;
+    return {
+        '--primary-light': pale ? toHex(rgb) : reach(WHITE, 0),
+        '--primary-light-fg': pale ? toHex(NAVY) : '#ffffff',
+        '--primary-dark': reach(NAVY, 255),
+        '--primary-dark-fg': toHex(NAVY),
+    };
 }
 
 /**
@@ -83,6 +154,8 @@ export function resolveTheme(appConfig = {}) {
         if (!isColor(value)) continue;
         for (const prop of props) overrides[prop] = value.trim();
     }
+
+    if (isColor(theme.primary)) Object.assign(overrides, primaryTokens(theme.primary.trim()));
 
     // Escape hatch: any token in style.css, for the cases the curated names
     // do not reach. Same colour validation; the name must look like a token.

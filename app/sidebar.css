@@ -57,6 +57,24 @@ body.sidebar-mode .sidebar-resize-handle {
     z-index: 2;
 }
 
+/* The grip that shows where to drag: the edge line alone is too faint to
+   find (SchmidtDSE/glen-template#13). */
+body.sidebar-mode .sidebar-resize-handle::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 1px;
+    width: 4px;
+    height: 44px;
+    margin-top: -22px;
+    border-radius: 2px;
+    background: var(--chrome-fg-muted);
+}
+
+body.sidebar-mode .sidebar-resize-handle:hover::before {
+    background: var(--chrome-fg);
+}
+
 body.sidebar-mode .sidebar-resize-handle:hover {
     border-left-color: var(--chrome-accent);
     background: var(--chrome-accent-wash);
@@ -658,7 +676,8 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
 /* The model menu (model-menu.js) stands in front of the harness's hidden
    #model-selector. A native select's menu, opened at the bottom of the
    window, could be cut short with no way to scroll to the rest; this list
-   opens upward and scrolls. The button takes the shared control fill. */
+   opens upward and scrolls. The button takes the shared control fill,
+   like Send and the tabs. */
 .model-menu {
     position: relative;
 }
@@ -679,18 +698,22 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
     gap: 6px;
     max-width: 260px;
     font: inherit;
-    font-size: 9px;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    padding: 2px 8px;
+    font-size: 12px;
+    padding: 3px 8px;
     border: none;
-    border-radius: 3px;
+    border-radius: 4px;
     background: var(--control-bg);
     color: var(--control-fg);
     cursor: pointer;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.model-menu-list .has-icon {
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .model-menu-button::after {
@@ -750,7 +773,7 @@ body.sidebar-mode #chat-send:hover:not(:disabled) {
 
 .model-menu-list [role="option"][aria-selected="true"] {
     font-weight: 600;
-    color: var(--control-accent);
+    box-shadow: inset 3px 0 0 var(--control-accent);
 }
 
 /* ----- API key panel, themed ------------------------------------------
@@ -776,12 +799,45 @@ body.sidebar-mode .settings-hint {
     color: var(--chrome-fg-muted);
 }
 
-body.sidebar-mode #settings-btn {
-    color: var(--chrome-fg-muted);
+/* The footer's icon buttons (footer-controls.js): all in the button colour.
+   The two toggles, auto-approve and reasoning, are solid when on and an
+   outline when off (SchmidtDSE/glen-template#13). */
+body.sidebar-mode #chat-footer-right .footer-icon {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    color: var(--control-accent);
+    opacity: 1;
 }
 
-body.sidebar-mode #settings-btn:hover {
-    color: var(--chrome-fg);
+body.sidebar-mode #chat-footer-right .footer-icon[hidden] {
+    display: none;
+}
+
+body.sidebar-mode #chat-footer-right .footer-icon:hover:not(:disabled) {
+    background: var(--chrome-hover);
+}
+
+body.sidebar-mode #chat-footer-right .footer-icon:disabled {
+    opacity: 0.45;
+}
+
+body.sidebar-mode #chat-footer-right .footer-icon[id="auto-approve-btn"]:not(.active) svg,
+body.sidebar-mode #chat-footer-right .footer-icon[id="reasoning-btn"]:not(.active) svg {
+    fill: none;
+    stroke: currentColor;
+}
+
+body.sidebar-mode #auto-approve-btn:not(.active) path {
+    stroke-width: 1.7;
+}
+
+/* The harness marks reasoning steps with an emoji; grey, like the other marks. */
+body.sidebar-mode .agent-turn-row.reasoning .row-icon {
+    filter: grayscale(1);
 }
 
 body.sidebar-mode #api-settings-panel input {

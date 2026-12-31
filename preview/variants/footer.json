@@ -1,0 +1,28 @@
+{
+  "theme": "light",
+  "plugins": [
+    {
+      "url": "core/plugins/mcp.js",
+      "options": {
+        "url": "https://duckdb-mcp.carlboettiger.info/mcp",
+        "prompt": "geospatial-analyst"
+      }
+    },
+    "core/plugins/hex.js",
+    "core/plugins/charts.js",
+    "core/plugins/draw.js",
+    {
+      "url": "core/plugins/uploads.js",
+      "options": {}
+    },
+    {
+      "url": "core/plugins/geolocate.js",
+      "options": {
+        "button": true,
+        "agent_tool": true
+      }
+    },
+    "core/plugins/downloads.js",
+    "footer-demo.js"
+  ]
+}

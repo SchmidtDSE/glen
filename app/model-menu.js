@@ -17,6 +17,8 @@
  * (`followDisplay`); a stylesheet rule keeps the select itself out of sight.
  */
 
+import { brainIcon } from './icons.js';
+
 let menuCount = 0;
 
 /**
@@ -69,17 +71,27 @@ export function attachModelMenu(select, { label = 'Model', followDisplay = false
         all[active].scrollIntoView?.({ block: 'nearest' });
     }
 
+    // The harness marks a reasoning level with a brain emoji; the menu draws it as an icon.
+    function show(node, text) {
+        const level = text.replace(/^🧠\s*/u, '');
+        node.textContent = level;
+        if (level !== text) {
+            node.insertAdjacentHTML('afterbegin', brainIcon(12));
+            node.classList.add('has-icon');
+        }
+    }
+
     function sync() {
         const opts = options();
         const current = opts.find(o => o.value === select.value) || opts[0];
-        button.textContent = current ? (current.textContent || current.value) : '';
+        show(button, current ? (current.textContent || current.value) : '');
         wrap.hidden = opts.length === 0 || (followDisplay && select.style.display === 'none');
         list.replaceChildren(...opts.map((o, i) => {
             const li = doc.createElement('li');
             li.id = `${listId}-${i}`;
             li.setAttribute('role', 'option');
             li.dataset.value = o.value;
-            li.textContent = o.textContent || o.value;
+            show(li, o.textContent || o.value);
             li.setAttribute('aria-selected', String(o === current));
             return li;
         }));

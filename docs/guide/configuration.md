@@ -1298,8 +1298,8 @@ the chat bubbles inside the sidebar, and the backdrop behind the globe.
 
 | Value | Effect |
 |---|---|
-| `"light"` | Default. What the sidebar has always looked like, so bumping a pin does not change an app's colours. |
-| `"dark"` | Dark chrome. |
+| `"light"` | Default. Light chrome with slate buttons. |
+| `"dark"` | Dark chrome with pale blue buttons. |
 | `"auto"` | Follows the viewer's `prefers-color-scheme`, live — switching the OS setting does not need a reload. |
 
 ### Brand colours
@@ -1322,7 +1322,7 @@ palette to start from and the rest recolours it — no CSS needed:
 | Key | Recolours |
 |---|---|
 | `mode` | Which palette to start from: `light` (default), `dark`, `auto`. |
-| `primary` | Buttons, checkboxes, sliders, the send button — every control. Hover and selected states are derived from it, so this one key moves the whole set. |
+| `primary` | Buttons, checkboxes, sliders, the send button — every control. Hover and selected states are derived from it, so this one key moves the whole set. It is darkened on the light palette, or lightened on the dark one, just enough for button text to reach 7:1 contrast. |
 | `surface` | The chrome surface: header band and sidebar. |
 | `text` | Primary text on that surface. |
 | `panel` | Panels over the map (the legend). |

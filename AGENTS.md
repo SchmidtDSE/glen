@@ -76,8 +76,9 @@ glen as a service rather than a toolkit: a builder writes an app config (data, l
 - `boot-progress.js` — What a visitor sees while glen core starts (SchmidtDSE/glen#512): an overlay naming each step until the map is drawn, then a thin bar along the bottom until the agent is ready, with the chat input held until then. `core/main.js` reports the steps.
 - `h3-grid.js` — The "Hex grid" button and the H3 grid it draws, with h3-js loaded on first use
 - `geocoder.js` / `map-geocoder.js` — The geocoder behind the `geocode` tool, and the optional search box (`geocoder.search_box`), loaded only when an app shows it
-- `icons.js` — The few inline SVGs shared by the header nav and the chat footer links.
-- `theme.js` — Selects the chrome colour scheme (light/dark/auto) as a body class and applies per-app colour overrides inline; the tokens themselves live in `style.css`.
+- `icons.js` — The few inline SVGs shared by the header nav, the chat footer's links and its icon buttons.
+- `footer-controls.js` — The chat footer's buttons as one set: solid icons, all in the button colour, for the harness's own (and its Export button), and a fixed order with the reasoning and model menus side by side.
+- `theme.js` — Selects the chrome colour scheme (light/dark/auto) as a body class and applies per-app colour overrides inline; the tokens themselves live in `style.css`. Button text keeps 7:1 against its fill (SchmidtDSE/glen-template#13): an app's `primary` is darkened for the light palette and lightened for the dark one as far as that needs (`primaryTokens`).
 - `dataset-citations.js` — How a dataset is cited, from its STAC record. Used by the data page and the local catalog tools.
 - `data-page.js` — The data sources page (#433): every dataset the app loads with its citation, a `<dialog>` opened on the `#data` fragment and linked by default from the header nav and chat footer.
 - `layer-info.js` — A layer's details under its row in the layer panel (SchmidtDSE/glen#563): summary, citation, columns on demand and a catalog browser link, built on first open.
@@ -281,7 +282,8 @@ When a PR touches a covered module, expect tests to change too. When it touches 
 | `app/settings-section.js` | covered | `test/settings-section.test.js` — the section first in the layer panel, hidden when nothing in it shows, the rail fallback, a filter slider beside the params. |
 | `app/overlay-rail.js` | 100% | `test/overlay-rail.test.js` — rail creation, slot ordering, mount/remove, per-document mounting |
 | `app/app-header.js` | 100% | `test/app-header.test.js` — config resolution, nav derivation from `links`, logo slots, mobile takeover |
-| `app/theme.js` | 100% | `test/theme.test.js` — theme resolution, fallback, body class application |
+| `app/footer-controls.js` | covered | `test/footer-controls.test.js` — the order whatever order the harness adds its buttons in, icons that keep each button's name, state and click, Export's icon. The look is browser-bound; verify on `preview/<branch>/footer/` and `footer-dark/`. |
+| `app/theme.js` | 100% | `test/theme.test.js` — theme resolution, fallback, body class application, `primary` adjusted to 7:1 for each palette |
 | `app/mobile-sheet.js` | partial | `test/mobile-sheet.test.js` — the pure detent maths (`detentHeights`, `nearestDetent`, `stepDetent`); the tabs are the sidebar's (`app/sidebar-tabs.js`, above). Drag and the media-query switch are browser-bound; verify on a phone. |
 | `app/stac-imagery.js` | covered | `test/stac-imagery.test.js` — the API from the collection, date windows, the search request, scenes kept one a place a day and every place covered before gaps are filled, the padded search area, the scenes' sources bounded and ordered clearest on top beneath the anchor, replaced scenes dropped once the new tiles load or after a time on a map that never goes idle, `prefer: "date"`, no search below the minimum zoom, no new search inside the area searched, an API without sort or query, the row's notes, the controls' tokens, the catalog entry, the prompt and `describe_layer`, MapManager's show, hide, `set_style` and `set_time`. Drawing is browser-bound; verify on `preview/<branch>/imagery/` against Earth Search. |
 | `app/raster-frames.js` | 100% | `test/raster-frames.test.js` — frame lists, bucket listing, date windows and steps |
