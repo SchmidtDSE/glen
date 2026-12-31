@@ -92,7 +92,9 @@ textarea#json { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; 
 .row { display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
 .row > input { margin-top: 0; flex: 1 1 12rem; min-width: 0; }
 .row.wrap { flex-wrap: wrap; }
-.row label:not(.inline) { flex: 1; min-width: 12rem; margin: 0; }
+/* The field and its Open button move to the next line together. */
+.row.open-link { flex: 1 1 19rem; min-width: 0; margin: 0; }
+.row label:not(.inline, .button-like) { flex: 1; min-width: 12rem; margin: 0; }
 
 button, .button, .button-like {
     display: inline-block;
