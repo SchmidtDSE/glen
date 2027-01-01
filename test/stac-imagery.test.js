@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-    searchApi, dateWindow, windowInYear, windowTokens, windowLabel, searchBody, footprintKey, pickScenes, windowCentre, STALE_SCENES_MS, searchBbox, contains, StacImagery,
+    searchApi, dateWindow, windowInYear, windowTokens, windowLabel, searchBody, footprintKey, pickScenes, windowCentre, STALE_SCENES_MS, STALE_MOSAIC_MS, mosaicTileUrl, searchBbox, contains, StacImagery,
 } from '../app/stac-imagery.js';
 import { PortolanCatalog } from '../core/portolan-catalog.js';
 import { describeLayer, createCoreMapTools } from '../core/map-tools.js';
@@ -742,5 +742,126 @@ describe('scenes near the window\'s middle (prefer: "date")', () => {
         img.setVisible(true);
         await vi.waitFor(() => expect(img.scenes).toHaveLength(5));
         expect(img.scenes[0].id).toBe('a-mid');
+    });
+});
+
+// SchmidtDSE/glen#658: a titiler-stacapi server searches and mosaics.
+describe('a mosaic from a server', () => {
+    const SERVER = 'https://mosaic.test';
+    const render = { assets: ['visual', 'scl'], expression: 'b1;b2;b3;where(b4==3,1,0)', pixel_selection: 'lastbandlow' };
+
+    function mosaicMap(zoom = 10) {
+        const map = fakeMap({ zoom });
+        const on = {};
+        map.on = (ev, fn) => (on[ev] ??= new Set()).add(fn);
+        map.once = map.on;
+        map.off = (ev, fn) => on[ev]?.delete(fn);
+        map.fire = (ev, e) => { for (const f of [...(on[ev] || [])]) f(e); };
+        map.addLayer({ id: 'anchor', type: 'background', layout: {}, paint: {} });
+        return map;
+    }
+    function layer(map, settings = {}, mosaic = {}) {
+        const status = [];
+        const fetch = vi.fn();
+        const img = new StacImagery(map, {
+            layerId: 's2', anchorId: 'anchor', api: API, collection: 'sentinel-2-l2a', fetch,
+            mosaic: { url: SERVER, render, ...mosaic },
+            settings: { datetime: '2019-06', max_cloud: 40, ...settings }, onStatus: s => status.push(s),
+        });
+        return { img, status, fetch };
+    }
+    const drawn = (map) => [...map.sources.values()].map(s => new URL(s.tiles[0]).searchParams);
+
+    it('writes the dates, cloud limit, order and render into one tile URL', () => {
+        const url = mosaicTileUrl({ url: `${SERVER}/`, collection: 's2', window: 'a/b', maxCloud: 40, sortby: 'properties.eo:cloud_cover', render: { ...render, tilesize: 256 } });
+        expect(url).toMatch(/^https:\/\/mosaic\.test\/collections\/s2\/tiles\/WebMercatorQuad\/\{z\}\/\{x\}\/\{y\}\.png\?/);
+        const q = new URL(url).searchParams;
+        expect(q.get('filter')).toBe('eo:cloud_cover<40');
+        expect(q.get('sortby')).toBe('properties.eo:cloud_cover');
+        expect(q.getAll('assets')).toEqual(['visual', 'scl']);
+        expect(q.get('expression')).toBe(render.expression);
+        expect(q.getAll('tilesize')).toEqual(['256']);
+        const plain = new URL(mosaicTileUrl({ url: SERVER, collection: 's2', window: 'a/b', maxCloud: null, render })).searchParams;
+        expect([plain.has('filter'), plain.has('sortby')]).toEqual([false, false]);
+    });
+
+    it('draws one source with no search, and keeps it when the map moves', async () => {
+        const map = mosaicMap();
+        const { img, status, fetch } = layer(map);
+        img.setVisible(true);
+        await img.refresh();
+        expect(fetch).not.toHaveBeenCalled();
+        expect(map.sources.size).toBe(1);
+        expect(drawn(map)[0].get('datetime')).toBe('2019-06-01T00:00:00Z/2019-06-30T23:59:59Z');
+        expect(map.order.at(-1)).toBe('anchor');
+        expect(status.at(-1)).toEqual({ busy: true });
+        map.fire('idle');
+        const note = { note: 'Mosaic of scenes under 40% cloud, 1 Jun – 30 Jun 2019.' };
+        expect(status.at(-1)).toEqual(note);
+        img.setVisible(false);
+        expect(status.at(-1)).toEqual({});
+        img.setVisible(true);
+        expect(status.at(-1)).toEqual(note);
+        expect(img.describe()).not.toHaveProperty('scenes');
+        expect(img.describe()).toMatchObject({ max_cloud: 40, min_zoom: 9, mosaic: expect.any(String) });
+    });
+
+    it('keeps the old window beneath the new one until it has loaded, longer than it keeps scenes', () => {
+        vi.useFakeTimers();
+        try {
+            const map = mosaicMap();
+            const { img } = layer(map, { datetime: '2019-{{MONTH}}' });
+            img.setTokens({ MONTH: '06' });
+            img.setVisible(true);
+            map.fire('idle');
+            img.setTokens({ MONTH: '07' });
+            expect(map.sources.size).toBe(2);
+            expect(map.order.at(-2)).toContain('2019-07-01');
+            vi.advanceTimersByTime(STALE_SCENES_MS + 1);
+            expect(map.sources.size).toBe(2);
+            vi.advanceTimersByTime(STALE_MOSAIC_MS);
+            expect(drawn(map).map(q => q.get('datetime').slice(0, 7))).toEqual(['2019-07']);
+        } finally { vi.useRealTimers(); }
+    });
+
+    it('draws nothing below its minimum zoom', () => {
+        const map = mosaicMap(8.5);
+        const { img, status } = layer(map);
+        img.setVisible(true);
+        expect(map.sources.size).toBe(0);
+        expect(status.at(-1).note).toMatch(/from zoom 9/);
+    });
+
+    it('says when the server fails a tile, and not for another source', () => {
+        const map = mosaicMap();
+        const { img, status } = layer(map);
+        img.setVisible(true);
+        map.fire('error', { sourceId: 'roads', error: { status: 500 } });
+        expect(status.at(-1)).toEqual({ busy: true });
+        map.fire('error', { sourceId: [...map.sources.keys()][0], error: { status: 500 } });
+        expect(status.at(-1).error).toContain('500');
+        map.fire('idle');
+        expect(status.at(-1).error).toContain('500');
+    });
+
+    it('is taken from the catalog entry, and described without scene limits', async () => {
+        const c = new PortolanCatalog({ fetchJson: async () => structuredClone(s2), pmtilesMetadata: async () => null });
+        await c.load({ collections: [{ collection_url: COLLECTION_URL, imagery: { mosaic_url: SERVER, datetime: '2019-06', sortby: 'properties.eo:cloud_cover' } }] });
+        const [cfg] = c.getMapLayerConfigs();
+        expect(cfg.imagery).toMatchObject({ mosaic: { url: SERVER, sortby: 'properties.eo:cloud_cover', render: { assets: ['visual'] } }, settings: { min_zoom: 9 } });
+        expect(c.generatePrompt()).toContain('satellite imagery mosaic, searched by date from zoom 9');
+        const d = describeLayer(c, c.layers.get('sentinel-2-l2a'));
+        expect(d).toMatchObject({ mosaic: true, min_zoom: 9 });
+        expect(d).not.toHaveProperty('max_scenes');
+    });
+
+    it('draws one collection several ways from a list', async () => {
+        const c = new PortolanCatalog({ fetchJson: async () => structuredClone(s2), pmtilesMetadata: async () => null });
+        await c.load({ collections: [{ collection_url: COLLECTION_URL, visible: true, display_name: 'True colour', imagery: [
+            { mosaic_url: SERVER, datetime: '2019-06' },
+            { id: 'ndvi', display_name: 'NDVI', visible: false, mosaic_url: SERVER, datetime: '2019-06', render: { assets: ['red', 'nir'], expression: '(b2-b1)/(b2+b1)' } },
+        ] }] });
+        expect(c.getMapLayerConfigs().map(l => [l.layerId, l.displayName, l.defaultVisible])).toEqual([
+            ['sentinel-2-l2a', 'True colour', true], ['sentinel-2-l2a/ndvi', 'NDVI', false]]);
     });
 });

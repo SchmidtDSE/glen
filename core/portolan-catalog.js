@@ -32,7 +32,7 @@ import {
 import { findCollections } from '../app/catalog-tree.js';
 import { cogTileUrl, normalizeLegendClasses, MAX_TILE_URL } from '../app/cog-tiles.js';
 import { DEFAULT_TITILER, titilerUrls } from '../app/tile-servers.js';
-import { searchApi, IMAGERY_DEFAULTS } from '../app/stac-imagery.js';
+import { searchApi, IMAGERY_DEFAULTS, MOSAIC_MIN_ZOOM } from '../app/stac-imagery.js';
 import { legendForStyle } from '../app/legend-helpers.js';
 import { resolveFrameSource } from '../app/raster-frames.js';
 
@@ -336,7 +336,8 @@ export class PortolanCatalog {
         if (Array.isArray(spec.items)) await this._addItems(dataset, collection, url, spec, usableStyles);
 
         // Scenes found by a STAC API search as the view moves (SchmidtDSE/glen#641).
-        if (spec.imagery) this._addImagery(dataset, collection, url, spec);
+        // A list draws one collection several ways, such as true colour and NDVI.
+        for (const im of [spec.imagery].flat()) if (im) this._addImagery(dataset, collection, url, spec, im);
 
         if (spec.control?.bind === 'frame' && spec.control.frames === 'items') {
             const seriesId = vectors.length + rasters.length > 0 || Array.isArray(spec.items) ? `${id}/series` : id;
@@ -355,10 +356,11 @@ export class PortolanCatalog {
      * Register an imagery layer: a collection served by a STAC API, its
      * scenes searched for the view and a date window and drawn as true
      * colour (SchmidtDSE/glen#641). The entry's `imagery` block gives the
-     * asset, dates, cloud limit, minimum zoom and how many scenes at once.
+     * asset, dates, cloud limit, minimum zoom and how many scenes at once,
+     * or with `mosaic_url` the server that mosaics them (SchmidtDSE/glen#658).
      */
-    _addImagery(dataset, collection, url, spec) {
-        const im = typeof spec.imagery === 'object' && spec.imagery ? spec.imagery : {};
+    _addImagery(dataset, collection, url, spec, entry) {
+        const im = typeof entry === 'object' ? entry : {};
         const layerId = dataset.layerIds.length || im.id ? `${dataset.id}/${im.id || 'imagery'}` : dataset.id;
         if (this._taken(layerId)) return;
         const settings = Object.fromEntries(Object.entries({
@@ -366,6 +368,12 @@ export class PortolanCatalog {
             max_items: im.max_items, search_limit: im.search_limit, window_days: im.window_days,
             prefer: im.prefer === 'date' ? 'date' : undefined,
         }).filter(([, v]) => v !== undefined));
+        const mosaic = im.mosaic_url ? {
+            url: im.mosaic_url,
+            ...(im.sortby && { sortby: im.sortby }),
+            render: im.render || { assets: [im.asset || IMAGERY_DEFAULTS.asset] },
+        } : null;
+        if (mosaic) settings.min_zoom ??= MOSAIC_MIN_ZOOM;
         const bidx = Array.isArray(im.bidx) && im.bidx.length === 3 ? im.bidx : [1, 2, 3];
         const s = layerSettings(spec, {});
         this._claimLayerId(layerId, dataset);
@@ -374,7 +382,7 @@ export class PortolanCatalog {
             datasetId: dataset.id,
             kind: 'imagery',
             title: im.display_name || spec.display_name || dataset.title,
-            visible: s.visible === true,
+            visible: (im.visible ?? s.visible) === true,
             opacity: s.opacity ?? 1,
             ...panelFields(dataset, s),
             imagery: {
@@ -382,6 +390,7 @@ export class PortolanCatalog {
                 collection: im.collection || collection.id,
                 settings,
                 bidx,
+                ...(mosaic && { mosaic }),
             },
         });
         dataset.layerIds.push(layerId);
@@ -740,13 +749,13 @@ export class PortolanCatalog {
                     toggleGroup: l.toggleGroup || null,
                 };
                 if (l.kind === 'imagery') {
-                    const { api, collection, settings, bidx } = l.imagery;
+                    const { api, collection, settings, bidx, mosaic } = l.imagery;
                     configs.push({
                         ...base,
                         type: 'imagery',
                         paint: { 'raster-opacity': l.opacity },
                         imagery: {
-                            api, collection, settings,
+                            api, collection, settings, mosaic,
                             tileUrl: (href) => titilerTileUrl(this.titilerUrl, href, { rgb: bidx }),
                         },
                     });
@@ -895,7 +904,7 @@ export class PortolanCatalog {
                 const l = this.layers.get(layerId);
                 const notes = [
                     l.kind === 'vector' ? `vector ${(l.geometryType || '').toLowerCase()}`.trim()
-                        : l.kind === 'imagery' ? `true-colour imagery, searched by date from zoom ${l.imagery.settings.min_zoom ?? IMAGERY_DEFAULTS.min_zoom}`
+                        : l.kind === 'imagery' ? `${l.imagery.mosaic ? 'satellite imagery mosaic' : 'true-colour imagery'}, searched by date from zoom ${l.imagery.settings.min_zoom ?? IMAGERY_DEFAULTS.min_zoom}`
                             : 'raster',
                     l.series ? `time series of ${l.series.frames.length} dates from ${l.series.first} to ${l.series.last}` : l.date,
                     l.band?.bidx ? `band ${l.band.bidx}` : null,

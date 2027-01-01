@@ -142,7 +142,7 @@ export function layerExtent(catalog, layerId) {
 export function applyPublishedStyle(mapManager, catalog, layerId, name) {
     const l = catalog.layers.get(layerId);
     if (!l) return { success: false, error: `Unknown layer: ${layerId}` };
-    if (l.kind === 'imagery') return { success: false, error: `${layerId} is true-colour imagery; it has no published styles. set_style takes its raster paint, such as raster-opacity.` };
+    if (l.kind === 'imagery') return { success: false, error: `${layerId} is an imagery layer; it has no published styles. set_style takes its raster paint, such as raster-opacity.` };
     if (l.kind !== 'vector') return { success: false, error: `${layerId} is a raster; use set_raster_colormap.` };
     const s = l.styles.get(name);
     if (!s) {
@@ -179,7 +179,7 @@ function coloursBy(style) {
 export function setRasterColormap(mapManager, catalog, layerId, { colormap, rescale } = {}) {
     const l = catalog.layers.get(layerId);
     if (!l) return { success: false, error: `Unknown layer: ${layerId}` };
-    if (l.kind === 'imagery') return { success: false, error: `${layerId} is true-colour imagery; it has no colour map.` };
+    if (l.kind === 'imagery') return { success: false, error: `${layerId} is an imagery layer; its colours are set by the app.` };
     if (l.kind !== 'raster') return { success: false, error: `${layerId} is a vector layer; use set_style or apply_style.` };
     if (l.band?.classes) return { success: false, error: `${layerId} is categorical; its colours come from the publisher's class list.` };
     if (l.band?.rgb) return { success: false, error: `${layerId} is a true-colour image of red, green and blue bands; it has no colour map.` };
@@ -300,14 +300,14 @@ export function describeLayer(catalog, l, { codes = null } = {}) {
         return {
             ...base,
             kind: 'imagery',
-            true_colour: true,
+            ...(l.imagery.mosaic
+                ? { mosaic: true, render: l.imagery.mosaic.render }
+                : { true_colour: true, asset: st.asset ?? 'visual', max_scenes: st.max_items ?? 48 }),
             stac_api: l.imagery.api,
             stac_collection: l.imagery.collection,
-            asset: st.asset ?? 'visual',
             datetime: st.datetime ?? null,
             max_cloud: st.max_cloud ?? 20,
             min_zoom: st.min_zoom ?? 8,
-            max_scenes: st.max_items ?? 48,
         };
     }
     if (l.kind === 'raster') {

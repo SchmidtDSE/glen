@@ -505,6 +505,37 @@ The agent moves the window with `set_time`: a year keeps the season on show and 
 
 Element84's [Earth Search](https://earth-search.aws.element84.com/v1) serves Sentinel-2 L2A from 2015 at 10 m with a `visual` asset, readable with no login, and allows a browser to search it. An API whose assets need a signed URL, or whose files are in requester-pays buckets, does not work this way.
 
+### Mosaics from a server
+
+With `mosaic_url`, a [titiler-stacapi](https://github.com/developmentseed/titiler-stacapi) server searches the API and mosaics the scenes for each tile, and glen draws one raster source ([#658](https://github.com/SchmidtDSE/glen/issues/658)). Cloud can then be replaced pixel by pixel from other scenes, and band expressions such as NDVI need no extra code. `https://titiler-stac.nrp-nautilus.io` does this for Earth Search.
+
+```json
+"imagery": {
+  "mosaic_url": "https://titiler-stac.nrp-nautilus.io",
+  "datetime": "2019-06",
+  "max_cloud": 40,
+  "render": {
+    "assets": ["visual", "scl"],
+    "expression": "b1;b2;b3;where(b4==3,1,where(b4==8,1,where(b4==9,1,where(b4==10,1,0))))",
+    "pixel_selection": "lastbandlow",
+    "rescale": "0,255"
+  }
+}
+```
+
+The expression's last band flags Sentinel-2's cloud classes, and `lastbandlow` takes each pixel from a scene where that flag is lowest.
+
+| Key | Default | |
+|---|---|---|
+| `mosaic_url` | none | The titiler-stacapi server. It must search the same API as `collection_url`. |
+| `render` | the `asset` alone | The server's own tile parameters, passed on as written, with a list repeated: `assets`, `expression`, `rescale`, `colormap_name`, `pixel_selection` and the rest. For NDVI, use the assets `red` and `nir` with `"expression": "(b2-b1)/(b2+b1)"`, a `rescale` and a `colormap_name`. |
+| `sortby` | the API's order | Which scene is tried first. `"properties.eo:cloud_cover"` puts the clearest first. titiler-stacapi 2.3.1 answers any `sortby` with an error ([titiler-stacapi#156](https://github.com/developmentseed/titiler-stacapi/issues/156)). |
+| `min_zoom` | `9` | A tile of a lower zoom reads many more scenes. |
+
+To draw one collection several ways, such as true colour and NDVI, make `imagery` a list. Give each block after the first an `id` and a `display_name`, and `visible` if it differs from the entry's.
+
+`datetime`, `max_cloud`, `window_days`, `asset` and `collection` work as above, and so do the controls' tokens and `set_time`. `bidx`, `max_items`, `search_limit`, `prefer` and `api` do not apply. A place and date seen for the first time can take 10 seconds or more to draw, and the earlier dates stay on the map until then, for at most 30 seconds. `get_map_state` gives the window but not the scenes, which the server picks.
+
 ## Raster time series
 
 A raster asset whose data is published as one COG per date can step through those dates ([#421](https://github.com/SchmidtDSE/glen/issues/421)). Give it a `control` with `"bind": "frame"`. The layer then shows a player in the side panel's **Settings**, with play and pause, back and forward, a slider over the dates, and the date on screen. The colormap, `rescale`, `unscale` and legend are the layer's own and do not change between frames.

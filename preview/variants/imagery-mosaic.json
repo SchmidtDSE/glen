@@ -1,0 +1,79 @@
+{
+  "welcome": {
+    "message": "Sentinel-2 mosaics over the Hoback Basin and the Wind River Range, built by a titiler-stacapi server. The month in Settings sets the window in 2019. A month seen for the first time takes several seconds to draw."
+  },
+  "view": {
+    "center": [
+      -110.2,
+      43.1
+    ],
+    "zoom": 10,
+    "pitch": 50
+  },
+  "plugins": [
+    {
+      "url": "core/plugins/controls.js",
+      "options": {
+        "controls": [
+          {
+            "id": "month",
+            "label": "Month of 2019",
+            "token": "MONTH",
+            "control": "slider",
+            "options": [
+              "04",
+              "05",
+              "06",
+              "07",
+              "08"
+            ],
+            "default": "06"
+          }
+        ]
+      }
+    }
+  ],
+  "collections": [
+    {
+      "collection_url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a",
+      "display_name": "Sentinel-2 mosaic",
+      "group": "Imagery",
+      "visible": true,
+      "imagery": [
+        {
+          "mosaic_url": "https://titiler-stac.nrp-nautilus.io",
+          "datetime": "2019-{{MONTH}}",
+          "max_cloud": 40,
+          "render": {
+            "assets": [
+              "visual",
+              "scl"
+            ],
+            "expression": "b1;b2;b3;where(b4==3,1,where(b4==8,1,where(b4==9,1,where(b4==10,1,0))))",
+            "pixel_selection": "lastbandlow",
+            "rescale": "0,255"
+          }
+        },
+        {
+          "id": "ndvi",
+          "display_name": "NDVI mosaic",
+          "visible": false,
+          "mosaic_url": "https://titiler-stac.nrp-nautilus.io",
+          "datetime": "2019-{{MONTH}}",
+          "max_cloud": 40,
+          "render": {
+            "assets": [
+              "red",
+              "nir",
+              "scl"
+            ],
+            "expression": "(b2-b1)/(b2+b1);where(b3==3,1,where(b3==8,1,where(b3==9,1,where(b3==10,1,0))))",
+            "pixel_selection": "lastbandlow",
+            "rescale": "-0.1,0.8",
+            "colormap_name": "rdylgn"
+          }
+        }
+      ]
+    }
+  ]
+}

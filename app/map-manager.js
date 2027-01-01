@@ -758,6 +758,7 @@ export class MapManager {
                 api: imagery.api,
                 collection: imagery.collection,
                 tileUrl: imagery.tileUrl,
+                mosaic: imagery.mosaic,
                 settings: { ...imagery.settings, opacity: config.paint?.['raster-opacity'] ?? 1 },
                 onStatus: (st) => this.setLayerStatus(layerId, st),
             });
