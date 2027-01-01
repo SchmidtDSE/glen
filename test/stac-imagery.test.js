@@ -854,4 +854,14 @@ describe('a mosaic from a server', () => {
         expect(d).toMatchObject({ mosaic: true, min_zoom: 9 });
         expect(d).not.toHaveProperty('max_scenes');
     });
+
+    it('draws one collection several ways from a list', async () => {
+        const c = new PortolanCatalog({ fetchJson: async () => structuredClone(s2), pmtilesMetadata: async () => null });
+        await c.load({ collections: [{ collection_url: COLLECTION_URL, visible: true, display_name: 'True colour', imagery: [
+            { mosaic_url: SERVER, datetime: '2019-06' },
+            { id: 'ndvi', display_name: 'NDVI', visible: false, mosaic_url: SERVER, datetime: '2019-06', render: { assets: ['red', 'nir'], expression: '(b2-b1)/(b2+b1)' } },
+        ] }] });
+        expect(c.getMapLayerConfigs().map(l => [l.layerId, l.displayName, l.defaultVisible])).toEqual([
+            ['sentinel-2-l2a', 'True colour', true], ['sentinel-2-l2a/ndvi', 'NDVI', false]]);
+    });
 });

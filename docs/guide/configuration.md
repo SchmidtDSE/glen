@@ -532,6 +532,8 @@ The expression's last band flags Sentinel-2's cloud classes, and `lastbandlow` t
 | `sortby` | the API's order | Which scene is tried first. `"properties.eo:cloud_cover"` puts the clearest first. titiler-stacapi 2.3.1 answers any `sortby` with an error ([titiler-stacapi#156](https://github.com/developmentseed/titiler-stacapi/issues/156)). |
 | `min_zoom` | `9` | A tile of a lower zoom reads many more scenes. |
 
+To draw one collection several ways, such as true colour and NDVI, make `imagery` a list. Give each block after the first an `id` and a `display_name`, and `visible` if it differs from the entry's.
+
 `datetime`, `max_cloud`, `window_days`, `asset` and `collection` work as above, and so do the controls' tokens and `set_time`. `bidx`, `max_items`, `search_limit`, `prefer` and `api` do not apply. A place and date seen for the first time can take 10 seconds or more to draw, and the earlier dates stay on the map until then, for at most 30 seconds. `get_map_state` gives the window but not the scenes, which the server picks.
 
 ## Raster time series

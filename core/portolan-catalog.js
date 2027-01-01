@@ -336,7 +336,8 @@ export class PortolanCatalog {
         if (Array.isArray(spec.items)) await this._addItems(dataset, collection, url, spec, usableStyles);
 
         // Scenes found by a STAC API search as the view moves (SchmidtDSE/glen#641).
-        if (spec.imagery) this._addImagery(dataset, collection, url, spec);
+        // A list draws one collection several ways, such as true colour and NDVI.
+        for (const im of [spec.imagery].flat()) if (im) this._addImagery(dataset, collection, url, spec, im);
 
         if (spec.control?.bind === 'frame' && spec.control.frames === 'items') {
             const seriesId = vectors.length + rasters.length > 0 || Array.isArray(spec.items) ? `${id}/series` : id;
@@ -358,8 +359,8 @@ export class PortolanCatalog {
      * asset, dates, cloud limit, minimum zoom and how many scenes at once,
      * or with `mosaic_url` the server that mosaics them (SchmidtDSE/glen#658).
      */
-    _addImagery(dataset, collection, url, spec) {
-        const im = typeof spec.imagery === 'object' && spec.imagery ? spec.imagery : {};
+    _addImagery(dataset, collection, url, spec, entry) {
+        const im = typeof entry === 'object' ? entry : {};
         const layerId = dataset.layerIds.length || im.id ? `${dataset.id}/${im.id || 'imagery'}` : dataset.id;
         if (this._taken(layerId)) return;
         const settings = Object.fromEntries(Object.entries({
@@ -381,7 +382,7 @@ export class PortolanCatalog {
             datasetId: dataset.id,
             kind: 'imagery',
             title: im.display_name || spec.display_name || dataset.title,
-            visible: s.visible === true,
+            visible: (im.visible ?? s.visible) === true,
             opacity: s.opacity ?? 1,
             ...panelFields(dataset, s),
             imagery: {
