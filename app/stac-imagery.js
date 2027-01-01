@@ -38,6 +38,37 @@ export const IMAGERY_DEFAULTS = {
 export const STALE_SCENES_MS = 4000;
 
 /**
+ * The same for a mosaic (SchmidtDSE/glen#658): the server reads every scene
+ * under a tile before it answers, several seconds a tile the first time.
+ */
+export const STALE_MOSAIC_MS = 30000;
+
+/** A mosaic tile of a low zoom reads many scenes, so it starts closer in. */
+export const MOSAIC_MIN_ZOOM = 9;
+
+/** Pixels across a mosaic tile: one search a tile, so fewer, larger tiles. */
+const MOSAIC_TILE_SIZE = 512;
+
+/**
+ * The tile URL template of a mosaic (SchmidtDSE/glen#658): a titiler-stacapi
+ * server searches the STAC API under each tile, by the collection, dates,
+ * cloud limit and order here, and mosaics what it finds. `render` is that
+ * server's own parameters, a list repeated, so its expressions and colormaps
+ * need no code here.
+ */
+export function mosaicTileUrl({ url, collection, window, maxCloud, sortby, render }) {
+    const q = new URLSearchParams({ datetime: window });
+    if (maxCloud != null) q.set('filter', `eo:cloud_cover<${Number(maxCloud)}`);
+    if (sortby) q.set('sortby', sortby);
+    q.set('tilesize', MOSAIC_TILE_SIZE);
+    for (const [k, v] of Object.entries(render)) {
+        q.delete(k);
+        for (const one of [v].flat()) if (one != null) q.append(k, one);
+    }
+    return `${String(url).replace(/\/$/, '')}/collections/${encodeURIComponent(collection)}/tiles/WebMercatorQuad/{z}/{x}/{y}.png?${q}`;
+}
+
+/**
  * The STAC API that serves a collection: the entry's own `api`, else the
  * collection's `root` link, else its URL less `/collections/<id>`.
  */
@@ -277,6 +308,8 @@ export class StacImagery {
      * @param {string} o.api - STAC API root
      * @param {string} o.collection - the collection's id in the API
      * @param {Function} o.tileUrl - a scene's COG URL to its tile URL template
+     * @param {{url: string, sortby?: string, render: Object}} [o.mosaic] - draw one
+     *   mosaic from this tiler in place of a source per scene (SchmidtDSE/glen#658)
      * @param {Object} [o.settings] - asset, datetime, max_cloud, min_zoom, max_items, search_limit, window_days, opacity
      * @param {Function} [o.onStatus] - ({ busy, note, error }) for the layer's row
      * @param {Function} [o.fetch]
@@ -288,7 +321,8 @@ export class StacImagery {
         this.api = o.api;
         this.collection = o.collection;
         this.tileUrl = o.tileUrl;
-        this.s = { ...IMAGERY_DEFAULTS, ...(o.settings || {}) };
+        this.mosaic = o.mosaic || null;
+        this.s = { ...IMAGERY_DEFAULTS, ...(this.mosaic && { min_zoom: MOSAIC_MIN_ZOOM }), ...(o.settings || {}) };
         this.template = this.s.datetime ?? null;
         this.datetime = this.template;
         this.tokens = {};
@@ -303,6 +337,8 @@ export class StacImagery {
         this._timer = null;
         this._onMove = () => this._schedule();
         this.map.on?.('moveend', this._onMove);
+        this._onError = (e) => this._mosaicError(e);
+        if (this.mosaic) this.map.on?.('error', this._onError);
     }
 
     get safe() {
@@ -423,7 +459,9 @@ export class StacImagery {
             ...(this._followsControls() && { window_set_by: this.datetime === this.template ? 'controls' : 'set_time' }),
             max_cloud: this.s.max_cloud,
             min_zoom: this.s.min_zoom,
-            scenes: this.scenes.map(s => ({ id: s.id, date: s.date, cloud_cover: s.cloud })),
+            ...(this.mosaic
+                ? { mosaic: 'The server picks the scenes for each tile, so they are not listed.' }
+                : { scenes: this.scenes.map(s => ({ id: s.id, date: s.date, cloud_cover: s.cloud })) }),
             // the scenes above are the last search's until this one is done
             ...(this._inflight && { searching: true }),
             ...(this.map.getZoom?.() < this.s.min_zoom && { note: `Imagery is searched from zoom ${this.s.min_zoom}; zoom in to see it.` }),
@@ -460,6 +498,10 @@ export class StacImagery {
             this.onStatus({ note: 'Choose dates to see imagery.' });
             return;
         }
+        if (this.mosaic) {
+            this._drawMosaic(window);
+            return;
+        }
         const b = this.map.getBounds();
         const view = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
         if (this.searched && this.searched.window === window && contains(this.searched.bbox, view)) return;
@@ -489,6 +531,39 @@ export class StacImagery {
         } finally {
             if (seq === this._seq) this._inflight = null;
         }
+    }
+
+    /** One source for the window; the map then asks for the tiles of any view. */
+    _drawMosaic(window) {
+        const id = `mosaic-${window}`;
+        if (this.scenes[0]?.id === id) {
+            this.onStatus(this._mosaicStatus || {});   // shown again after being hidden
+            return;
+        }
+        const tiles = mosaicTileUrl({
+            ...this.mosaic, collection: this.collection, window, maxCloud: this.s.max_cloud,
+        });
+        this._sayMosaic({ busy: true });
+        this._apply([{ id, tiles, tileSize: MOSAIC_TILE_SIZE }], () => {
+            if (!this._mosaicStatus?.error) this._sayMosaic({ note: this._mosaicNote(window) });
+        });
+    }
+
+    _sayMosaic(status) {
+        this._mosaicStatus = status;
+        if (this.visible) this.onStatus(status);
+    }
+
+    _mosaicNote(window) {
+        const cloudy = this.s.max_cloud != null ? ` under ${this.s.max_cloud}% cloud` : '';
+        return `Mosaic of scenes${cloudy}, ${windowLabel(window)}.`;
+    }
+
+    /** Say on the row when the mosaic server refuses or fails a tile of the window on show. */
+    _mosaicError(e) {
+        const drawn = this.scenes[0] && this.layers.get(this.scenes[0].id);
+        if (!drawn || e?.sourceId !== drawn.sourceId) return;
+        this._sayMosaic({ error: `Some of the imagery could not be drawn${e.error?.status ? ` (the server answered ${e.error.status})` : ''}.` });
     }
 
     /** Drop the result of a search under way: the view or the window it was for is gone. */
@@ -532,9 +607,9 @@ export class StacImagery {
      * Keep a layer for each scene, best on top. Scenes no longer wanted
      * stay beneath the new ones until the new ones' tiles have loaded, so a
      * new window or a pan never shows the bare basemap while tiles load;
-     * with no scenes to draw they go at once.
+     * with no scenes to draw they go at once. `onLoaded` runs when they go.
      */
-    _apply(scenes) {
+    _apply(scenes, onLoaded) {
         const deferred = scenes.length > 0 && typeof this.map.once === 'function';
         if (!deferred) {
             this.scenes = scenes;
@@ -545,7 +620,9 @@ export class StacImagery {
             const key = `${this.safe}-${s.id.replace(/[^\w-]/g, '-')}`;
             const sourceId = `src-imagery-${key}`;
             const mapLayerId = `layer-imagery-${key}`;
-            this.map.addSource(sourceId, { type: 'raster', tiles: [this.tileUrl(s.href)], tileSize: 256, bounds: s.bbox });
+            this.map.addSource(sourceId, s.tiles
+                ? { type: 'raster', tiles: [s.tiles], tileSize: s.tileSize }
+                : { type: 'raster', tiles: [this.tileUrl(s.href)], tileSize: 256, bounds: s.bbox });
             this.map.addLayer({
                 id: mapLayerId, type: 'raster', source: sourceId,
                 layout: { visibility: this.visible ? 'visible' : 'none' },
@@ -559,7 +636,7 @@ export class StacImagery {
             for (const s of [...scenes].reverse()) this.map.moveLayer(this.layers.get(s.id).mapLayerId, this.anchorId);
         }
         this.scenes = scenes;
-        if (deferred) this._dropStaleWhenLoaded(scenes.map(s => this.layers.get(s.id).sourceId));
+        if (deferred) this._dropStaleWhenLoaded(scenes.map(s => this.layers.get(s.id).sourceId), onLoaded);
     }
 
     /**
@@ -569,13 +646,15 @@ export class StacImagery {
      * goes idle, so idle alone left every earlier window's scenes on the map
      * (SchmidtDSE/glen#641). A newer search replaces the wait.
      */
-    _dropStaleWhenLoaded(sourceIds) {
+    _dropStaleWhenLoaded(sourceIds, onLoaded) {
         this._cancelStaleDrop();
         const map = this.map;
         const loaded = () => sourceIds.every(id => !map.getSource(id) || map.isSourceLoaded?.(id) !== false);
         const finish = () => {
             this._cancelStaleDrop();
-            if (!this.destroyed) this._dropStale();
+            if (this.destroyed) return;
+            this._dropStale();
+            onLoaded?.();
         };
         // Only on a tile's event: a source counts as loaded once its metadata
         // arrives, before it has asked for tiles; by any tile's load, every
@@ -583,7 +662,7 @@ export class StacImagery {
         const onData = (e) => { if (e?.tile && loaded()) finish(); };
         map.once('idle', finish);
         map.on?.('sourcedata', onData);
-        const timer = setTimeout(finish, STALE_SCENES_MS);
+        const timer = setTimeout(finish, this.mosaic ? STALE_MOSAIC_MS : STALE_SCENES_MS);
         this._staleWait = () => {
             map.off?.('idle', finish);
             map.off?.('sourcedata', onData);
@@ -602,6 +681,7 @@ export class StacImagery {
         clearTimeout(this._timer);
         this._cancelStaleDrop();
         this.map.off?.('moveend', this._onMove);
+        this.map.off?.('error', this._onError);
         this.scenes = [];
         this._dropStale();
     }
