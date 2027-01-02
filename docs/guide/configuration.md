@@ -1853,7 +1853,7 @@ If the model service does not answer, the chat has no model and says so, unless 
 | `user_provided` | `true` to enable browser-side API key entry. |
 | `default_endpoint` | Pre-filled endpoint URL shown in the settings panel. [OpenRouter](https://openrouter.ai) gives access to many models via one key. |
 
-The app names no models in this mode either (SchmidtDSE/glen#547). The settings panel has a model field (SchmidtDSE/glen#443): the visitor's own key pays, so they can name any model their endpoint serves, and it is saved in `localStorage` next to the key. The field suggests the ids the endpoint's `/models` lists that can call tools (OpenRouter's catalog is public). Left empty, the chat uses the endpoint's default from glen-harness (`deepseek/deepseek-v4.1-flash-1214` on OpenRouter); for an endpoint glen-harness has no default for, the settings panel opens and asks for a model. An `llm.models` list in an older config is ignored.
+The app names no models in this mode either (SchmidtDSE/glen#547). The settings panel has a model field (SchmidtDSE/glen#443): the visitor's own key pays, so they can name any model their endpoint serves, and it is saved in `localStorage` next to the key. The field suggests the ids the endpoint's `/models` lists that can call tools (OpenRouter's catalog is public). Left empty, the chat uses the endpoint's default from glen-harness (`~deepseek/deepseek-flash-latest` on OpenRouter, which follows the newest DeepSeek Flash); for an endpoint glen-harness has no default for, the settings panel opens and asks for a model. An `llm.models` list in an older config is ignored.
 
 ### Sampling parameters (optional)
 
@@ -1921,6 +1921,10 @@ The toggle emits a normalized `enable_thinking` flag that the [open-llm-proxy](h
 | `reasoning_default` | per-model and/or top-level | unset | Initial reasoning state (`true` = on). When unset **and the toggle is shown**, it starts *on* and `enable_thinking: true` is sent (so the toggle's displayed state matches what's sent). When set on a model with **no** toggle, it applies a fixed reasoning state without a user control. Unset **with no toggle** → `enable_thinking` is omitted and the model's own default is used. |
 
 Resolution mirrors the sampling params: per-model first, then top-level global. A per-conversation toggle click overrides the configured default until the model is switched (which resets to that model's default).
+
+### Sending reasoning back (optional)
+
+By default the chat shows a model's reasoning and does not send it back. With `"replay_reasoning": true` in a model's `settings`, each later request of the same turn carries the reasoning of the replies before it. Reasoning from earlier questions is never sent. NRP `deepseek-v4-flash` made 30% fewer tool calls with it on 37 benchmark questions; no other model has been tested. It is a per-model setting only. (SchmidtDSE/glen-harness#76, glen-harness v0.17.0)
 
 ### Prompt caching (optional)
 
@@ -2163,7 +2167,7 @@ Most people who receive one of these files can drive R or Python and do not writ
 The SQL inside each wrapper is byte-identical to what ran — the wrapper is presentation, or the export stops being a record of the analysis. In R:
 
 ```r
-df <- dbGetQuery(con, r"(
+df <- run_query(r"(
 SELECT count(*) FROM read_parquet('s3://public-iucn/hex/mammals_sr/h0=*/data_0.parquet')
 )")
 ```
@@ -2177,6 +2181,10 @@ SELECT count(*) FROM read_parquet('s3://public-iucn/hex/mammals_sr/h0=*/data_0.p
 ```
 
 Both are raw strings, so a query containing a backslash or a quote survives intact; a query that collides with every raw-string delimiter falls back to an escaped literal. The *Run this first* block gets the same treatment — `library(duckdb)` / `import duckdb` with the same anonymous S3 secret.
+
+In R it also defines `run_query()`, which every query goes through. R would round 64-bit integers, and a rounded H3 cell id is not a valid cell, so `run_query()` keeps ids exact as `integer64` and returns counts and other smaller integers as ordinary numbers. It needs the `bit64` package. (SchmidtDSE/glen-harness#79)
+
+A call to an MCP tool that carries no SQL, such as a model fit, is written as R and Python too when its server marks the tool, with a `curl` command in the SQL view. See [Tool calls in the export](https://github.com/SchmidtDSE/glen-harness#tool-calls-in-the-export). (SchmidtDSE/glen-harness#22)
 
 ### The controls
 
